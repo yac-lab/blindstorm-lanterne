@@ -1,0 +1,16 @@
+# Architecture hybride à deux nœuds Heltec V4 et double transport hors ligne
+
+- **Status** : accepted
+
+Pour répondre à la contrainte hors ligne tout en couvrant à la fois la longue portée à travers obstacles et le retour temps réel en main, nous utilisons une **Sonde** portable et une **Passerelle** USB dédiée depuis un même dépôt firmware (`BS_ROLE_PROBE` / `BS_ROLE_GATEWAY`), complétées par une **Station** PC Python et une application Flutter unifiée.
+
+## Considered Options
+
+- **Un seul ESP32-S3 relié par Wi-Fi ou LoRa seul** : insuffisant — le LoRa plafonne en débit brut, tandis que le Wi-Fi 2,4 GHz est fortement atténué par les parois en béton en secourisme.
+- **Serveur HTTP/WebSocket embarqué sur la Sonde + SoftAP Wi-Fi** : écarté — complexifie le code temps réel, consomme sur l'USB-OTG et entre en conflit avec l'isolement radio nécessaire à l'ADC piézoélectrique.
+
+## Consequences
+
+- La **Sonde** (OLED éteint via `0xAE`, `GPIO36 = LOW`) est alimentée directement en `USB-OTG` par le smartphone terrain (`Motorola Moto G Pure`, APK `armeabi-v7a`) auquel elle transmet son **Flux télémétrique** en Série `115200` bauds, tout en émettant ses **Trames d'alerte** (`AlertFrameV2`, `24` octets `<= 32` octets, `CRC-16`) en `LoRa 915 MHz` (Région 2 / Haïti) vers la **Passerelle** USB-série.
+- Le **Repérage RF passif** (`BLE` uniquement, `WIFI_OFF`) est isolé dans une fenêtre ponctuelle à la demande de `1,5 s` sous sas de protection radio (pause LoRa + `setPaOff()` + suspension `ADC1` piézo + purge `Serial1`).
+- La **Station** Python absorbe l'interface Web locale (`flutter build web --no-web-resources-cdn`), le modèle temporel `RandomForest` (`3 s`), la synthèse tactique asynchrone `Qwen2.5-0.5B` (`Ollama`) et la cascade vocale créole *Offline-First*.

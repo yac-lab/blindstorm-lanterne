@@ -1,0 +1,38 @@
+# Build C++ / PlatformIO
+.pio/
+build/
+compile_commands.json
+
+# Secrets & environnement
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# Flutter / Dart / Android (hors build/web si hébergé ailleurs)
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.packages
+app/.idea/
+app/build/
+app/android/.gradle/
+app/android/local.properties
+*.apk
+*.aab
+
+# Modèles lourds & cache audio local
+*.gguf
+*.bin
+station/assets/cache/
+
+# Brouillons locaux
+.scratch/
