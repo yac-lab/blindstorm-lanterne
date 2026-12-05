@@ -95,9 +95,16 @@ class VoiceAlert {
 }
 
 class BlindStormFeed extends ChangeNotifier {
+  BlindStormFeed() {
+    _audio.defaultPlaybackRate = _playbackRate;
+    _audio.addEventListener('ended', _onAudioEnded);
+  }
+
   static const defaultUrl = 'ws://127.0.0.1:8765';
   static const _serialLostMessage = 'Passerelle déconnectée, reconnexion…';
   static const _reconnectDelay = Duration(seconds: 3);
+  // Nous accélérons légèrement les annonces créoles sans nuire à leur clarté.
+  static const _playbackRate = 1.1;
   static const _silence =
       'data:audio/wav;base64,UklGRiYAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQIAAACAgA==';
 
@@ -118,6 +125,9 @@ class BlindStormFeed extends ChangeNotifier {
   Scenario? get scenario => stationActive ? stationScenario : demoScenario;
 
   final _audio = web.HTMLAudioElement();
+  late final JSFunction _onAudioEnded = ((web.Event _) => _playPending()).toJS;
+  VoiceAlert? _speaking;
+  VoiceAlert? _pending;
   WebSocketChannel? _socket;
   Uri? _stationUri;
   Timer? _handshake;
@@ -388,10 +398,38 @@ class BlindStormFeed extends ChangeNotifier {
         break;
       }
     }
-    if (soundEnabled) {
-      _audio.pause();
-      unawaited(playVoice());
+    if (!soundEnabled) return;
+    // Une annonce en cours n’est interrompue que par une annonce plus grave ;
+    // sinon la plus récente attend la fin de la lecture.
+    if (_isSpeaking && _severity(announcement) <= _severity(_speaking)) {
+      _pending = announcement;
+      return;
     }
+    _pending = null;
+    unawaited(_play(announcement));
+  }
+
+  bool get _isSpeaking => _speaking != null && !_audio.paused && !_audio.ended;
+
+  int _severity(VoiceAlert? announcement) {
+    if (announcement == null) return -1;
+    for (final entry in alerts) {
+      if (entry.id == announcement.id) {
+        return switch (entry.reading.state) {
+          'confirmed' => 2,
+          'suspect' => 1,
+          _ => 0,
+        };
+      }
+    }
+    return 0;
+  }
+
+  void _playPending() {
+    _speaking = null;
+    final next = _pending;
+    _pending = null;
+    if (next != null && !_disposed) unawaited(_play(next));
   }
 
   Future<void> enableSound() async {
@@ -411,14 +449,23 @@ class BlindStormFeed extends ChangeNotifier {
     }
   }
 
-  Future<void> playVoice() async {
-    final announcement = voice;
+  /// Lecture demandée (réécoute ou activation du son) : toujours immédiate.
+  Future<void> playVoice() {
+    _pending = null;
+    return _play(voice);
+  }
+
+  Future<void> _play(VoiceAlert? announcement) async {
     final url = announcement?.audioUrl;
     if (!soundEnabled || url == null) return;
+    _audio.pause();
+    _speaking = announcement;
     try {
       _audio.src = url;
+      _audio.playbackRate = _playbackRate;
       await _audio.play().toDart;
     } on Object {
+      if (identical(_speaking, announcement)) _speaking = null;
       if (_disposed || voice != announcement) return;
       soundMessage = 'Annonce audio indisponible.';
       notifyListeners();
@@ -434,6 +481,8 @@ class BlindStormFeed extends ChangeNotifier {
     reading = null;
     voice = null;
     alerts.clear();
+    _speaking = null;
+    _pending = null;
     _audio.pause();
   }
 
@@ -443,6 +492,8 @@ class BlindStormFeed extends ChangeNotifier {
     _closeSocket();
     _reconnect?.cancel();
     _replay?.cancel();
+    _pending = null;
+    _audio.removeEventListener('ended', _onAudioEnded);
     _audio.pause();
     super.dispose();
   }

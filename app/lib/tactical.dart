@@ -112,18 +112,102 @@ ThemeData tacticalTheme() {
   return ('Veille', emerald, const Duration(milliseconds: 3200), 1.2);
 }
 
-/// Pastille de connexion : voyant pulsant à chaque nouvelle trame et âge de
-/// la dernière trame reçue, calculés côté interface sans toucher au flux.
+/// Surveillance de la liaison Série, calculée côté interface sans toucher au
+/// flux : âge de la dernière trame, silence au-delà de [staleAfter] et trames
+/// manquantes déduites des trous de `seq` (radio LoRa ou file de la Sonde).
+class LinkMonitor extends ChangeNotifier {
+  LinkMonitor({DateTime Function()? clock}) : _clock = clock ?? DateTime.now;
+
+  static const staleAfter = Duration(seconds: 6);
+  static const _seqModulo = 0x10000;
+  static const _maxGap = 1000; // au-delà : Sonde redémarrée ou trame étrangère
+  static const _minFramesForLoss = 10;
+
+  final DateTime Function() _clock;
+  Timer? _ticker;
+  Reading? _reading;
+  DateTime? _lastAt;
+  int? _lastSeq;
+  int _received = 0;
+  int _missing = 0;
+  bool _live = false;
+
+  bool get live => _live;
+
+  /// Âge de la dernière trame reçue, ou `null` sans trame.
+  Duration? get age => _lastAt == null ? null : _clock().difference(_lastAt!);
+
+  /// Liaison active mais muette : l’état affiché n’est plus actuel.
+  bool get stale => _live && _lastAt != null && age! >= staleAfter;
+
+  /// Part de trames manquantes (en %), dès [_minFramesForLoss] trames attendues.
+  double? get lossPct {
+    final expected = _received + _missing;
+    return !_live || expected < _minFramesForLoss
+        ? null
+        : 100 * _missing / expected;
+  }
+
+  /// Nous observons chaque mise à jour du flux (Série uniquement).
+  void update(Reading? reading, {required bool live}) {
+    if (live != _live) {
+      _live = live;
+      _reset();
+      _ticker?.cancel();
+      _ticker = live
+          ? Timer.periodic(const Duration(seconds: 1), (_) => notifyListeners())
+          : null;
+    }
+    if (!live || reading == null || identical(reading, _reading)) {
+      _reading = reading;
+      return;
+    }
+    _reading = reading;
+    _lastAt = _clock();
+    final seq = reading.seq;
+    if (seq == null) return;
+    final last = _lastSeq;
+    if (last != null) {
+      final gap = (seq - last) % _seqModulo;
+      if (gap == 0) return; // trame répétée
+      if (gap <= _maxGap) {
+        _missing += gap - 1;
+      } else {
+        _received = 0;
+        _missing = 0;
+      }
+    }
+    _lastSeq = seq;
+    _received++;
+  }
+
+  void _reset() {
+    _reading = null;
+    _lastAt = null;
+    _lastSeq = null;
+    _received = 0;
+    _missing = 0;
+  }
+
+  @override
+  void dispose() {
+    _ticker?.cancel();
+    super.dispose();
+  }
+}
+
+/// Pastille de connexion : voyant pulsant à chaque nouvelle trame, âge de la
+/// dernière trame et trames manquantes, d’après le [LinkMonitor] partagé.
 class LiveBadge extends StatefulWidget {
   const LiveBadge({
     required this.label,
     required this.reading,
-    required this.live,
+    required this.link,
     super.key,
   });
   final String label;
   final Reading? reading;
-  final bool live;
+  final LinkMonitor link;
 
   @override
   State<LiveBadge> createState() => _LiveBadgeState();
@@ -131,73 +215,55 @@ class LiveBadge extends StatefulWidget {
 
 class _LiveBadgeState extends State<LiveBadge>
     with SingleTickerProviderStateMixin {
-  static const staleAfter = Duration(seconds: 6);
   late final pulse = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 900),
     value: 1,
   );
-  Timer? _clock;
-  DateTime? _last;
-
-  @override
-  void initState() {
-    super.initState();
-    if (widget.reading != null) _last = DateTime.now();
-    _syncClock();
-  }
 
   @override
   void didUpdateWidget(LiveBadge oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!widget.live) {
-      _last = null;
-    } else if (widget.reading != null &&
-        !identical(widget.reading, oldWidget.reading)) {
-      _last = DateTime.now();
-      if (!MediaQuery.disableAnimationsOf(context)) pulse.forward(from: 0);
-    }
-    _syncClock();
-  }
-
-  void _syncClock() {
-    if (widget.live && _clock == null) {
-      _clock = Timer.periodic(const Duration(seconds: 1), (_) {
-        if (mounted) setState(() {});
-      });
-    } else if (!widget.live) {
-      _clock?.cancel();
-      _clock = null;
+    if (widget.link.live &&
+        widget.reading != null &&
+        !identical(widget.reading, oldWidget.reading) &&
+        !MediaQuery.disableAnimationsOf(context)) {
+      pulse.forward(from: 0);
     }
   }
 
   @override
   void dispose() {
-    _clock?.cancel();
     pulse.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final last = _last;
-    final age = last == null ? null : DateTime.now().difference(last);
-    final stale = age == null || age >= staleAfter;
-    final dot = !widget.live ? muted : (stale ? amber : emerald);
-    final status = !widget.live
+    final link = widget.link;
+    final live = link.live;
+    final age = link.age;
+    final stale = age == null || link.stale;
+    final loss = link.lossPct;
+    final dot = !live ? muted : (stale ? amber : emerald);
+    final lossText = loss == null
+        ? ''
+        : ' · pertes ${loss.toStringAsFixed(0)} %';
+    final status = !live
         ? null
         : age == null
         ? 'LIVE · en attente'
-        : '${stale ? 'SILENCE' : 'LIVE'} · ${age.inSeconds} s';
+        : '${stale ? 'SILENCE' : 'LIVE'} · ${age.inSeconds} s$lossText';
     return Semantics(
       label: status == null
           ? widget.label
-          : '${widget.label}, ${stale ? 'aucune trame récente' : 'connectée'}, dernière trame il y a ${age?.inSeconds ?? '—'} secondes',
+          : '${widget.label}, ${stale ? 'aucune trame récente' : 'connectée'}, dernière trame il y a ${age?.inSeconds ?? '—'} secondes'
+                '${loss == null ? '' : ', ${loss.toStringAsFixed(0)} % de trames manquantes'}',
       excludeSemantics: true,
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
         decoration: BoxDecoration(
-          border: Border.all(color: widget.live && !stale ? emerald : border),
+          border: Border.all(color: live && !stale ? emerald : border),
           borderRadius: BorderRadius.circular(4),
         ),
         child: Row(
@@ -210,7 +276,7 @@ class _LiveBadgeState extends State<LiveBadge>
                 builder: (context, _) => CustomPaint(
                   painter: _PulsePainter(
                     color: dot,
-                    progress: widget.live && !stale ? pulse.value : 1,
+                    progress: live && !stale ? pulse.value : 1,
                   ),
                 ),
               ),
@@ -270,8 +336,11 @@ class _PulsePainter extends CustomPainter {
 /// Statut IMU compact : ambre maintenu ~2 s après un mouvement de la Sonde
 /// (`flags & 0x01` à 0), pour que le filtrage reste lisible entre deux trames.
 class ImuIndicator extends StatefulWidget {
-  const ImuIndicator({required this.reading, super.key});
+  const ImuIndicator({required this.reading, this.stale = false, super.key});
   final Reading? reading;
+
+  /// Liaison muette : l’état IMU reçu n’est plus actuel.
+  final bool stale;
 
   @override
   State<ImuIndicator> createState() => _ImuIndicatorState();
@@ -312,7 +381,9 @@ class _ImuIndicatorState extends State<ImuIndicator> {
   @override
   Widget build(BuildContext context) {
     final imu = widget.reading?.imuStable;
-    final (text, color, icon) = imu == false || _held
+    final (text, color, icon) = widget.stale
+        ? ('IMU · inconnue (liaison muette)', muted, Icons.sensors_off_outlined)
+        : imu == false || _held
         ? ('Mouvement sonde · filtrage IMU', amber, Icons.vibration)
         : imu == true
         ? ('IMU · Sonde immobile', emerald, Icons.check_circle_outline)

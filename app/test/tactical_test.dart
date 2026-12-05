@@ -38,6 +38,7 @@ Reading sample({
   int flags = 1,
   int? distance = 240,
   int shock = 0,
+  int seq = 42,
 }) => Reading({
   'classification': state == 'idle' ? 'absent' : 'static',
   'state': state,
@@ -47,22 +48,24 @@ Reading sample({
   'piezo_shock': shock,
   'ble_count': 2,
   'node_id': 1,
-  'seq': 42,
+  'seq': seq,
   'gates': List.generate(16, (i) => i * 4096),
 });
 
-Widget host(FixtureFeed feed, {double scale = 1}) => MaterialApp(
-  theme: tacticalTheme(),
-  localizationsDelegates: GlobalMaterialLocalizations.delegates,
-  supportedLocales: const [Locale('fr')],
-  builder: (context, child) => MediaQuery(
-    data: MediaQuery.of(
-      context,
-    ).copyWith(disableAnimations: true, textScaler: TextScaler.linear(scale)),
-    child: child!,
-  ),
-  home: Console(feed: feed),
-);
+Widget host(FixtureFeed feed, {double scale = 1, LinkMonitor? link}) =>
+    MaterialApp(
+      theme: tacticalTheme(),
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      supportedLocales: const [Locale('fr')],
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(
+          disableAnimations: true,
+          textScaler: TextScaler.linear(scale),
+        ),
+        child: child!,
+      ),
+      home: Console(feed: feed, link: link),
+    );
 
 void main() {
   test(
@@ -188,4 +191,74 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     },
   );
+
+  test('Nous déduisons les trames manquantes de seq et le silence', () {
+    var now = DateTime(2026, 12, 5, 20);
+    final link = LinkMonitor(clock: () => now);
+    addTearDown(link.dispose);
+    link.update(sample(), live: false);
+    expect(link.lossPct, isNull);
+    for (final seq in [
+      65530,
+      65531,
+      65532,
+      65533,
+      65535,
+      0,
+      1,
+      1,
+      3,
+      4,
+      5,
+      6,
+    ]) {
+      now = now.add(const Duration(seconds: 2));
+      link.update(sample(seq: seq), live: true);
+    }
+    expect(link.lossPct, closeTo(100 * 2 / 13, .01)); // 65534 et 2 manquantes
+    expect(link.stale, isFalse);
+    now = now.add(const Duration(seconds: 6));
+    expect(link.stale, isTrue);
+    link.update(null, live: false);
+    expect(link.stale, isFalse);
+    expect(link.lossPct, isNull);
+  });
+
+  testWidgets('Nous signalons une liaison muette sans figer l’alerte', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1280, 1400));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    var now = DateTime(2026, 12, 5, 20);
+    final link = LinkMonitor(clock: () => now);
+    final confirmed = sample(state: 'confirmed', seq: 1);
+    final feed = FixtureFeed()
+      ..stationActive = true
+      ..reading = confirmed;
+    feed.alerts.add(AlertEntry(3, confirmed, DateTime(2026, 12, 5, 20)));
+    feed.voice = VoiceAlert({'alert_id': 3, 'text': 'Prezans konfime.'});
+    addTearDown(feed.dispose);
+    await tester.pumpWidget(host(feed, link: link));
+    expect(find.text('Alerte confirmée'), findsWidgets);
+    expect(
+      tester.widget<Text>(find.text('Prezans konfime.')).style!.color,
+      alertRed,
+    );
+    now = now.add(const Duration(seconds: 7));
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Liaison Sonde perdue'), findsOneWidget);
+    expect(find.text('LIAISON SONDE MUETTE'), findsOneWidget);
+    expect(find.text('IMU · inconnue (liaison muette)'), findsOneWidget);
+    expect(find.textContaining('SILENCE · 7 s'), findsOneWidget);
+    expect(
+      tester.widget<Text>(find.text('Prezans konfime.')).style!.color,
+      isNot(alertRed),
+    );
+    feed.publish(sample(seq: 2));
+    await tester.pump();
+    expect(find.text('Zone calme'), findsOneWidget);
+    expect(find.text('Liaison Sonde perdue'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+    link.dispose();
+  });
 }

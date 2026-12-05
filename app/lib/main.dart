@@ -21,8 +21,11 @@ class BlindStorm extends StatelessWidget {
 }
 
 class Console extends StatefulWidget {
-  const Console({this.feed, super.key});
+  const Console({this.feed, this.link, super.key});
   final BlindStormFeed? feed;
+
+  /// Moniteur de liaison injectable (tests) ; créé par la console sinon.
+  final LinkMonitor? link;
 
   @override
   State<Console> createState() => _ConsoleState();
@@ -30,17 +33,31 @@ class Console extends StatefulWidget {
 
 class _ConsoleState extends State<Console> {
   late final BlindStormFeed feed;
+  late final LinkMonitor link;
   final url = TextEditingController(text: BlindStormFeed.defaultUrl);
 
   @override
   void initState() {
     super.initState();
     feed = widget.feed ?? BlindStormFeed();
+    link = widget.link ?? LinkMonitor();
+    feed.addListener(_syncLink);
+    _syncLink();
     feed.start();
   }
 
+  void _syncLink() => link.update(feed.reading, live: feed.stationActive);
+
+  /// Liaison active mais muette : l’état reçu n’est plus actuel.
+  bool get _stale => link.stale;
+
+  /// Lecture affichable comme actuelle (masquée quand la liaison est muette).
+  Reading? get _current => _stale ? null : feed.reading;
+
   @override
   void dispose() {
+    feed.removeListener(_syncLink);
+    if (widget.link == null) link.dispose();
     if (widget.feed == null) feed.dispose();
     url.dispose();
     super.dispose();
@@ -50,7 +67,7 @@ class _ConsoleState extends State<Console> {
   Widget build(BuildContext context) => Scaffold(
     body: SafeArea(
       child: ListenableBuilder(
-        listenable: feed,
+        listenable: Listenable.merge([feed, link]),
         builder: (context, _) => LayoutBuilder(
           builder: (context, constraints) {
             final wide = constraints.maxWidth >= 900;
@@ -151,9 +168,9 @@ class _ConsoleState extends State<Console> {
                 ? (feed.serialMode ? 'STATION · SÉRIE' : 'STATION · REJEU')
                 : 'DÉMO · REJEU LOCAL',
             reading: feed.reading,
-            live: feed.stationActive,
+            link: link,
           ),
-          ImuIndicator(reading: feed.reading),
+          ImuIndicator(reading: feed.reading, stale: _stale),
           OutlinedButton.icon(
             onPressed: feed.soundEnabled && feed.soundMessage == null
                 ? null
@@ -180,10 +197,13 @@ class _ConsoleState extends State<Console> {
   );
 
   Widget _radar() {
-    final reading = feed.reading;
+    final reading = _current;
+    final stale = _stale;
     final lost = reading?.radarLost == true;
     final distance = reading?.distance;
-    final status = lost
+    final status = stale
+        ? 'LIAISON SONDE MUETTE'
+        : lost
         ? 'RADAR SANS SIGNAL'
         : reading == null
         ? 'EN ATTENTE DE TÉLÉMÉTRIE'
@@ -200,7 +220,7 @@ class _ConsoleState extends State<Console> {
             runSpacing: 8,
             children: [
               const SectionTitle('Scope radar'),
-              StatusBadge(status, color: lost ? amber : cyan),
+              StatusBadge(status, color: lost || stale ? amber : cyan),
             ],
           ),
           RadarScope(reading: reading, serialMode: feed.serialMode),
@@ -214,12 +234,14 @@ class _ConsoleState extends State<Console> {
                 runSpacing: 4,
                 children: [
                   Text(
-                    lost
+                    stale
+                        ? 'Distance périmée · aucune trame depuis ${link.age!.inSeconds} s'
+                        : lost
                         ? 'Distance indisponible'
                         : distance == null
                         ? 'Distance non reçue'
                         : 'Distance reçue · ${(distance / 100).toStringAsFixed(2)} m${distance > 600 ? ' · hors échelle' : ''}',
-                    style: TextStyle(color: lost ? amber : ink),
+                    style: TextStyle(color: lost || stale ? amber : ink),
                   ),
                   if (reading?.piezoShock case final piezo?)
                     Text(
@@ -333,8 +355,12 @@ class _ConsoleState extends State<Console> {
   }
 
   Widget _decision() {
-    final reading = feed.reading;
-    final (state, color, icon) = detection(reading);
+    final stale = _stale;
+    final reading = _current;
+    final previous = feed.reading;
+    final (state, color, icon) = stale
+        ? ('Liaison Sonde perdue', amber, Icons.link_off)
+        : detection(reading);
     return Surface(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -362,7 +388,9 @@ class _ConsoleState extends State<Console> {
           ),
           const SizedBox(height: 8),
           Text(
-            reading == null
+            stale
+                ? 'Aucune trame depuis ${link.age!.inSeconds} s${previous == null ? '' : ' · dernier état reçu : ${detection(previous).$1.toLowerCase()}'}. Vérifier la Passerelle, l’antenne et l’alimentation de la Sonde.'
+                : reading == null
                 ? 'En attente des mesures de la Sonde.'
                 : reading.radarLost && reading.state == 'idle'
                 ? 'Présence indéterminée : signal radar indisponible.'
@@ -398,13 +426,16 @@ class _ConsoleState extends State<Console> {
     final confirmed = feed.alerts.any(
       (entry) => entry.id == voice?.id && entry.reading.state == 'confirmed',
     );
-    final color = voice == null
+    // Nous ne colorons l’annonce que si la situation reste en alerte.
+    final current = _current;
+    final active = voice != null && current != null && current.state != 'idle';
+    final color = !active
         ? muted
         : confirmed
         ? alertRed
         : amber;
     return Surface(
-      edge: voice == null ? null : color,
+      edge: active ? color : null,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -420,13 +451,21 @@ class _ConsoleState extends State<Console> {
             liveRegion: true,
             child: Text(
               voice?.text ?? 'Aucune annonce reçue.',
-              style: TextStyle(color: color, fontSize: 19, height: 1.5),
+              style: TextStyle(
+                color: voice == null || active
+                    ? color
+                    : ink.withValues(alpha: .7),
+                fontSize: 19,
+                height: 1.5,
+              ),
             ),
           ),
           const SizedBox(height: 12),
-          const Text(
-            'Dernière annonce reçue · indépendante de l’état courant',
-            style: TextStyle(color: muted, fontSize: 12),
+          Text(
+            voice == null || active
+                ? 'Dernière annonce reçue · indépendante de l’état courant'
+                : 'Annonce précédente · la situation actuelle n’est plus en alerte',
+            style: const TextStyle(color: muted, fontSize: 12),
           ),
           const SizedBox(height: 12),
           Align(
@@ -577,6 +616,12 @@ class _ConsoleState extends State<Console> {
               flags == null
                   ? '—'
                   : '0x${flags.toRadixString(16).padLeft(2, '0')}',
+            ),
+            Metric(
+              'Trames manquantes · seq',
+              link.lossPct == null
+                  ? '—'
+                  : '${link.lossPct!.toStringAsFixed(1)} %',
             ),
           ],
         ),
