@@ -286,16 +286,19 @@ class _RadarScopeState extends State<RadarScope> with TickerProviderStateMixin {
       child: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 780),
-          child: AspectRatio(
-            aspectRatio: 1.85,
-            child: RepaintBoundary(
-              child: CustomPaint(
-                painter: RadarPainter(
-                  reading: reading,
-                  serialMode: widget.serialMode,
-                  sweep: sweep,
-                  shock: shock,
-                  animation: animation,
+          child: LayoutBuilder(
+            // Sur mobile, nous gagnons de la hauteur pour agrandir l’arc.
+            builder: (context, constraints) => AspectRatio(
+              aspectRatio: constraints.maxWidth < 520 ? 1.6 : 1.85,
+              child: RepaintBoundary(
+                child: CustomPaint(
+                  painter: RadarPainter(
+                    reading: reading,
+                    serialMode: widget.serialMode,
+                    sweep: sweep,
+                    shock: shock,
+                    animation: animation,
+                  ),
                 ),
               ),
             ),
@@ -428,24 +431,33 @@ class RadarPainter extends CustomPainter {
       );
     }
     for (var i = 0; i <= 6; i++) {
-      _label(canvas, '$i', Offset(origin.dx + radius * i / 6, origin.dy + 14));
+      _label(
+        canvas,
+        i == 6 ? '6 m' : '$i',
+        Offset(origin.dx + radius * i / 6, origin.dy + 14),
+      );
     }
-    _label(canvas, 'm', Offset(origin.dx - radius, origin.dy + 14));
     if (!serialMode) {
       final gates = available ? reading?.gates : null;
+      final compact = radius < 170;
       for (var i = 0; i < 16; i++) {
         final gateAngle = math.pi + (i + .5) * math.pi / 16;
         final energy = gates != null && i < gates.length ? gates[i] : null;
         final fraction = (energy ?? 0).clamp(0, 65535) / 65535;
         canvas.drawCircle(
           polar(gateAngle, radius * .84),
-          3 + fraction * 6,
+          (compact ? 2.5 : 3) + fraction * (compact ? 4 : 6),
           Paint()
             ..color = energy == null
                 ? border
                 : cyan.withValues(alpha: .22 + fraction * .78),
         );
-        _label(canvas, '$i', polar(gateAngle, radius * .84 - 17), size: 8);
+        _label(
+          canvas,
+          '$i',
+          polar(gateAngle, radius * .84 - (compact ? 14 : 19)),
+          size: compact ? 9 : 10,
+        );
       }
     } else if (available &&
         reading?.distance != null &&

@@ -67,13 +67,16 @@ class _ConsoleState extends State<Console> {
                       _radar(),
                       const SizedBox(height: 16),
                       if (wide)
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Expanded(child: _decision()),
-                            const SizedBox(width: 16),
-                            Expanded(child: _voiceBanner()),
-                          ],
+                        // Nous alignons la hauteur des deux cartes (grille bento).
+                        IntrinsicHeight(
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Expanded(child: _decision()),
+                              const SizedBox(width: 16),
+                              Expanded(child: _voiceBanner()),
+                            ],
+                          ),
                         )
                       else ...[
                         _decision(),
@@ -153,6 +156,10 @@ class _ConsoleState extends State<Console> {
             onPressed: feed.soundEnabled && feed.soundMessage == null
                 ? null
                 : feed.enableSound,
+            // Nous rendons l’appel à l’action évident tant que le son est coupé.
+            style: feed.soundEnabled && feed.soundMessage == null
+                ? null
+                : OutlinedButton.styleFrom(side: const BorderSide(color: cyan)),
             icon: Icon(
               feed.soundEnabled
                   ? Icons.volume_up_outlined
@@ -216,20 +223,50 @@ class _ConsoleState extends State<Console> {
               ),
             ],
           ),
-          if (feed.stationSelected && !feed.stationActive) ...[
-            const SizedBox(height: 10),
-            const Text(
-              'Station indisponible · données de démonstration affichées',
-              style: TextStyle(color: amber),
-            ),
+          if (_notice() case final notice?) ...[
+            const SizedBox(height: 12),
+            notice,
           ],
-          if (feed.message case final message?) ...[
-            const SizedBox(height: 8),
-            Semantics(
-              liveRegion: true,
-              child: Text(message, style: const TextStyle(color: amber)),
+        ],
+      ),
+    );
+  }
+
+  /// Nous regroupons repli Démo et message technique dans un seul avis ambre.
+  Widget? _notice() {
+    final fallback = feed.stationSelected && !feed.stationActive;
+    final message = feed.message;
+    if (!fallback && message == null) return null;
+    return Semantics(
+      liveRegion: true,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Padding(
+            padding: EdgeInsets.only(top: 2),
+            child: Icon(Icons.warning_amber_rounded, color: amber, size: 18),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  fallback
+                      ? 'Station indisponible · données de démonstration affichées'
+                      : message!,
+                  style: const TextStyle(color: amber),
+                ),
+                if (fallback && message != null) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    message,
+                    style: const TextStyle(color: muted, fontSize: 12),
+                  ),
+                ],
+              ],
             ),
-          ],
+          ),
         ],
       ),
     );
