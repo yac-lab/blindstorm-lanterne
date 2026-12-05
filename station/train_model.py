@@ -21,7 +21,7 @@ RANDOM_SEED = 42
 TINYML_MAX_DEPTH = 3
 
 
-def load_capture(path: Path) -> np.ndarray:
+def load_capture_rows(path: Path) -> list[tuple[int, tuple[int, ...]]]:
     """Lisons une capture et conservons ses mesures en ordre chronologique."""
     frames = []
     required_columns = {"ms", "has_gates", *FEATURE_NAMES}
@@ -43,9 +43,14 @@ def load_capture(path: Path) -> np.ndarray:
                 raise ValueError(f"{path.name}, ligne {reader.line_num} — {error}") from error
             frames.append((timestamp, values))
 
+    frames.sort(key=lambda frame: frame[0])
+    return frames
+
+
+def load_capture(path: Path) -> np.ndarray:
+    frames = load_capture_rows(path)
     if len(frames) < N_FOLDS:
         raise ValueError(f"{path.name} — il faut au moins {N_FOLDS} trames")
-    frames.sort(key=lambda frame: frame[0])
     return np.asarray([values for _, values in frames], dtype=np.uint16)
 
 
