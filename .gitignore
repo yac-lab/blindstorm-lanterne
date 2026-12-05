@@ -36,3 +36,6 @@ station/assets/cache/
 
 # Brouillons locaux
 .scratch/
+
+# Cache Cloudflare Pages
+.wrangler/

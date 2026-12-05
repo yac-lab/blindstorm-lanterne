@@ -30,9 +30,16 @@ class Reading {
       state = data['state'] as String,
       confidence = data['confidence_pct'] as int,
       distance = data['dist_cm'] as int?,
-      gates = (data['gates'] as List<dynamic>?)?.cast<int>(),
+      gates = data['gates'] == null
+          ? null
+          : List<int>.from(data['gates'] as List),
       capture = Scenario.fromWire(data['capture']),
-      captureMs = data['capture_ms'] as int?;
+      captureMs = data['capture_ms'] as int?,
+      piezoShock = data['piezo_shock'] as int?,
+      bleCount = data['ble_count'] as int?,
+      flags = data['flags'] as int?,
+      nodeId = data['node_id'] as int?,
+      seq = data['seq'] as int?;
 
   final String classification;
   final String state;
@@ -41,6 +48,14 @@ class Reading {
   final List<int>? gates;
   final Scenario? capture;
   final int? captureMs;
+  final int? piezoShock;
+  final int? bleCount;
+  final int? flags;
+  final int? nodeId;
+  final int? seq;
+
+  bool get radarLost => ((flags ?? 0) & 0x04) != 0;
+  bool? get imuStable => flags == null ? null : (flags! & 0x01) != 0;
 
   String get label => switch (classification) {
     'absent' => 'Aucune présence détectée',
@@ -61,20 +76,36 @@ class AlertEntry {
 }
 
 class VoiceAlert {
-  VoiceAlert(Map<String, dynamic> data)
+  VoiceAlert(Map<String, dynamic> data, {String? assetUrl})
     : id = data['alert_id'] as int,
       text = data['text'] as String,
-      audio = data['mime'] == 'audio/mpeg'
-          ? data['audio_base64'] as String?
-          : null;
+      audioUrl = assetUrl ?? _embeddedAudioUrl(data);
 
   final int id;
   final String text;
-  final String? audio;
+  final String? audioUrl;
+
+  static String? _embeddedAudioUrl(Map<String, dynamic> data) {
+    final audio = data['audio_base64'];
+    if (data['mime'] != 'audio/mpeg' || audio is! String || audio.isEmpty) {
+      return null;
+    }
+    return 'data:audio/mpeg;base64,$audio';
+  }
 }
 
 class BlindStormFeed extends ChangeNotifier {
   static const defaultUrl = 'ws://127.0.0.1:8765';
+  static const _serialLostMessage = 'Passerelle déconnectée, reconnexion…';
+  static const _reconnectDelay = Duration(seconds: 3);
+  static const _silence =
+      'data:audio/wav;base64,UklGRiYAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQIAAACAgA==';
+  static const _audioClasses = {
+    'dynamic',
+    'static',
+    'structural_knock',
+    'unknown',
+  };
 
   final List<AlertEntry> alerts = [];
   Reading? reading;
@@ -84,18 +115,35 @@ class BlindStormFeed extends ChangeNotifier {
   String? message;
   bool stationActive = false;
   bool connecting = false;
+  bool soundEnabled = false;
+  String? soundMessage;
+  bool get serialMode => stationActive && stationScenario == null;
+  bool get reconnecting => _reconnect?.isActive ?? false;
+  bool get stationSelected => _stationUri != null;
   bool get canSelectScenario => !stationActive || stationScenario != null;
   Scenario? get scenario => stationActive ? stationScenario : demoScenario;
 
   final _audio = web.HTMLAudioElement();
   WebSocketChannel? _socket;
+  Uri? _stationUri;
   Timer? _handshake;
+  Timer? _reconnect;
   Timer? _replay;
   Map<String, dynamic>? _captures;
+  Set<String> _assets = {};
   int _nextId = 0;
   bool _disposed = false;
 
   Future<void> start() async {
+    if (Uri.base.host == 'localhost' || Uri.base.host == '127.0.0.1') {
+      connect(defaultUrl);
+    }
+    try {
+      final manifest = await AssetManifest.loadFromAssetBundle(rootBundle);
+      _assets = manifest.listAssets().toSet();
+    } on Object {
+      // Nous conservons les annonces en texte si les assets audio sont indisponibles.
+    }
     try {
       final asset = await rootBundle.loadString('assets/radar_replay.json');
       if (_disposed) return;
@@ -121,6 +169,12 @@ class BlindStormFeed extends ChangeNotifier {
       return;
     }
 
+    _stationUri = uri;
+    _connectStation(uri);
+  }
+
+  void _connectStation(Uri uri) {
+    _reconnect?.cancel();
     _closeSocket();
     if (stationActive) {
       stationActive = false;
@@ -137,16 +191,22 @@ class BlindStormFeed extends ChangeNotifier {
       });
       unawaited(_watchSocket(socket));
     } on Object {
-      connecting = false;
-      message = 'Station indisponible. Démo autonome active.';
+      _scheduleReconnect();
     }
     notifyListeners();
   }
 
   Future<void> _watchSocket(WebSocketChannel socket) async {
     try {
-      await socket.ready;
-      if (_socket != socket) return;
+      // Nous observons les erreurs de connexion même si le flux se ferme en premier.
+      unawaited(
+        socket.ready.then<void>(
+          (_) {},
+          onError: (Object _) {
+            _stationLost(socket);
+          },
+        ),
+      );
       await for (final raw in socket.stream) {
         if (_socket != socket) return;
         _receive(raw);
@@ -175,7 +235,7 @@ class BlindStormFeed extends ChangeNotifier {
         stationActive = true;
         connecting = false;
         stationScenario = mode == 'replay' ? selected : null;
-        message = null;
+        message = data['serial_connected'] == false ? _serialLostMessage : null;
       } else {
         if (!stationActive) return;
         switch (type) {
@@ -191,9 +251,13 @@ class BlindStormFeed extends ChangeNotifier {
             if (data['language'] != 'ht') return;
             _setVoice(VoiceAlert(data));
           case 'error':
-            message = data['code'] == 'invalid_command'
-                ? 'La Station a refusé le changement de scénario.'
-                : 'La Station a signalé une erreur.';
+            message = switch (data['code']) {
+              'serial_lost' => _serialLostMessage,
+              'invalid_command' =>
+                'La Station a refusé le changement de scénario.',
+              _ => 'La Station a signalé une erreur.',
+            };
+            if (data['code'] == 'serial_lost') reading = null;
           default:
             return;
         }
@@ -221,12 +285,13 @@ class BlindStormFeed extends ChangeNotifier {
   }
 
   void useDemo() {
-    final wasStation = stationActive;
+    _stationUri = null;
+    _reconnect?.cancel();
     _closeSocket();
-    stationActive = false;
     connecting = false;
     message = null;
-    if (wasStation) {
+    if (stationActive) {
+      stationActive = false;
       _clearDisplay();
       _startReplay();
     }
@@ -235,9 +300,22 @@ class BlindStormFeed extends ChangeNotifier {
 
   void _stationLost(WebSocketChannel socket) {
     if (_socket != socket) return;
-    useDemo();
-    message = 'Station indisponible. Démo autonome active.';
+    _closeSocket();
+    _scheduleReconnect();
+    if (stationActive) {
+      stationActive = false;
+      _clearDisplay();
+      _startReplay();
+    }
     notifyListeners();
+  }
+
+  void _scheduleReconnect() {
+    connecting = false;
+    final uri = _stationUri;
+    if (uri == null) return;
+    message = 'Station indisponible. Reconnexion automatique…';
+    _reconnect = Timer(_reconnectDelay, () => _connectStation(uri));
   }
 
   void _closeSocket() {
@@ -260,26 +338,41 @@ class BlindStormFeed extends ChangeNotifier {
     var sampleIndex = 0;
 
     void tick() {
-      final samples = captures[sequence[captureIndex].name] as List<dynamic>;
-      final sample = samples[sampleIndex] as Map<String, dynamic>;
-      final current = Reading(sample['data'] as Map<String, dynamic>);
-      reading = current;
-      final announcement = sample['voice'] as Map<String, dynamic>?;
-      if (announcement != null) {
-        final id = ++_nextId;
-        _addAlert(id, current, DateTime.now());
-        _setVoice(VoiceAlert({...announcement, 'alert_id': id}));
+      try {
+        final samples = captures[sequence[captureIndex].name] as List<dynamic>;
+        final sample = samples[sampleIndex] as Map<String, dynamic>;
+        final current = Reading(sample['data'] as Map<String, dynamic>);
+        reading = current;
+        final announcement = sample['voice'] as Map<String, dynamic>?;
+        if (announcement != null) {
+          final id = ++_nextId;
+          _addAlert(id, current, DateTime.now());
+          final label = _audioClasses.contains(current.classification)
+              ? current.classification
+              : 'unknown';
+          final asset = 'assets/audio/$label.mp3';
+          _setVoice(
+            VoiceAlert({
+              ...announcement,
+              'alert_id': id,
+            }, assetUrl: _assets.contains(asset) ? 'assets/$asset' : null),
+          );
+        }
+        sampleIndex++;
+        var delayMs = 105;
+        if (sampleIndex < samples.length) {
+          final next = samples[sampleIndex]['data'] as Map<String, dynamic>;
+          delayMs = (next['capture_ms'] as int) - current.captureMs!;
+        } else {
+          sampleIndex = 0;
+          captureIndex = (captureIndex + 1) % sequence.length;
+        }
+        _replay = Timer(Duration(milliseconds: delayMs), tick);
+      } on Object {
+        if (!stationSelected) {
+          message = 'Le rejeu des captures radar est indisponible.';
+        }
       }
-      sampleIndex++;
-      var delayMs = 105;
-      if (sampleIndex < samples.length) {
-        final next = samples[sampleIndex]['data'] as Map<String, dynamic>;
-        delayMs = (next['capture_ms'] as int) - current.captureMs!;
-      } else {
-        sampleIndex = 0;
-        captureIndex = (captureIndex + 1) % sequence.length;
-      }
-      _replay = Timer(Duration(milliseconds: delayMs), tick);
       notifyListeners();
     }
 
@@ -299,26 +392,45 @@ class BlindStormFeed extends ChangeNotifier {
         break;
       }
     }
-    _audio.pause();
-    final audio = announcement.audio;
-    if (audio != null && audio.isNotEmpty) {
-      _audio.src = 'data:audio/mpeg;base64,$audio';
+    if (soundEnabled) {
+      _audio.pause();
       unawaited(playVoice());
     }
   }
 
-  Future<void> playVoice({bool manual = false}) async {
-    final announcement = voice;
-    if (announcement?.audio?.isNotEmpty != true) return;
+  Future<void> enableSound() async {
+    // Nous utilisons le même élément audio pour le clic et les annonces.
     try {
-      _audio.currentTime = 0;
+      _audio.src = _silence;
+      await _audio.play().toDart;
+      if (_disposed) return;
+      soundEnabled = true;
+      soundMessage = null;
+      notifyListeners();
+      await playVoice();
+    } on Object {
+      if (_disposed) return;
+      soundMessage = 'Le navigateur a bloqué le son.';
+      notifyListeners();
+    }
+  }
+
+  Future<void> playVoice() async {
+    final announcement = voice;
+    final url = announcement?.audioUrl;
+    if (!soundEnabled || url == null) return;
+    try {
+      _audio.src = url;
       await _audio.play().toDart;
     } on Object {
-      // Nous gardons le texte et le bouton si le navigateur bloque la lecture.
-      if (manual && !_disposed && voice == announcement) {
-        message = 'Lecture audio indisponible dans ce navigateur.';
-        notifyListeners();
-      }
+      if (_disposed || voice != announcement) return;
+      soundMessage = 'Annonce audio indisponible.';
+      notifyListeners();
+      return;
+    }
+    if (!_disposed && voice == announcement && soundMessage != null) {
+      soundMessage = null;
+      notifyListeners();
     }
   }
 
@@ -333,6 +445,7 @@ class BlindStormFeed extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _closeSocket();
+    _reconnect?.cancel();
     _replay?.cancel();
     _audio.pause();
     super.dispose();

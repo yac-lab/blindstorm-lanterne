@@ -1,5 +1,5 @@
 name: blindstorm
-description: Interface tactique BlindStorm de l??quipe Lanterne.
+description: Interface tactique BlindStorm de l’Équipe Lanterne.
 publish_to: none
 version: 1.0.0
 
@@ -22,3 +22,13 @@ flutter:
   uses-material-design: true
   assets:
     - assets/radar_replay.json
+    - assets/audio/
+    - assets/fonts/OFL.txt
+  fonts:
+    - family: NotoSans
+      fonts:
+        - asset: assets/fonts/NotoSans.ttf
+    # Nous fournissons aussi la police par défaut que CanvasKit cherche au démarrage.
+    - family: Roboto
+      fonts:
+        - asset: assets/fonts/NotoSans.ttf

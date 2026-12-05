@@ -14,7 +14,7 @@ import serial
 from websockets.asyncio.server import ServerConnection, broadcast, serve
 from websockets.exceptions import ConnectionClosed
 
-from alert_frame import DIST_UNKNOWN, AlertClass, AlertFrameStream, AlertFrameType, AlertFrameV2
+from alert_frame import DIST_UNKNOWN, AlertClass, AlertFrameStream, AlertFrameV2, AlertState
 from train_model import CLASSES, DATA_DIR, FEATURE_NAMES, MODEL_PATH, STATION_DIR, load_capture_rows
 from voice_service import VoiceService, text_message
 
@@ -22,6 +22,8 @@ from voice_service import VoiceService, text_message
 HOST = "127.0.0.1"
 SCENARIOS = (*CLASSES, "auto")
 WINDOW_MS = 3000
+SERIAL_RETRY_SECONDS = 1
+SERIAL_VOICE_INTERVAL = 8
 SERIAL_CLASS = {
     AlertClass.NONE: "absent",
     AlertClass.PRESENCE: "dynamic",
@@ -35,6 +37,7 @@ class Station:
     def __init__(self, mode: str, scenario: str | None) -> None:
         self.mode = mode
         self.scenario = scenario
+        self.serial_connected = False
         self.revision = 0
         self.clients: set[ServerConnection] = set()
         self.alert_ids = count(1)
@@ -50,9 +53,15 @@ class Station:
     def publish(self, kind: str, data: dict) -> None:
         broadcast(self.clients, self.message(kind, data))
 
+    def status(self) -> dict:
+        data = {"scenario": self.scenario}
+        if self.mode == "serial":
+            data["serial_connected"] = self.serial_connected
+        return data
+
     async def handle(self, socket: ServerConnection) -> None:
         try:
-            await socket.send(self.message("status", {"scenario": self.scenario}))
+            await socket.send(self.message("status", self.status()))
             self.clients.add(socket)
             async for raw in socket:
                 scenario = None
@@ -67,7 +76,7 @@ class Station:
                     if scenario != self.scenario:
                         self.scenario = scenario
                         self.revision += 1
-                    self.publish("status", {"scenario": self.scenario})
+                    self.publish("status", self.status())
                 else:
                     await socket.send(self.message("error", {"code": "invalid_command"}))
         except ConnectionClosed:
@@ -85,13 +94,21 @@ class Station:
                 try:
                     self.voice_jobs.put_nowait((alert_id, label))
                 except asyncio.QueueFull:
-                    self.publish("voice", {"alert_id": alert_id, **text_message(label)})
+                    if self.mode != "serial":
+                        self.publish("voice", {"alert_id": alert_id, **text_message(label)})
 
     async def announce(self) -> None:
+        last_announcement = float("-inf")
         while True:
             alert_id, label = await self.voice_jobs.get()
-            message = await asyncio.to_thread(self.voice.prepare, label)
+            if self.mode == "serial" and time.monotonic() - last_announcement < SERIAL_VOICE_INTERVAL:
+                continue
+            try:
+                message = await asyncio.to_thread(self.voice.prepare, label)
+            except Exception:
+                message = text_message(label)
             self.publish("voice", {"alert_id": alert_id, **message})
+            last_announcement = time.monotonic()
 
 
 def serial_data(frame: AlertFrameV2) -> dict:
@@ -109,13 +126,28 @@ def serial_data(frame: AlertFrameV2) -> dict:
 
 
 async def read_serial(station: Station, port: str, baud: int) -> None:
-    stream = AlertFrameStream()
-    with serial.Serial(port, baudrate=baud, timeout=0.2) as connection:
-        while True:
-            size = min(connection.in_waiting or 1, 4096)
-            chunk = await asyncio.to_thread(connection.read, size)
-            for frame in stream.feed(chunk):
-                station.sample(serial_data(frame), alert=frame.type == AlertFrameType.ALERT)
+    confirmed_classes: dict[int, AlertClass] = {}
+    while True:
+        try:
+            with serial.Serial(port, baudrate=baud, timeout=0.2) as connection:
+                stream = AlertFrameStream()
+                station.serial_connected = True
+                station.publish("status", station.status())
+                while True:
+                    size = min(connection.in_waiting or 1, 4096)
+                    chunk = await asyncio.to_thread(connection.read, size)
+                    for frame in stream.feed(chunk):
+                        alert = False
+                        if frame.tinyml_state == AlertState.IDLE:
+                            confirmed_classes.pop(frame.node_id, None)
+                        elif frame.tinyml_state == AlertState.CONFIRMED:
+                            alert = confirmed_classes.get(frame.node_id) != frame.tinyml_class
+                            confirmed_classes[frame.node_id] = frame.tinyml_class
+                        station.sample(serial_data(frame), alert=alert)
+        except serial.SerialException:
+            station.serial_connected = False
+            station.publish("error", {"code": "serial_lost"})
+            await asyncio.sleep(SERIAL_RETRY_SECONDS)
 
 
 class Replay:
@@ -179,9 +211,10 @@ async def run(args: argparse.Namespace) -> None:
     load_dotenv(STATION_DIR / ".env")
     station = Station(args.mode, args.scenario if args.mode == "replay" else None)
     replay = Replay() if args.mode == "replay" else None
-    async with serve(station.handle, HOST, args.ws_port, max_size=4096) as server:
+    async with serve(station.handle, args.host, args.ws_port, max_size=4096) as server:
         port = server.sockets[0].getsockname()[1]
-        print(f"Station {args.mode} — ws://{HOST}:{port}", flush=True)
+        host = f"[{args.host}]" if ":" in args.host else args.host
+        print(f"Station {args.mode} — ws://{host}:{port}", flush=True)
         voice_task = asyncio.create_task(station.announce())
         try:
             if replay is not None:
@@ -197,6 +230,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mode", choices=("replay", "serial"), required=True)
     parser.add_argument("--scenario", choices=SCENARIOS, default="auto")
+    parser.add_argument("--host", default=HOST, help="adresse d’écoute WebSocket")
     parser.add_argument("--ws-port", type=int, default=8765, help="port WebSocket local")
     parser.add_argument("--port", help="port Série de la Passerelle (ex. COM5)")
     parser.add_argument("--baud", type=int, default=115200, help="débit Série")

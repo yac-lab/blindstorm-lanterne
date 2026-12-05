@@ -31,7 +31,7 @@ class BlindStorm extends StatelessWidget {
           surface: panel,
         ),
         scaffoldBackgroundColor: background,
-        fontFamily: 'Arial',
+        fontFamily: 'NotoSans',
         inputDecorationTheme: const InputDecorationTheme(
           border: OutlineInputBorder(),
           isDense: true,
@@ -57,7 +57,6 @@ class _ConsoleState extends State<Console> {
   void initState() {
     super.initState();
     feed.start();
-    feed.connect(url.text);
   }
 
   @override
@@ -94,7 +93,7 @@ class _ConsoleState extends State<Console> {
                             Row(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Expanded(flex: 3, child: _radar()),
+                                Expanded(flex: 3, child: _sensorView()),
                                 const SizedBox(width: 18),
                                 Expanded(flex: 2, child: _detection()),
                               ],
@@ -102,7 +101,7 @@ class _ConsoleState extends State<Console> {
                           else ...[
                             _detection(),
                             const SizedBox(height: 18),
-                            _radar(),
+                            _sensorView(),
                           ],
                           const SizedBox(height: 18),
                           _journal(),
@@ -163,12 +162,12 @@ class _ConsoleState extends State<Console> {
                 children: [
                   ChoiceChip(
                     label: const Text('Démo autonome'),
-                    selected: !feed.stationActive,
+                    selected: !feed.stationSelected,
                     onSelected: (_) => feed.useDemo(),
                   ),
                   ChoiceChip(
-                    label: const Text('Station WebSocket'),
-                    selected: feed.stationActive,
+                    label: const Text('Station locale'),
+                    selected: feed.stationSelected,
                     onSelected: (_) => feed.connect(url.text),
                   ),
                 ],
@@ -233,6 +232,8 @@ class _ConsoleState extends State<Console> {
                     ? 'Connexion à la Station…'
                     : feed.stationActive
                     ? 'Station connectée'
+                    : feed.reconnecting
+                    ? 'Rejeu local · Station en reconnexion'
                     : 'Rejeu local des captures',
               ),
             ],
@@ -251,43 +252,75 @@ class _ConsoleState extends State<Console> {
 
   Widget _voiceBanner() {
     final voice = feed.voice;
+    final confirmed = feed.alerts.any(
+      (entry) => entry.id == voice?.id && entry.reading.state == 'confirmed',
+    );
+    final color = confirmed ? alertRed : amber;
     return Surface(
-      tint: voice == null ? null : amber,
-      child: Row(
+      tint: voice == null ? null : color,
+      child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(Icons.campaign_outlined, color: voice == null ? muted : amber),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Semantics(
-              liveRegion: true,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'Alerte vocale · créole haïtien',
-                    style: TextStyle(fontWeight: FontWeight.w700),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    voice?.text ?? 'Aucune annonce reçue.',
-                    style: TextStyle(
-                      color: voice == null ? muted : Colors.white,
-                      fontSize: voice == null ? 14 : 19,
-                      height: 1.3,
-                    ),
-                  ),
-                ],
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(
+                Icons.campaign_outlined,
+                color: voice == null ? muted : color,
               ),
-            ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Semantics(
+                  liveRegion: true,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Alerte vocale · créole haïtien',
+                        style: TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        voice?.text ?? 'Aucune annonce reçue.',
+                        style: TextStyle(
+                          color: voice == null ? muted : Colors.white,
+                          fontSize: voice == null ? 14 : 19,
+                          height: 1.3,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
           ),
-          if (voice?.audio?.isNotEmpty == true)
-            IconButton(
-              tooltip: 'Écouter le MP3',
-              onPressed: () => feed.playVoice(manual: true),
-              icon: const Icon(Icons.play_circle_outline),
-              color: teal,
-            ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 12,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              if (!feed.soundEnabled)
+                OutlinedButton.icon(
+                  onPressed: feed.enableSound,
+                  icon: const Icon(Icons.volume_up_outlined),
+                  label: const Text('Activer le son'),
+                ),
+              Text(
+                feed.soundMessage ??
+                    (feed.soundEnabled ? 'Son activé' : 'Son désactivé'),
+                style: TextStyle(
+                  color: feed.soundMessage == null ? muted : amber,
+                ),
+              ),
+              if (feed.soundEnabled && voice?.audioUrl != null)
+                TextButton.icon(
+                  onPressed: feed.playVoice,
+                  icon: const Icon(Icons.play_circle_outline),
+                  label: const Text('Réécouter l’annonce'),
+                ),
+            ],
+          ),
         ],
       ),
     );
@@ -295,7 +328,7 @@ class _ConsoleState extends State<Console> {
 
   Widget _detection() {
     final reading = feed.reading;
-    final (state, color, icon) = detection(reading?.state);
+    final (state, color, icon) = detection(reading);
     return Surface(
       tint: color,
       child: Column(
@@ -324,7 +357,11 @@ class _ConsoleState extends State<Console> {
           ),
           const SizedBox(height: 6),
           Text(
-            reading?.label ?? 'En attente de télémétrie',
+            reading == null
+                ? 'En attente de télémétrie'
+                : reading.radarLost && reading.state == 'idle'
+                ? 'État de présence indisponible'
+                : reading.label,
             style: const TextStyle(color: muted),
           ),
           const SizedBox(height: 24),
@@ -341,6 +378,51 @@ class _ConsoleState extends State<Console> {
               Metric(
                 'Confiance',
                 reading == null ? '—' : '${reading.confidence} %',
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _sensorView() => feed.serialMode ? _sensors() : _radar();
+
+  Widget _sensors() {
+    final reading = feed.reading;
+    final imu = reading?.imuStable;
+    final flags = reading?.flags;
+    final lost = reading?.radarLost == true;
+    return Surface(
+      tint: lost ? amber : null,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const SectionTitle('Capteurs de la Sonde'),
+          const SizedBox(height: 16),
+          Text(
+            flags == null
+                ? 'En attente de télémétrie'
+                : lost
+                ? 'Radar sans signal'
+                : 'Signal radar reçu',
+            style: TextStyle(color: lost ? amber : muted),
+          ),
+          const SizedBox(height: 14),
+          Wrap(
+            spacing: 24,
+            runSpacing: 14,
+            children: [
+              Metric('Piézo · choc', reading?.piezoShock?.toString() ?? '—'),
+              Metric('Appareils BLE', reading?.bleCount?.toString() ?? '—'),
+              Metric('IMU', imu == null ? '—' : (imu ? 'Stable' : 'Instable')),
+              Metric('ID de la Sonde', reading?.nodeId?.toString() ?? '—'),
+              Metric('Séquence', reading?.seq?.toString() ?? '—'),
+              Metric(
+                'Indicateurs',
+                flags == null
+                    ? '—'
+                    : '0x${flags.toRadixString(16).padLeft(2, '0')}',
               ),
             ],
           ),
@@ -420,7 +502,7 @@ class _ConsoleState extends State<Console> {
           const SizedBox(height: 10),
           Text(
             gates == null
-                ? 'Énergies indisponibles dans les données reçues.'
+                ? 'En attente des mesures radar'
                 : 'Énergie radar brute · échelle linéaire',
             style: const TextStyle(color: muted, fontSize: 13),
           ),
@@ -444,8 +526,8 @@ class _ConsoleState extends State<Console> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Icon(
-                  detection(entry.reading.state).$3,
-                  color: detection(entry.reading.state).$2,
+                  detection(entry.reading).$3,
+                  color: detection(entry.reading).$2,
                   size: 19,
                 ),
                 const SizedBox(width: 10),
@@ -463,7 +545,7 @@ class _ConsoleState extends State<Console> {
                               feed.stationScenario == null)
                             'Trame d’alerte',
                           'Alerte n°${entry.id}',
-                          detection(entry.reading.state).$1,
+                          detection(entry.reading).$1,
                           '${entry.reading.confidence} %',
                           if (entry.reading.distance case final distance?)
                             '$distance cm',
@@ -489,14 +571,21 @@ class _ConsoleState extends State<Console> {
 }
 
 const amber = Color(0xffffc76a);
+const alertRed = Color(0xffff848a);
 const axisStyle = TextStyle(fontSize: 10, color: muted);
 
-(String, Color, IconData) detection(String? state) => switch (state) {
-  'idle' => ('Absent', Color(0xff76e6ab), Icons.check_circle_outline),
-  'suspect' => ('Suspect', amber, Icons.warning_amber_rounded),
-  'confirmed' => ('Confirmé', Color(0xffff848a), Icons.error_outline),
-  _ => ('En attente', muted, Icons.sensors_off),
-};
+(String, Color, IconData) detection(Reading? reading) =>
+    switch (reading?.state) {
+      'idle' when reading!.radarLost => (
+        'Radar sans signal',
+        amber,
+        Icons.sensors_off,
+      ),
+      'idle' => ('Absent', Color(0xff76e6ab), Icons.check_circle_outline),
+      'suspect' => ('Suspect', amber, Icons.warning_amber_rounded),
+      'confirmed' => ('Confirmé', alertRed, Icons.error_outline),
+      _ => ('En attente', muted, Icons.sensors_off),
+    };
 
 class Gate extends StatelessWidget {
   const Gate({required this.index, required this.energy, super.key});

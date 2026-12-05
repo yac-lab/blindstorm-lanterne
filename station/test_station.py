@@ -1,10 +1,12 @@
 """Vérifions le WebSocket du rejeu, le flux Série et la cascade vocale."""
 
 import asyncio
+from dataclasses import replace
 import json
 import os
 import subprocess
 import sys
+import time
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -13,9 +15,9 @@ import serial
 from websockets.asyncio.client import connect
 from websockets.asyncio.server import serve
 
-from alert_frame import AlertFrameV2, encode_alert_frame
-from main import Station, read_serial
-from test_alert_frame import GOLDEN
+from alert_frame import AlertClass, AlertFrameV2, AlertState, decode_alert_frame, encode_alert_frame
+from main import Station, read_serial, serial_data
+from test_alert_frame import FRAME, GOLDEN
 from train_model import STATION_DIR
 from voice_service import VoiceService
 
@@ -77,13 +79,17 @@ class StationTests(unittest.IsolatedAsyncioTestCase):
             port = server.sockets[0].getsockname()[1]
             async with connect(f"ws://127.0.0.1:{port}") as socket, asyncio.timeout(5):
                 status = json.loads(await socket.recv())
-                self.assertEqual(status["data"], {"scenario": None})
+                self.assertEqual(status["data"], {"scenario": None, "serial_connected": False})
                 with serial.serial_for_url("loop://", timeout=0.2) as connection:
                     connection.write(b"\xff" + GOLDEN + encode_alert_frame(AlertFrameV2()))
                     with patch("main.serial.Serial", return_value=connection):
                         task = asyncio.create_task(read_serial(station, "COM5", 115200))
                         try:
-                            telemetry, alert, heartbeat = [json.loads(await socket.recv()) for _ in range(3)]
+                            ready, telemetry, alert, heartbeat = [
+                                json.loads(await socket.recv()) for _ in range(4)
+                            ]
+                            self.assertEqual(ready["type"], "status")
+                            self.assertTrue(ready["data"]["serial_connected"])
                             self.assertEqual([event["type"] for event in (telemetry, alert, heartbeat)],
                                              ["telemetry", "alert", "telemetry"])
                             self.assertEqual(alert["data"]["classification"], "structural_knock")
@@ -93,6 +99,96 @@ class StationTests(unittest.IsolatedAsyncioTestCase):
                         finally:
                             task.cancel()
                             await asyncio.gather(task, return_exceptions=True)
+
+    async def test_serial_reopens_after_usb_disconnect(self):
+        station = Station("serial", None)
+        disconnected = MagicMock()
+        failed_connection = disconnected.__enter__.return_value
+        failed_connection.in_waiting = len(GOLDEN)
+        failed_connection.read.side_effect = [GOLDEN[:12], serial.SerialException("USB retiré")]
+        with serial.serial_for_url("loop://", timeout=0.2) as recovered:
+            recovered.write(encode_alert_frame(AlertFrameV2(seq=7)))
+            async with serve(station.handle, "127.0.0.1", 0) as server:
+                port = server.sockets[0].getsockname()[1]
+                async with connect(f"ws://127.0.0.1:{port}") as socket, asyncio.timeout(5):
+                    await socket.recv()
+                    with patch("main.serial.Serial", side_effect=[
+                        disconnected, serial.SerialException("Port absent"), recovered,
+                    ]) as open_serial:
+                        task = asyncio.create_task(read_serial(station, "COM5", 115200))
+                        try:
+                            initial, lost, missing, ready, sample = [
+                                json.loads(await socket.recv()) for _ in range(5)
+                            ]
+                            self.assertTrue(initial["data"]["serial_connected"])
+                            for event in (lost, missing):
+                                self.assertEqual(event["type"], "error")
+                                self.assertEqual(event["data"], {"code": "serial_lost"})
+                            self.assertEqual(ready["type"], "status")
+                            self.assertTrue(ready["data"]["serial_connected"])
+                            self.assertGreaterEqual(ready["timestamp_ms"] - lost["timestamp_ms"], 1900)
+                            self.assertEqual(sample["type"], "telemetry")
+                            self.assertEqual(sample["data"]["seq"], 7)
+                            self.assertEqual(open_serial.call_count, 3)
+                            disconnected.__exit__.assert_called_once()
+                        finally:
+                            task.cancel()
+                            await asyncio.gather(task, return_exceptions=True)
+
+    def test_serial_unknown_distance_is_null(self):
+        for distance, expected in ((0xFFFF, None), (0, 0), (42, 42)):
+            with self.subTest(distance=distance):
+                frame = decode_alert_frame(encode_alert_frame(AlertFrameV2(dist_cm=distance)))
+                self.assertEqual(serial_data(frame)["dist_cm"], expected)
+
+    async def test_serial_alerts_follow_confirmed_class_and_idle(self):
+        station = Station("serial", None)
+        confirmed = FRAME
+        suspect = replace(confirmed, tinyml_state=AlertState.SUSPECT)
+        changed = replace(confirmed, tinyml_class=AlertClass.VITAL_SIGN)
+        idle = replace(confirmed, tinyml_state=AlertState.IDLE)
+        frames = [suspect, confirmed, confirmed, suspect, confirmed, changed, changed, idle, changed]
+        payload = b"".join(encode_alert_frame(frame) for frame in frames)
+        samples = asyncio.Queue()
+        with serial.serial_for_url("loop://", timeout=0.2) as connection, \
+                patch("main.serial.Serial", return_value=connection), \
+                patch.object(station, "publish", side_effect=lambda kind, data: samples.put_nowait((kind, data))):
+            connection.write(payload)
+            task = asyncio.create_task(read_serial(station, "COM5", 115200))
+            try:
+                async with asyncio.timeout(3):
+                    events = [await samples.get() for _ in range(1 + len(frames) + 3)]
+                self.assertEqual(events[0][0], "status")
+                self.assertEqual([data for kind, data in events if kind == "telemetry"],
+                                 [serial_data(frame) for frame in frames])
+                self.assertEqual([data["classification"] for kind, data in events if kind == "alert"],
+                                 ["structural_knock", "static", "static"])
+            finally:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+
+    async def test_serial_voice_cooldown_and_exception_fallback(self):
+        station = Station("serial", None)
+        messages = asyncio.Queue()
+        for job in ((1, "dynamic"), (2, "static"), (3, "unknown")):
+            station.voice_jobs.put_nowait(job)
+        with patch("main.time", wraps=time) as clock, \
+                patch.object(station.voice, "prepare", side_effect=RuntimeError("MP3 illisible")) as prepare, \
+                patch.object(station, "publish", side_effect=lambda kind, data: messages.put_nowait((kind, data))):
+            clock.monotonic.side_effect = [0, 0, 7.99, 8, 8]
+            task = asyncio.create_task(station.announce())
+            try:
+                async with asyncio.timeout(3):
+                    for expected_id in (1, 3):
+                        kind, data = await messages.get()
+                        self.assertEqual(kind, "voice")
+                        self.assertEqual(data["alert_id"], expected_id)
+                        self.assertEqual(data["source"], "text")
+                        self.assertTrue(data["text"])
+                self.assertEqual([call.args[0] for call in prepare.call_args_list], ["dynamic", "unknown"])
+            finally:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
 
 
 class VoiceTests(unittest.TestCase):
