@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -86,6 +87,266 @@ ThemeData tacticalTheme() {
       'idle' => ('Zone calme', emerald, Icons.check_circle_outline),
       _ => ('En attente', muted, Icons.sensors_outlined),
     };
+
+/// Gravité des ondes du scope : couleur, période de propagation et épaisseur.
+/// Le rouge reste réservé à l’alerte confirmée ; l’ambre couvre la présence
+/// suspectée et le choc piézo au-dessus du seuil (`flags & 0x08`).
+(String, Color, Duration, double) rippleTone(Reading? reading) {
+  if (reading?.state == 'confirmed') {
+    return (
+      'Alerte confirmée',
+      alertRed,
+      const Duration(milliseconds: 1200),
+      2.4,
+    );
+  }
+  final shock = ((reading?.flags ?? 0) & 0x08) != 0;
+  if (reading?.state == 'suspect' || shock) {
+    return (
+      shock ? 'Vibration forte' : 'Présence suspectée',
+      amber,
+      const Duration(milliseconds: 2000),
+      1.8,
+    );
+  }
+  return ('Veille', emerald, const Duration(milliseconds: 3200), 1.2);
+}
+
+/// Pastille de connexion : voyant pulsant à chaque nouvelle trame et âge de
+/// la dernière trame reçue, calculés côté interface sans toucher au flux.
+class LiveBadge extends StatefulWidget {
+  const LiveBadge({
+    required this.label,
+    required this.reading,
+    required this.live,
+    super.key,
+  });
+  final String label;
+  final Reading? reading;
+  final bool live;
+
+  @override
+  State<LiveBadge> createState() => _LiveBadgeState();
+}
+
+class _LiveBadgeState extends State<LiveBadge>
+    with SingleTickerProviderStateMixin {
+  static const staleAfter = Duration(seconds: 6);
+  late final pulse = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 900),
+    value: 1,
+  );
+  Timer? _clock;
+  DateTime? _last;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.reading != null) _last = DateTime.now();
+    _syncClock();
+  }
+
+  @override
+  void didUpdateWidget(LiveBadge oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!widget.live) {
+      _last = null;
+    } else if (widget.reading != null &&
+        !identical(widget.reading, oldWidget.reading)) {
+      _last = DateTime.now();
+      if (!MediaQuery.disableAnimationsOf(context)) pulse.forward(from: 0);
+    }
+    _syncClock();
+  }
+
+  void _syncClock() {
+    if (widget.live && _clock == null) {
+      _clock = Timer.periodic(const Duration(seconds: 1), (_) {
+        if (mounted) setState(() {});
+      });
+    } else if (!widget.live) {
+      _clock?.cancel();
+      _clock = null;
+    }
+  }
+
+  @override
+  void dispose() {
+    _clock?.cancel();
+    pulse.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final last = _last;
+    final age = last == null ? null : DateTime.now().difference(last);
+    final stale = age == null || age >= staleAfter;
+    final dot = !widget.live ? muted : (stale ? amber : emerald);
+    final status = !widget.live
+        ? null
+        : age == null
+        ? 'LIVE · en attente'
+        : '${stale ? 'SILENCE' : 'LIVE'} · ${age.inSeconds} s';
+    return Semantics(
+      label: status == null
+          ? widget.label
+          : '${widget.label}, ${stale ? 'aucune trame récente' : 'connectée'}, dernière trame il y a ${age?.inSeconds ?? '—'} secondes',
+      excludeSemantics: true,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          border: Border.all(color: widget.live && !stale ? emerald : border),
+          borderRadius: BorderRadius.circular(4),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox.square(
+              dimension: 14,
+              child: AnimatedBuilder(
+                animation: pulse,
+                builder: (context, _) => CustomPaint(
+                  painter: _PulsePainter(
+                    color: dot,
+                    progress: widget.live && !stale ? pulse.value : 1,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Text(
+              widget.label,
+              style: const TextStyle(
+                color: cyan,
+                fontSize: 10,
+                fontWeight: FontWeight.w600,
+                letterSpacing: .6,
+              ),
+            ),
+            if (status != null) ...[
+              const SizedBox(width: 8),
+              Text(
+                status,
+                style: TextStyle(
+                  color: stale ? amber : emerald,
+                  fontSize: 10,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: .6,
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _PulsePainter extends CustomPainter {
+  const _PulsePainter({required this.color, required this.progress});
+  final Color color;
+  final double progress;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = size.center(Offset.zero);
+    if (progress < 1) {
+      canvas.drawCircle(
+        center,
+        3 + progress * 4,
+        Paint()..color = color.withValues(alpha: (1 - progress) * .55),
+      );
+    }
+    canvas.drawCircle(center, 3.5, Paint()..color = color);
+  }
+
+  @override
+  bool shouldRepaint(_PulsePainter oldDelegate) =>
+      color != oldDelegate.color || progress != oldDelegate.progress;
+}
+
+/// Statut IMU compact : ambre maintenu ~2 s après un mouvement de la Sonde
+/// (`flags & 0x01` à 0), pour que le filtrage reste lisible entre deux trames.
+class ImuIndicator extends StatefulWidget {
+  const ImuIndicator({required this.reading, super.key});
+  final Reading? reading;
+
+  @override
+  State<ImuIndicator> createState() => _ImuIndicatorState();
+}
+
+class _ImuIndicatorState extends State<ImuIndicator> {
+  static const hold = Duration(seconds: 2);
+  Timer? _release;
+  bool _held = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _track();
+  }
+
+  @override
+  void didUpdateWidget(ImuIndicator oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(widget.reading, oldWidget.reading)) _track();
+  }
+
+  void _track() {
+    if (widget.reading?.imuStable != false) return;
+    _held = true;
+    _release?.cancel();
+    _release = Timer(hold, () {
+      if (mounted) setState(() => _held = false);
+    });
+  }
+
+  @override
+  void dispose() {
+    _release?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final imu = widget.reading?.imuStable;
+    final (text, color, icon) = imu == false || _held
+        ? ('Mouvement sonde · filtrage IMU', amber, Icons.vibration)
+        : imu == true
+        ? ('IMU · Sonde immobile', emerald, Icons.check_circle_outline)
+        : ('IMU · non fournie', muted, Icons.sensors_off_outlined);
+    return Semantics(
+      liveRegion: true,
+      label: text,
+      excludeSemantics: true,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          border: Border.all(color: color == muted ? border : color),
+          borderRadius: BorderRadius.circular(4),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, color: color, size: 14),
+            const SizedBox(width: 6),
+            Text(
+              text,
+              style: TextStyle(
+                color: color,
+                fontSize: 10,
+                fontWeight: FontWeight.w600,
+                letterSpacing: .6,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
 
 class Surface extends StatelessWidget {
   const Surface({required this.child, this.edge, super.key});
@@ -229,7 +490,11 @@ class _RadarScopeState extends State<RadarScope> with TickerProviderStateMixin {
     vsync: this,
     duration: const Duration(milliseconds: 1100),
   );
-  late final animation = Listenable.merge([sweep, shock]);
+  late final ripple = AnimationController(
+    vsync: this,
+    duration: rippleTone(widget.reading).$3,
+  );
+  late final animation = Listenable.merge([sweep, shock, ripple]);
 
   @override
   void didChangeDependencies() {
@@ -257,8 +522,15 @@ class _RadarScopeState extends State<RadarScope> with TickerProviderStateMixin {
         widget.reading!.radarLost) {
       sweep.stop();
       shock.stop();
-    } else if (!sweep.isAnimating) {
-      sweep.repeat();
+      ripple.stop();
+      return;
+    }
+    if (!sweep.isAnimating) sweep.repeat();
+    // Nous accélérons les ondes avec la gravité sans réinitialiser leur phase.
+    final period = rippleTone(widget.reading).$3;
+    if (ripple.duration != period || !ripple.isAnimating) {
+      ripple.duration = period;
+      ripple.repeat();
     }
   }
 
@@ -266,6 +538,7 @@ class _RadarScopeState extends State<RadarScope> with TickerProviderStateMixin {
   void dispose() {
     sweep.dispose();
     shock.dispose();
+    ripple.dispose();
     super.dispose();
   }
 
@@ -297,6 +570,8 @@ class _RadarScopeState extends State<RadarScope> with TickerProviderStateMixin {
                     serialMode: widget.serialMode,
                     sweep: sweep,
                     shock: shock,
+                    ripple: ripple,
+                    animated: !MediaQuery.disableAnimationsOf(context),
                     animation: animation,
                   ),
                 ),
@@ -315,12 +590,16 @@ class RadarPainter extends CustomPainter {
     required this.serialMode,
     required this.sweep,
     required this.shock,
+    required this.ripple,
+    required this.animated,
     required Listenable animation,
   }) : super(repaint: animation);
   final Reading? reading;
   final bool serialMode;
   final Animation<double> sweep;
   final Animation<double> shock;
+  final Animation<double> ripple;
+  final bool animated;
 
   void _label(
     Canvas canvas,
@@ -410,14 +689,35 @@ class RadarPainter extends CustomPainter {
     for (var i = 0; i <= 6; i++) {
       canvas.drawLine(origin, polar(math.pi + math.pi * i / 6, radius), line);
     }
+    final (_, tone, _, weight) = rippleTone(reading);
+    if (available) {
+      // Ondes concentriques (« goutte d’eau ») émises depuis la Sonde : purement
+      // radiales, elles ne suggèrent aucune direction.
+      const waves = 3;
+      for (var k = 0; k < waves; k++) {
+        final phase = animated
+            ? (ripple.value + k / waves) % 1
+            : (k + 1) / (waves + 1);
+        final fade = math.pow(1 - phase, 1.4).toDouble();
+        canvas.drawCircle(
+          origin,
+          radius * (.04 + phase * .96),
+          Paint()
+            ..color = tone.withValues(alpha: .08 + fade * .5)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = weight * (.6 + fade * .8),
+        );
+      }
+      canvas.drawCircle(origin, 7, Paint()..color = tone.withValues(alpha: .3));
+    }
     if (serialMode && (reading?.piezoShock ?? 0) > 0 && shock.value < 1) {
       canvas.drawCircle(
         origin,
         radius * (.12 + shock.value * .85),
         Paint()
-          ..color = amber.withValues(alpha: (1 - shock.value) * .7)
+          ..color = tone.withValues(alpha: (1 - shock.value) * .8)
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.5,
+          ..strokeWidth = 2.5,
       );
     }
     canvas.restore();
@@ -463,22 +763,45 @@ class RadarPainter extends CustomPainter {
         reading?.distance != null &&
         reading!.distance! >= 0 &&
         reading!.distance! <= 600) {
-      // Nous utilisons un axe fixe car le radar ne fournit aucun azimut.
-      final point = polar(-math.pi / 2, radius * reading!.distance! / 600);
-      final reticle = Paint()
-        ..color = cyan
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1;
-      canvas.drawCircle(point, 7, reticle);
-      canvas.drawLine(
-        point - const Offset(12, 0),
-        point + const Offset(12, 0),
-        reticle,
+      // Le LD2420 ne fournit qu’une distance radiale : nous traçons l’arc
+      // d’équidistance complet, jamais un point orienté.
+      final reach = radius * reading!.distance! / 600;
+      final phase = animated ? ripple.value * .96 + .04 : 1.0;
+      final impact = math.max(0.0, 1 - (phase * radius - reach).abs() / 28);
+      canvas.drawArc(
+        Rect.fromCircle(center: origin, radius: reach),
+        math.pi,
+        math.pi,
+        false,
+        Paint()
+          ..color = tone.withValues(alpha: .25 + impact * .2)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 7 + impact * 5,
       );
-      canvas.drawLine(
-        point - const Offset(0, 12),
-        point + const Offset(0, 12),
-        reticle,
+      canvas.drawArc(
+        Rect.fromCircle(center: origin, radius: reach),
+        math.pi,
+        math.pi,
+        false,
+        Paint()
+          ..color = tone
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2,
+      );
+      final tag = Offset(origin.dx, origin.dy - reach - 14);
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromCenter(center: tag, width: 64, height: 20),
+          const Radius.circular(4),
+        ),
+        Paint()..color = panel,
+      );
+      _label(
+        canvas,
+        '${(reading!.distance! / 100).toStringAsFixed(2)} m',
+        tag,
+        color: tone,
+        size: 12,
       );
     }
     canvas.drawCircle(origin, 3, Paint()..color = cyan);
@@ -516,5 +839,7 @@ class RadarPainter extends CustomPainter {
       reading != oldDelegate.reading ||
       serialMode != oldDelegate.serialMode ||
       sweep != oldDelegate.sweep ||
-      shock != oldDelegate.shock;
+      shock != oldDelegate.shock ||
+      ripple != oldDelegate.ripple ||
+      animated != oldDelegate.animated;
 }

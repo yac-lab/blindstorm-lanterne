@@ -146,12 +146,14 @@ class _ConsoleState extends State<Console> {
         spacing: 12,
         runSpacing: 8,
         children: [
-          StatusBadge(
-            feed.stationActive
+          LiveBadge(
+            label: feed.stationActive
                 ? (feed.serialMode ? 'STATION · SÉRIE' : 'STATION · REJEU')
                 : 'DÉMO · REJEU LOCAL',
-            color: cyan,
+            reading: feed.reading,
+            live: feed.stationActive,
           ),
+          ImuIndicator(reading: feed.reading),
           OutlinedButton.icon(
             onPressed: feed.soundEnabled && feed.soundMessage == null
                 ? null
@@ -207,28 +209,86 @@ class _ConsoleState extends State<Console> {
             spacing: 16,
             runSpacing: 8,
             children: [
-              Text(
-                lost
-                    ? 'Distance indisponible'
-                    : distance == null
-                    ? 'Distance non reçue'
-                    : 'Distance reçue · ${(distance / 100).toStringAsFixed(2)} m${distance > 600 ? ' · hors échelle' : ''}',
-                style: TextStyle(color: lost ? amber : ink),
+              Wrap(
+                spacing: 20,
+                runSpacing: 4,
+                children: [
+                  Text(
+                    lost
+                        ? 'Distance indisponible'
+                        : distance == null
+                        ? 'Distance non reçue'
+                        : 'Distance reçue · ${(distance / 100).toStringAsFixed(2)} m${distance > 600 ? ' · hors échelle' : ''}',
+                    style: TextStyle(color: lost ? amber : ink),
+                  ),
+                  if (reading?.piezoShock case final piezo?)
+                    Text(
+                      'Piézo · $piezo',
+                      style: TextStyle(
+                        color: rippleTone(reading).$2,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                ],
               ),
               Text(
                 feed.serialMode
-                    ? 'Axe indicatif · aucune direction mesurée'
+                    ? 'Arc d’équidistance · aucune direction mesurée'
                     : 'Énergie brute · 0–65 535 · aucune direction mesurée',
                 style: const TextStyle(color: muted, fontSize: 12),
               ),
             ],
           ),
+          const SizedBox(height: 10),
+          _rippleLegend(reading),
           if (_notice() case final notice?) ...[
             const SizedBox(height: 12),
             notice,
           ],
         ],
       ),
+    );
+  }
+
+  /// Légende des ondes : la gravité courante est soulignée, sans dépendre
+  /// uniquement de la couleur.
+  Widget _rippleLegend(Reading? reading) {
+    final current = reading == null || reading.radarLost
+        ? null
+        : rippleTone(reading).$2;
+    Widget item(String text, Color color) {
+      final active = color == current;
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            active ? Icons.radio_button_checked : Icons.circle_outlined,
+            color: color,
+            size: 12,
+          ),
+          const SizedBox(width: 6),
+          Text(
+            text,
+            style: TextStyle(
+              color: active ? color : muted,
+              fontSize: 12,
+              fontWeight: active ? FontWeight.w700 : FontWeight.w400,
+            ),
+          ),
+        ],
+      );
+    }
+
+    return Wrap(
+      spacing: 16,
+      runSpacing: 6,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        const Text('Ondes', style: TextStyle(color: muted, fontSize: 12)),
+        item('Veille · vibration faible', emerald),
+        item('Suspect · vibration forte', amber),
+        item('Alerte confirmée', alertRed),
+      ],
     );
   }
 

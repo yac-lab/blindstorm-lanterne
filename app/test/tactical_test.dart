@@ -76,6 +76,40 @@ void main() {
     },
   );
 
+  test('Nous graduons les ondes du vert au rouge selon la gravité', () {
+    expect(rippleTone(sample()).$2, emerald);
+    expect(rippleTone(sample(flags: 0x09)).$2, amber);
+    expect(rippleTone(sample(state: 'suspect')).$2, amber);
+    expect(rippleTone(sample(state: 'confirmed')).$2, alertRed);
+    expect(
+      rippleTone(sample(state: 'confirmed')).$3 < rippleTone(sample()).$3,
+      isTrue,
+    );
+  });
+
+  testWidgets('Nous affichons LIVE et maintenons l’ambre IMU 2 s', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1280, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final feed = FixtureFeed()
+      ..stationActive = true
+      ..reading = sample();
+    addTearDown(feed.dispose);
+    await tester.pumpWidget(host(feed));
+    expect(find.textContaining('LIVE ·'), findsOneWidget);
+    expect(find.text('IMU · Sonde immobile'), findsOneWidget);
+    feed.publish(sample(flags: 0));
+    await tester.pump();
+    expect(find.text('Mouvement sonde · filtrage IMU'), findsOneWidget);
+    feed.publish(sample());
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Mouvement sonde · filtrage IMU'), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 1100));
+    expect(find.text('IMU · Sonde immobile'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   for (final width in [375.0, 1280.0]) {
     testWidgets(
       'Nous conservons la présentation et les commandes à ${width.toInt()} px',

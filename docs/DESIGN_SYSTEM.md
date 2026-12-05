@@ -31,7 +31,7 @@ Nous dessinons deux barres horizontales fines en haut et en bas, silhouette Lant
 
 Nous conservons cet ordre sur desktop et mobile, dès 375 px :
 
-1. En-tête compact : logo, titre, badge de source effective Démo/Station et bouton « Activer le son ».
+1. En-tête compact : logo, titre, badge de source effective Démo/Station (voyant émeraude pulsant à chaque trame et âge de la dernière trame `LIVE · n s` lorsque la Station est connectée, ambre `SILENCE` au-delà de 6 s), statut IMU compact (ambre « Mouvement sonde · filtrage IMU » maintenu 2 s) et bouton « Activer le son ».
 2. Scope radar central, toujours présent, avec état explicite.
 3. Carte « Décision & probabilité » et bandeau vocal créole haïtien. À partir de 900 px, ces deux cartes sont côte à côte ; en dessous, elles se suivent.
 4. Panneau « Télémétrie avancée », fermé par défaut.
@@ -43,7 +43,8 @@ Nous limitons la largeur du contenu à 1 180 px et celle du scope à 780 px. Le 
 Nous dessinons un demi-cercle gradué de 0 à 6 m, des repères fins, un grain de poussière très léger et déterministe, traversé par un faisceau cyan. Le faisceau est une animation de lecture, pas une mesure d’orientation.
 
 - **Démo / Rejeu** : nous affichons les 16 portes numérotées de 0 à 15 le long de l’arc. Leur intensité et leur taille suivent l’énergie brute, bornée à 0–65 535. Une porte sans mesure reste neutre. La disposition est schématique et ne représente aucun azimut.
-- **Série** : nous affichons un réticule à la distance reçue sur un axe fixe, ainsi qu’une onde circulaire ambre à réception d’un choc piézo positif. Nous ne fabriquons pas de portes absentes du flux Série.
+- **Ondes concentriques** (Démo et Série) : des ondes « goutte d’eau » partent de la Sonde, purement radiales. Leur couleur et leur cadence suivent la gravité : émeraude lente en veille, ambre pour une présence suspectée ou un choc piézo au-dessus du seuil (`flags & 0x08`), rouge rapide et épaisse uniquement pour une alerte `confirmed`. Une légende sous le scope souligne la gravité courante.
+- **Série** : nous traçons l’arc d’équidistance complet à la distance reçue (le LD2420 ne mesure aucun angle), étiqueté en mètres, ainsi qu’une onde marquée à réception d’un choc piézo positif ; la valeur piézo s’affiche sous le scope. Nous ne fabriquons pas de portes absentes du flux Série.
 - **Radar sans signal** : dès `flags & 0x04`, nous masquons la distance et le réticule, arrêtons le balayage et affichons « RADAR SANS SIGNAL » en ambre.
 - **Attente / distance absente** : nous conservons la grille et affichons un libellé explicite ; jamais de panneau vide.
 - **Distance supérieure à 6 m** : nous conservons la valeur reçue dans le texte, signalons le dépassement et ne plaçons pas de faux réticule à 6 m.
