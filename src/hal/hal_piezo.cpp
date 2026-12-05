@@ -51,6 +51,11 @@ bool PiezoAdc::poll(uint32_t now_us, uint16_t& peak) noexcept {
         if (static_cast<uint16_t>(dev) > peak_) {
             peak_ = static_cast<uint16_t>(dev);
         }
+#if BS_DIAG_TEXT
+        if (static_cast<uint16_t>(dev) > diagnostic_peak_) {
+            diagnostic_peak_ = static_cast<uint16_t>(dev);
+        }
+#endif
         if (++count_ >= bs::hw::kPiezoWindowSamples) {
             peak = peak_;
             count_ = 0U;

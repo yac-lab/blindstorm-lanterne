@@ -4,6 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "config.h"
 #include "core/hal_status.h"
 
 namespace bs::hal {
@@ -18,6 +19,10 @@ public:
     /// À appeler à chaque tour de loop() : termine l'émission, gère le délai max.
     void poll(uint32_t now_ms) noexcept;
     bool txBusy() const noexcept { return tx_busy_; }
+#if BS_DIAG_TEXT
+    /// Code RadioLib de begin() (0 = OK, 1 = initialisation non lancée).
+    int16_t initCode() const noexcept { return init_code_; }
+#endif
     /// Passerelle : met la radio en écoute continue.
     bool startListening() noexcept;
     /// Récupère une trame reçue (faux s'il n'y en a pas). Réarme l'écoute.
@@ -27,6 +32,9 @@ private:
     void paMode(bool tx) noexcept;
 
     uint32_t tx_deadline_ms_ = 0U;
+#if BS_DIAG_TEXT
+    int16_t init_code_ = 1;
+#endif
     bool ready_ = false;
     bool tx_busy_ = false;
     bool listening_ = false;

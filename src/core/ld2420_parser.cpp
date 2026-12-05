@@ -46,6 +46,9 @@ void Ld2420Parser::reset(uint32_t now_ms) noexcept {
     bin_len_lo_ = 0U;
     prefix_pos_ = 0U;
     ascii_len_ = 0U;
+#if BS_DIAG_TEXT
+    latest_frame_bytes_ = 0U;
+#endif
     state_ = State::Idle;
     bin_kind_ = BinKind::Data;
     has_reading_ = false;
@@ -214,6 +217,9 @@ size_t Ld2420Parser::stepByte(uint8_t initial_byte, uint32_t now_ms) noexcept {
             case State::AsciiLine: {
                 pushWindow(byte);
                 if (byte == static_cast<uint8_t>('\n')) {
+#if BS_DIAG_TEXT
+                    const uint8_t frame_bytes = ascii_len_ + (saw_cr_ ? 2U : 1U);
+#endif
                     clearWindow();
                     state_ = State::Idle;
                     saw_cr_ = false;
@@ -222,6 +228,9 @@ size_t Ld2420Parser::stepByte(uint8_t initial_byte, uint32_t now_ms) noexcept {
                         break;
                     }
                     if (parseAsciiLine(now_ms)) {
+#if BS_DIAG_TEXT
+                        latest_frame_bytes_ = frame_bytes;
+#endif
                         ++decoded;
                     } else {
                         ++stats_.invalid_frames;
@@ -301,6 +310,9 @@ size_t Ld2420Parser::stepByte(uint8_t initial_byte, uint32_t now_ms) noexcept {
                     state_ = State::Idle;
                     in_error_episode_ = false;
                     if (bin_kind_ == BinKind::Data && parseBinaryDataPayload(now_ms)) {
+#if BS_DIAG_TEXT
+                        latest_frame_bytes_ = static_cast<uint8_t>(kDataHeader.size() + 2U + expected_total);
+#endif
                         ++decoded;
                     }
                     break;

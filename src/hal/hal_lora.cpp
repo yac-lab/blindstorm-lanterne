@@ -55,6 +55,9 @@ HalStatus LoraRadio::begin() noexcept {
     const int16_t st = g_radio.begin(bs::hw::kLoraFreqMhz, kBandwidthKhz, kSpreadingFactor,
                                      kCodingRate, kSyncWord, bs::hw::kLoraTxDbmDefault,
                                      kPreambleSymbols, kTcxoVolts, false);
+#if BS_DIAG_TEXT
+    init_code_ = st;
+#endif
     if (st != RADIOLIB_ERR_NONE) {
         return HalStatus::BUS_ERR;
     }

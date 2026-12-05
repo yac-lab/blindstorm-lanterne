@@ -6,6 +6,8 @@
 
 #include <array>
 
+#include "config.h"
+
 namespace bs::core {
 
 inline constexpr size_t kLd2420GateCount = 16U;
@@ -43,6 +45,9 @@ public:
     const RadarReading& latest() const noexcept;
     bool isSignalLost(uint32_t now_ms, uint32_t timeout_ms) const noexcept;
     const RadarParserStats& stats() const noexcept;
+#if BS_DIAG_TEXT
+    uint8_t latestFrameBytes() const noexcept { return latest_frame_bytes_; }
+#endif
 
 private:
     static constexpr size_t kMaxAsciiLineBytes = 32U;
@@ -88,6 +93,9 @@ private:
     uint8_t bin_len_lo_ = 0U;
     uint8_t prefix_pos_ = 0U;
     uint8_t ascii_len_ = 0U;
+#if BS_DIAG_TEXT
+    uint8_t latest_frame_bytes_ = 0U;
+#endif
     State state_ = State::Idle;
     BinKind bin_kind_ = BinKind::Data;
     bool has_reading_ = false;

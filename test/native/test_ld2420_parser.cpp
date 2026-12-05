@@ -62,6 +62,9 @@ void test_ld2420_ascii_nominal_sequence_no_flicker(bs::test::SuiteContext& ctx) 
 
     // First message since boot/reset is "ON\r\n": initializes distance_cm to 0
     BS_TEST_CHECK(ctx, feedAscii(parser, "ON\r\n", 50U) == 1U);
+#if BS_DIAG_TEXT
+    BS_TEST_CHECK(ctx, parser.latestFrameBytes() == 4U);
+#endif
     BS_TEST_CHECK(ctx, parser.hasReading());
     BS_TEST_CHECK(ctx, parser.latest().state == RadarTargetState::PresentSimple);
     BS_TEST_CHECK(ctx, parser.latest().distance_cm == 0U);
@@ -100,6 +103,9 @@ void test_ld2420_ascii_nominal_sequence_no_flicker(bs::test::SuiteContext& ctx) 
 
     // OFF resets state to None and distance_cm to 0
     BS_TEST_CHECK(ctx, feedAscii(parser, "OFF   \n", 700U) == 1U);
+#if BS_DIAG_TEXT
+    BS_TEST_CHECK(ctx, parser.latestFrameBytes() == 7U);
+#endif
     BS_TEST_CHECK(ctx, parser.latest().state == RadarTargetState::None);
     BS_TEST_CHECK(ctx, parser.latest().distance_cm == 0U);
 
@@ -214,6 +220,9 @@ void test_ld2420_binary_energy_states_and_embedded_magic_bytes(bs::test::SuiteCo
     };
 
     BS_TEST_CHECK(ctx, parser.feedBuffer(moving_frame, sizeof(moving_frame), 500U) == 1U);
+#if BS_DIAG_TEXT
+    BS_TEST_CHECK(ctx, parser.latestFrameBytes() == sizeof(moving_frame));
+#endif
     BS_TEST_CHECK(ctx, parser.latest().state == RadarTargetState::Moving);
     BS_TEST_CHECK(ctx, parser.latest().distance_cm == 300U);
     BS_TEST_CHECK(ctx, parser.latest().timestamp_ms == 500U);
@@ -273,6 +282,9 @@ void test_ld2420_ack_ignored_and_dynamic_bimode_switch(bs::test::SuiteContext& c
         0x04U, 0x03U, 0x02U, 0x01U,
     };
     BS_TEST_CHECK(ctx, parser.feedBuffer(ack_frame, sizeof(ack_frame), 150U) == 0U);
+#if BS_DIAG_TEXT
+    BS_TEST_CHECK(ctx, parser.latestFrameBytes() == 11U);
+#endif
     BS_TEST_CHECK(ctx, parser.latest().state == RadarTargetState::PresentSimple);
     BS_TEST_CHECK(ctx, parser.latest().distance_cm == 160U);
     BS_TEST_CHECK(ctx, parser.latest().timestamp_ms == 100U);

@@ -16,6 +16,14 @@
 static_assert((BS_NODE_ROLE == BS_ROLE_PROBE) || (BS_NODE_ROLE == BS_ROLE_GATEWAY),
               "BS_NODE_ROLE must be BS_ROLE_PROBE (1) or BS_ROLE_GATEWAY (2)");
 
+// Nous activons le diagnostic texte USB avec l’environnement probe_diag.
+#ifndef BS_DIAG_TEXT
+#define BS_DIAG_TEXT 0
+#endif
+
+static_assert(BS_DIAG_TEXT == 0 || (BS_DIAG_TEXT == 1 && BS_NODE_ROLE == BS_ROLE_PROBE),
+              "BS_DIAG_TEXT=1 requires the probe role");
+
 // ============================================================================
 // 2. Hardware feature flags (0 = disabled, 1 = enabled)
 // ============================================================================
