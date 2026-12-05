@@ -5,6 +5,7 @@ import asyncio
 from collections import deque
 from itertools import count
 import json
+from pathlib import Path
 import time
 
 from dotenv import load_dotenv
@@ -14,6 +15,7 @@ import serial
 from websockets.asyncio.server import ServerConnection, broadcast, serve
 from websockets.exceptions import ConnectionClosed
 
+from analysis import SessionAnalyzer, SessionJournal, describe
 from alert_frame import DIST_UNKNOWN, AlertClass, AlertFrameStream, AlertFrameV2, AlertState
 from train_model import CLASSES, DATA_DIR, FEATURE_NAMES, MODEL_PATH, STATION_DIR, load_capture_rows
 from voice_service import VoiceService, text_message
@@ -24,6 +26,8 @@ SCENARIOS = (*CLASSES, "auto")
 WINDOW_MS = 3000
 SERIAL_RETRY_SECONDS = 1
 SERIAL_VOICE_INTERVAL = 4
+ANALYSIS_REPORT_SECONDS = 10
+JOURNAL_DIR = STATION_DIR.parent / "data" / "sessions"
 SERIAL_CLASS = {
     AlertClass.NONE: "absent",
     AlertClass.PRESENCE: "dynamic",
@@ -43,6 +47,52 @@ class Station:
         self.alert_ids = count(1)
         self.voice = VoiceService(STATION_DIR / "audio")
         self.voice_jobs: asyncio.Queue[tuple[int, str]] = asyncio.Queue(maxsize=16)
+        self.analyzer: SessionAnalyzer | None = None
+        self.journal: SessionJournal | None = None
+
+    def enable_analysis(self, journal_dir: Path | None) -> None:
+        """Activons l'analyse temporelle, copie isolée du flux Série."""
+        self.analyzer = SessionAnalyzer()
+        if journal_dir is not None:
+            try:
+                self.journal = SessionJournal(journal_dir)
+                print(f"Journal de session — {self.journal.path}", flush=True)
+            except OSError as error:
+                print(f"Journal de session désactivé — {error}", flush=True)
+
+    def observe(self, frame: AlertFrameV2, data: dict) -> None:
+        """Copie isolée : une panne d'analyse ou de journal n'affecte jamais le direct."""
+        if self.analyzer is None:
+            return
+        try:
+            self.analyzer.observe(frame)
+            if self.journal is not None:
+                self.journal.write("frame", data)
+        except Exception as error:  # noqa: BLE001 — l'analyse ne doit jamais interrompre le direct
+            print(f"Analyse désactivée — {error!r}", flush=True)
+            self.analyzer = None
+            self.close_journal()
+
+    def close_journal(self) -> None:
+        if self.journal is not None:
+            self.journal.close()
+            self.journal = None
+
+    async def report_analysis(self) -> None:
+        """Affichons une synthèse périodique dans la console et le journal."""
+        while True:
+            await asyncio.sleep(ANALYSIS_REPORT_SECONDS)
+            if self.analyzer is None:
+                continue
+            try:
+                for snapshot in self.analyzer.snapshot():
+                    print(describe(snapshot), flush=True)
+                    if self.journal is not None:
+                        self.journal.write("assessment", snapshot)
+            except Exception as error:  # noqa: BLE001
+                print(f"Analyse désactivée — {error!r}", flush=True)
+                self.analyzer = None
+                self.close_journal()
 
     def message(self, kind: str, data: dict) -> str:
         return json.dumps({
@@ -143,7 +193,9 @@ async def read_serial(station: Station, port: str, baud: int) -> None:
                         elif frame.tinyml_state == AlertState.CONFIRMED:
                             alert = confirmed_classes.get(frame.node_id) != frame.tinyml_class
                             confirmed_classes[frame.node_id] = frame.tinyml_class
-                        station.sample(serial_data(frame), alert=alert)
+                        data = serial_data(frame)
+                        station.sample(data, alert=alert)
+                        station.observe(frame, data)
         except serial.SerialException:
             station.serial_connected = False
             station.publish("error", {"code": "serial_lost"})
@@ -211,19 +263,25 @@ async def run(args: argparse.Namespace) -> None:
     load_dotenv(STATION_DIR / ".env")
     station = Station(args.mode, args.scenario if args.mode == "replay" else None)
     replay = Replay() if args.mode == "replay" else None
+    if args.mode == "serial":
+        station.enable_analysis(None if args.no_journal else args.journal_dir)
     async with serve(station.handle, args.host, args.ws_port, max_size=4096) as server:
         port = server.sockets[0].getsockname()[1]
         host = f"[{args.host}]" if ":" in args.host else args.host
         print(f"Station {args.mode} — ws://{host}:{port}", flush=True)
-        voice_task = asyncio.create_task(station.announce())
+        tasks = [asyncio.create_task(station.announce())]
+        if station.analyzer is not None:
+            tasks.append(asyncio.create_task(station.report_analysis()))
         try:
             if replay is not None:
                 await replay.run(station)
             else:
                 await read_serial(station, args.port, args.baud)
         finally:
-            voice_task.cancel()
-            await asyncio.gather(voice_task, return_exceptions=True)
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            station.close_journal()
 
 
 def main() -> None:
@@ -234,6 +292,10 @@ def main() -> None:
     parser.add_argument("--ws-port", type=int, default=8765, help="port WebSocket local")
     parser.add_argument("--port", help="port Série de la Passerelle (ex. COM5)")
     parser.add_argument("--baud", type=int, default=115200, help="débit Série")
+    parser.add_argument("--journal-dir", type=Path, default=JOURNAL_DIR,
+                        help="dossier du journal de session Série (JSONL)")
+    parser.add_argument("--no-journal", action="store_true",
+                        help="analyse en console uniquement, sans journal sur disque")
     args = parser.parse_args()
     if not 0 <= args.ws_port <= 65535:
         parser.error("--ws-port doit être compris entre 0 et 65535")
