@@ -28,7 +28,7 @@ bool writeReg(uint8_t reg, uint8_t value) noexcept {
 }
 
 // ±2 g : 16384 LSB/g => mg = raw * 1000 / 16384 = raw * 125 / 2048.
-int16_t toMg(int16_t raw) noexcept {
+[[maybe_unused]] int16_t toMg(int16_t raw) noexcept {
     return static_cast<int16_t>((static_cast<int32_t>(raw) * 125) / 2048);
 }
 } // namespace

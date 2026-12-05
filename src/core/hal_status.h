@@ -3,6 +3,10 @@
 
 #include <stdint.h>
 
+#ifdef DISABLED
+#undef DISABLED // macro Arduino (esp32-hal-gpio.h) en conflit avec HalStatus::DISABLED
+#endif
+
 namespace bs {
 
 enum class HalStatus : uint8_t {

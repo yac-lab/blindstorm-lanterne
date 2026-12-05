@@ -9,9 +9,12 @@
 #endif
 
 #if BS_FEAT_RF_PASSIVE_SCAN
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-parameter"
 #include <BLEAdvertisedDevice.h>
 #include <BLEDevice.h>
 #include <BLEScan.h>
+#pragma GCC diagnostic pop
 #include <string.h>
 #endif
 
@@ -26,7 +29,7 @@ volatile uint16_t g_count = 0U;
 class Collector : public BLEAdvertisedDeviceCallbacks {
 public:
     void onResult(BLEAdvertisedDevice device) override {
-        const uint8_t* a = *device.getAddress().getNative();
+        const uint8_t* a = device.getAddress().getNative();
         const uint16_t n = g_count;
         for (uint16_t i = 0U; i < n; ++i) {
             if (memcmp(g_addr[i], a, 6U) == 0) {

@@ -1,7 +1,10 @@
 #include "hal/hal_lora.h"
 
 #include <Arduino.h>
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wcpp" // avertissement RadioLib sur USB CDC
 #include <RadioLib.h>
+#pragma GCC diagnostic pop
 #include <SPI.h>
 
 #include "config.h"
