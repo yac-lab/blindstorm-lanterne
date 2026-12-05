@@ -39,3 +39,6 @@ station/assets/cache/
 
 # Cache Cloudflare Pages
 .wrangler/
+
+# Artefacts Playwright MCP (captures, journaux)
+.playwright-mcp/
