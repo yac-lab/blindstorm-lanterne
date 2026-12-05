@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>BlindStorm · Équipe Lanterne</title>
+  <rect width="64" height="64" rx="8" fill="#090B10"/>
+  <g fill="none" stroke="#38BDF8" stroke-width="2" stroke-linecap="round">
+    <path d="M12 7h40M12 57h40"/>
+    <path d="M49.196 37.319A18 18 0 1 1 47.025 22.088"/>
+    <path d="M34.942 21.401A11 11 0 0 1 43 32M32 32l11-11"/>
+  </g>
+  <circle cx="32" cy="32" r="7" fill="#38BDF8" opacity=".12"/>
+  <circle cx="32" cy="32" r="3" fill="#38BDF8"/>
+</svg>

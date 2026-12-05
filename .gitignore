@@ -42,3 +42,6 @@ station/assets/cache/
 
 # Journaux de session Série (analyse temporelle Station)
 data/sessions/
+
+# Artefacts Playwright MCP (captures, journaux)
+.playwright-mcp/
