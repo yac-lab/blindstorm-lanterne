@@ -1,0 +1,281 @@
+#include "core/probe_engine.h"
+
+namespace bs::core {
+
+namespace {
+
+constexpr uint8_t kFallbackConfidencePct = 60U; // Lecture sans énergies de portes
+constexpr uint8_t kKnockSingleConfidencePct = 60U;
+constexpr uint8_t kKnockDoubleConfidencePct = 90U;
+constexpr uint8_t kCorroboratedConfidencePct = 90U;
+
+int32_t absDiff(int16_t a, int16_t b) noexcept {
+    const int32_t d = static_cast<int32_t>(a) - static_cast<int32_t>(b);
+    return (d < 0) ? -d : d;
+}
+
+AlertClass toAlertClass(RadarClass c) noexcept {
+    switch (c) {
+        case RadarClass::Dynamic: return AlertClass::Presence;
+        case RadarClass::Static:  return AlertClass::VitalSign;
+        case RadarClass::Absent:  break;
+    }
+    return AlertClass::None;
+}
+
+// Repli quand le LD2420 n'a pas fourni les énergies (mode ASCII simple).
+TinyMlResult fallbackFromState(RadarTargetState s) noexcept {
+    switch (s) {
+        case RadarTargetState::Moving:
+        case RadarTargetState::PresentSimple:
+            return TinyMlResult{RadarClass::Dynamic, kFallbackConfidencePct, true};
+        case RadarTargetState::Static:
+            return TinyMlResult{RadarClass::Static, kFallbackConfidencePct, true};
+        case RadarTargetState::None:
+            break;
+    }
+    return TinyMlResult{RadarClass::Absent, kFallbackConfidencePct, true};
+}
+
+} // namespace
+
+ProbeEngine::ProbeEngine(uint8_t node_id, const ProbeEngineConfig& config) noexcept
+    : cfg_(config), parser_(0U), node_id_(node_id) {}
+
+void ProbeEngine::reset(uint32_t now_ms) noexcept {
+    const uint8_t node = node_id_;
+    const ProbeEngineConfig cfg = cfg_;
+    *this = ProbeEngine(node, cfg);
+    parser_.reset(now_ms);
+    origin_ms_ = now_ms;
+}
+
+size_t ProbeEngine::feedRadarBytes(const uint8_t* data, size_t len, uint32_t now_ms) noexcept {
+    if (data == nullptr) {
+        return 0U;
+    }
+    size_t readings = 0U;
+    for (size_t i = 0U; i < len; ++i) {
+        if (parser_.feedByte(data[i], now_ms)) {
+            ++readings;
+            processRadar(parser_.latest(), now_ms);
+        }
+    }
+    return readings;
+}
+
+void ProbeEngine::feedRadarReading(const RadarReading& reading, uint32_t now_ms) noexcept {
+    processRadar(reading, now_ms);
+}
+
+void ProbeEngine::feedImuAccel(int16_t ax_mg, int16_t ay_mg, int16_t az_mg,
+                               uint32_t now_ms) noexcept {
+    if (!imu_seen_) {
+        imu_seen_ = true;
+        last_unstable_ms_ = now_ms; // Calme requis avant de se déclarer stable
+    } else {
+        const int32_t motion = absDiff(ax_mg, prev_ax_) + absDiff(ay_mg, prev_ay_) +
+                               absDiff(az_mg, prev_az_);
+        if (motion > static_cast<int32_t>(cfg_.imu_motion_threshold_mg)) {
+            last_unstable_ms_ = now_ms;
+        }
+    }
+    prev_ax_ = ax_mg;
+    prev_ay_ = ay_mg;
+    prev_az_ = az_mg;
+    last_imu_ms_ = now_ms;
+}
+
+bool ProbeEngine::isImuStable(uint32_t now_ms) const noexcept {
+    if (!imu_seen_ || (now_ms - last_imu_ms_) > cfg_.imu_stale_ms) {
+        return false;
+    }
+    return (now_ms - last_unstable_ms_) >= cfg_.imu_stable_hold_ms;
+}
+
+bool ProbeEngine::isRadarLost(uint32_t now_ms) const noexcept {
+    const uint32_t ref = has_radar_ ? last_radar_ms_ : origin_ms_;
+    return !has_radar_ || (now_ms - ref) > cfg_.radar_timeout_ms;
+}
+
+void ProbeEngine::feedPiezoPeak(uint16_t peak_counts, uint32_t now_ms) noexcept {
+    if (peak_counts > piezo_peak_since_tx_) {
+        piezo_peak_since_tx_ = peak_counts;
+    }
+    const bool above = peak_counts >= cfg_.piezo_threshold;
+    const bool rising = above && !piezo_above_;
+    piezo_above_ = above;
+    if (!rising) {
+        return;
+    }
+    // Sonde en mouvement : le choc vient de la Sonde elle-même, pas de la structure.
+    if (imu_seen_ && !isImuStable(now_ms)) {
+        return;
+    }
+    if (knock_count_ > 0U && (now_ms - last_knock_ms_) < cfg_.knock_min_gap_ms) {
+        return;
+    }
+    if (knock_count_ > 0U && (now_ms - first_knock_ms_) > cfg_.knock_window_ms) {
+        knock_count_ = 0U;
+    }
+    if (knock_count_ == 0U) {
+        first_knock_ms_ = now_ms;
+    }
+    if (knock_count_ < 255U) {
+        ++knock_count_;
+    }
+    last_knock_ms_ = now_ms;
+    knock_since_tx_ = true;
+}
+
+void ProbeEngine::feedBleCount(uint16_t count, uint32_t) noexcept {
+    ble_count_ = (count > 255U) ? 255U : static_cast<uint8_t>(count);
+}
+
+void ProbeEngine::clearRadarTracker() noexcept {
+    radar_cls_ = AlertClass::None;
+    radar_state_ = AlertState::Idle;
+    radar_conf_ = 0U;
+    positive_streak_ = 0U;
+    absent_streak_ = 0U;
+}
+
+void ProbeEngine::processRadar(const RadarReading& reading, uint32_t now_ms) noexcept {
+    last_reading_ = reading;
+    last_radar_ms_ = now_ms;
+    has_radar_ = true;
+
+    // Sonde en mouvement : lecture radar peu fiable, nous gelons les compteurs.
+    if (imu_seen_ && !isImuStable(now_ms)) {
+        return;
+    }
+
+    TinyMlResult r = classifyRadarReading(reading);
+    if (!r.valid) {
+        r = fallbackFromState(reading.state);
+    }
+    const AlertClass cand = toAlertClass(r.cls);
+
+    if (cand == AlertClass::None) {
+        positive_streak_ = 0U;
+        if (absent_streak_ < 255U) {
+            ++absent_streak_;
+        }
+        if (absent_streak_ >= cfg_.clear_readings) {
+            clearRadarTracker();
+            absent_streak_ = cfg_.clear_readings;
+        }
+        return;
+    }
+
+    absent_streak_ = 0U;
+    if (cand == radar_cls_) {
+        if (positive_streak_ < 255U) {
+            ++positive_streak_;
+        }
+    } else {
+        radar_cls_ = cand;
+        positive_streak_ = 1U;
+    }
+    radar_conf_ = r.confidence_pct;
+    radar_state_ = (positive_streak_ >= cfg_.confirm_readings) ? AlertState::Confirmed
+                                                               : AlertState::Suspect;
+}
+
+ProbeEngine::KnockLevel ProbeEngine::knockLevel(uint32_t now_ms) noexcept {
+    if (knock_count_ > 0U && (now_ms - first_knock_ms_) > cfg_.knock_window_ms) {
+        knock_count_ = 0U;
+    }
+    if (knock_count_ >= 2U) {
+        return KnockLevel::Double;
+    }
+    return (knock_count_ == 1U) ? KnockLevel::Single : KnockLevel::None;
+}
+
+ProbeDecision ProbeEngine::evaluate(uint32_t now_ms) noexcept {
+    if (isRadarLost(now_ms)) {
+        clearRadarTracker();
+    }
+    const KnockLevel knock = knockLevel(now_ms);
+
+    ProbeDecision d{};
+    if (knock == KnockLevel::Double) {
+        d.cls = AlertClass::StructuralKnock;
+        d.state = AlertState::Confirmed;
+        d.confidence_pct = kKnockDoubleConfidencePct;
+        return d;
+    }
+    if (radar_state_ == AlertState::Confirmed) {
+        d.cls = radar_cls_;
+        d.state = AlertState::Confirmed;
+        d.confidence_pct = radar_conf_;
+        return d;
+    }
+    if (radar_state_ == AlertState::Suspect) {
+        d.cls = radar_cls_;
+        d.confidence_pct = radar_conf_;
+        if (knock == KnockLevel::Single) { // Corroboration radar + coup
+            d.state = AlertState::Confirmed;
+            d.confidence_pct = (radar_conf_ > kCorroboratedConfidencePct) ? radar_conf_
+                                                                           : kCorroboratedConfidencePct;
+        } else {
+            d.state = AlertState::Suspect;
+        }
+        return d;
+    }
+    if (knock == KnockLevel::Single) {
+        d.cls = AlertClass::StructuralKnock;
+        d.state = AlertState::Suspect;
+        d.confidence_pct = kKnockSingleConfidencePct;
+    }
+    return d;
+}
+
+bool ProbeEngine::poll(uint32_t now_ms, AlertFrameV2& out) noexcept {
+    const ProbeDecision d = evaluate(now_ms);
+    const bool alerting = (d.state != AlertState::Idle);
+    const uint32_t period = alerting ? cfg_.alert_cooldown_ms : cfg_.heartbeat_ms;
+    if (has_tx_ && (now_ms - last_tx_ms_) < period) {
+        return false;
+    }
+
+    const bool radar_lost = isRadarLost(now_ms);
+    AlertFrameV2 f{};
+    f.type = static_cast<uint8_t>(alerting ? AlertFrameType::Alert : AlertFrameType::Heartbeat);
+    f.seq = seq_;
+    f.uptime_ms = now_ms;
+    f.dist_cm = radar_lost ? kAlertDistUnknown : last_reading_.distance_cm;
+    f.piezo_shock = piezo_peak_since_tx_;
+    f.tinyml_class = static_cast<uint8_t>(d.cls);
+    f.tinyml_state = static_cast<uint8_t>(d.state);
+    f.confidence_pct = (d.confidence_pct > kAlertConfidenceMax) ? kAlertConfidenceMax
+                                                                : d.confidence_pct;
+    uint8_t flags = 0U;
+    if (isImuStable(now_ms)) {
+        flags |= kAlertFlagImuStable;
+    }
+    if (ble_count_ > 0U) {
+        flags |= kAlertFlagBleDevices;
+    }
+    if (radar_lost) {
+        flags |= kAlertFlagRadarLost;
+    }
+    if (knock_since_tx_) {
+        flags |= kAlertFlagPiezoShock;
+    }
+    f.flags = flags;
+    f.radar_state = radar_lost ? static_cast<uint8_t>(RadarTargetState::None)
+                               : static_cast<uint8_t>(last_reading_.state);
+    f.ble_count = ble_count_;
+    f.node_id = node_id_;
+
+    out = f;
+    ++seq_;
+    last_tx_ms_ = now_ms;
+    has_tx_ = true;
+    piezo_peak_since_tx_ = 0U;
+    knock_since_tx_ = false;
+    return true;
+}
+
+} // namespace bs::core
