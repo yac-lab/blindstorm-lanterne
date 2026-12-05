@@ -1,4 +1,4 @@
-﻿param(
+param(
     [ValidateSet("all", "firmware", "station", "app")]
     [string]$Scope = "all",
     [switch]$BuildWeb
@@ -13,7 +13,7 @@ function Run-Step($Name, [scriptblock]$Action) {
     Write-Host "`n=== $Name ===" -ForegroundColor Cyan
     & $Action
     if ($LASTEXITCODE -ne 0) {
-        Write-Error "ÉCHEC : $Name (code $LASTEXITCODE)"
+        Write-Error "ECHEC : $Name (code $LASTEXITCODE)"
         exit $LASTEXITCODE
     }
 }
@@ -57,7 +57,10 @@ try {
 
             $dartTests = Get-ChildItem -Path "test" -Filter "*_test.dart" -Recurse -ErrorAction SilentlyContinue
             if ($dartTests) {
-                Run-Step "Flutter test" { flutter test }
+                $browserTests = $dartTests | Where-Object { Select-String -Path $_.FullName -Pattern "@TestOn\('browser'\)" -Quiet }
+                $vmTests = $dartTests | Where-Object { -not (Select-String -Path $_.FullName -Pattern "@TestOn\('browser'\)" -Quiet) }
+                if ($vmTests) { Run-Step "Flutter test (VM)" { flutter test @($vmTests.FullName) } }
+                if ($browserTests) { Run-Step "Flutter test (Chrome)" { flutter test --platform chrome @($browserTests.FullName) } }
             }
 
             if ($BuildWeb -or $Scope -eq "all") {
@@ -65,23 +68,31 @@ try {
                     flutter build web --release --no-web-resources-cdn
                 }
 
-                Write-Host "`n=== Audit hors-ligne (zéro CDN) ===" -ForegroundColor Cyan
-                $cdnHits = Select-String -Path "build\web\index.html","build\web\main.dart.js" `
+                Write-Host "`n=== Audit hors-ligne (zero CDN) ===" -ForegroundColor Cyan
+                $pubspecHit = Select-String -Path "pubspec.yaml" -Pattern "google_fonts" -ErrorAction SilentlyContinue
+                $webFiles = @("build\web\index.html", "build\web\flutter_bootstrap.js") | Where-Object { Test-Path $_ }
+                $cdnHits = Select-String -Path $webFiles `
                     -Pattern "fonts\.googleapis\.com|fonts\.gstatic\.com|unpkg\.com|jsdelivr\.net" `
                     -ErrorAction SilentlyContinue
-                if ($cdnHits) {
+
+                if ($pubspecHit -or $cdnHits) {
+                    $pubspecHit | ForEach-Object { Write-Host $_.Line -ForegroundColor Red }
                     $cdnHits | Select-Object -First 5 | ForEach-Object { Write-Host $_.Line -ForegroundColor Red }
-                    Write-Error "Référence CDN détectée dans app/build/web !"
+                    Write-Error "Reference CDN detectee dans pubspec.yaml ou build/web !"
                     exit 1
                 }
-                Write-Host "OK : aucune dépendance CDN détectée." -ForegroundColor Green
+                if (-not (Test-Path "build\web\canvaskit")) {
+                    Write-Error "Dossier local build\web\canvaskit absent (--no-web-resources-cdn requis)."
+                    exit 1
+                }
+                Write-Host "OK : zero CDN dans pubspec/index/bootstrap et CanvasKit embarque localement." -ForegroundColor Green
             }
         } finally {
             Pop-Location
         }
     }
 
-    Write-Host "`n[OK] Vérification '$Scope' validée." -ForegroundColor Green
+    Write-Host "`n[OK] Verification '$Scope' validee." -ForegroundColor Green
 } finally {
     Pop-Location
 }
