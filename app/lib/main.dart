@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'feed.dart';
 
@@ -19,6 +20,8 @@ class BlindStorm extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'BlindStorm',
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      supportedLocales: const [Locale('fr')],
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         brightness: Brightness.dark,
@@ -507,6 +510,7 @@ class Gate extends StatelessWidget {
     final fraction = (energy ?? 0).clamp(0, 65535) / 65535;
     return Tooltip(
       message: label,
+      excludeFromSemantics: true,
       child: Semantics(
         label: label,
         excludeSemantics: true,
