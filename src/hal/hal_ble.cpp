@@ -1,0 +1,95 @@
+#include "hal/hal_ble.h"
+
+#include <Arduino.h>
+
+#include "config.h"
+
+#ifdef DISABLED
+#undef DISABLED // macro Arduino en conflit avec HalStatus::DISABLED
+#endif
+
+#if BS_FEAT_RF_PASSIVE_SCAN
+#include <BLEAdvertisedDevice.h>
+#include <BLEDevice.h>
+#include <BLEScan.h>
+#include <string.h>
+#endif
+
+namespace bs::hal {
+
+#if BS_FEAT_RF_PASSIVE_SCAN
+namespace {
+constexpr uint16_t kMaxDevices = 255U;
+uint8_t g_addr[kMaxDevices][6];
+volatile uint16_t g_count = 0U;
+
+class Collector : public BLEAdvertisedDeviceCallbacks {
+public:
+    void onResult(BLEAdvertisedDevice device) override {
+        const uint8_t* a = *device.getAddress().getNative();
+        const uint16_t n = g_count;
+        for (uint16_t i = 0U; i < n; ++i) {
+            if (memcmp(g_addr[i], a, 6U) == 0) {
+                return;
+            }
+        }
+        if (n < kMaxDevices) {
+            memcpy(g_addr[n], a, 6U);
+            g_count = static_cast<uint16_t>(n + 1U);
+        }
+    }
+};
+Collector g_collector;
+BLEScan* g_scan = nullptr;
+} // namespace
+#endif
+
+HalStatus BleScanner::begin() noexcept {
+#if BS_FEAT_RF_PASSIVE_SCAN
+    BLEDevice::init("");
+    g_scan = BLEDevice::getScan();
+    if (g_scan == nullptr) {
+        return HalStatus::BUS_ERR;
+    }
+    g_scan->setAdvertisedDeviceCallbacks(&g_collector, false);
+    g_scan->setActiveScan(false); // passif : aucune requête émise
+    g_scan->setInterval(100U);
+    g_scan->setWindow(99U);
+    ready_ = true;
+    next_scan_ms_ = millis() + 5000U;
+    return HalStatus::OK;
+#else
+    return HalStatus::DISABLED;
+#endif
+}
+
+bool BleScanner::poll(uint32_t now_ms, uint16_t& count) noexcept {
+#if BS_FEAT_RF_PASSIVE_SCAN
+    if (!ready_) {
+        return false;
+    }
+    if (scanning_) {
+        if (g_scan->isScanning()) {
+            return false;
+        }
+        scanning_ = false;
+        count = g_count;
+        g_scan->clearResults(); // libère les résultats retenus par la pile BLE
+        next_scan_ms_ = now_ms + kBleScanPeriodMs;
+        return true;
+    }
+    if (static_cast<int32_t>(now_ms - next_scan_ms_) >= 0) {
+        g_count = 0U;
+        scanning_ = g_scan->start(kBleScanDurationS, nullptr, false); // non bloquant
+        if (!scanning_) {
+            next_scan_ms_ = now_ms + kBleScanPeriodMs;
+        }
+    }
+#else
+    (void)now_ms;
+    (void)count;
+#endif
+    return false;
+}
+
+} // namespace bs::hal
