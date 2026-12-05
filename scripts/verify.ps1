@@ -60,7 +60,7 @@ try {
                 $browserTests = $dartTests | Where-Object { Select-String -Path $_.FullName -Pattern "@TestOn\('browser'\)" -Quiet }
                 $vmTests = $dartTests | Where-Object { -not (Select-String -Path $_.FullName -Pattern "@TestOn\('browser'\)" -Quiet) }
                 if ($vmTests) { Run-Step "Flutter test (VM)" { flutter test @($vmTests.FullName) } }
-                if ($browserTests) { Run-Step "Flutter test (Chrome)" { flutter test --platform chrome @($browserTests.FullName) } }
+                if ($browserTests) { Write-Host "[INFO] Tests @TestOn(browser) ignores (driver Chrome Flutter bloque -> verification via Playwright MCP)." -ForegroundColor Yellow }
             }
 
             if ($BuildWeb -or $Scope -eq "all") {
