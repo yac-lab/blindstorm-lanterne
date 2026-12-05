@@ -1,0 +1,157 @@
+@TestOn('browser')
+library;
+
+import 'package:blindstorm/feed.dart';
+import 'package:blindstorm/main.dart';
+import 'package:blindstorm/tactical.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+class FixtureFeed extends BlindStormFeed {
+  int soundRequests = 0;
+  int replayRequests = 0;
+
+  @override
+  Future<void> start() async {}
+
+  @override
+  Future<void> enableSound() async {
+    soundRequests++;
+    soundEnabled = true;
+    notifyListeners();
+  }
+
+  @override
+  Future<void> playVoice() async {
+    replayRequests++;
+  }
+
+  void publish(Reading? value) {
+    reading = value;
+    notifyListeners();
+  }
+}
+
+Reading sample({
+  String state = 'idle',
+  int flags = 1,
+  int? distance = 240,
+  int shock = 0,
+}) => Reading({
+  'classification': state == 'idle' ? 'absent' : 'static',
+  'state': state,
+  'confidence_pct': 78,
+  'dist_cm': distance,
+  'flags': flags,
+  'piezo_shock': shock,
+  'ble_count': 2,
+  'node_id': 1,
+  'seq': 42,
+  'gates': List.generate(16, (i) => i * 4096),
+});
+
+Widget host(FixtureFeed feed, {double scale = 1}) => MaterialApp(
+  theme: tacticalTheme(),
+  localizationsDelegates: GlobalMaterialLocalizations.delegates,
+  supportedLocales: const [Locale('fr')],
+  builder: (context, child) => MediaQuery(
+    data: MediaQuery.of(
+      context,
+    ).copyWith(disableAnimations: true, textScaler: TextScaler.linear(scale)),
+    child: child!,
+  ),
+  home: Console(feed: feed),
+);
+
+void main() {
+  test(
+    'Nous réservons le rouge aux confirmations et l’ambre aux pertes radar',
+    () {
+      expect(detection(sample()).$2, emerald);
+      expect(detection(sample(state: 'suspect')).$2, amber);
+      expect(detection(sample(flags: 4)).$2, amber);
+      expect(detection(sample(state: 'confirmed', flags: 4)).$2, alertRed);
+      expect(detection(null).$2, muted);
+    },
+  );
+
+  for (final width in [375.0, 1280.0]) {
+    testWidgets(
+      'Nous conservons la présentation et les commandes à ${width.toInt()} px',
+      (tester) async {
+        await tester.binding.setSurfaceSize(Size(width, 900));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+        final feed = FixtureFeed()..reading = sample();
+        addTearDown(feed.dispose);
+        await tester.pumpWidget(host(feed));
+        await tester.pump();
+        expect(find.byType(RadarScope), findsOneWidget);
+        expect(find.text('Source & connexion'), findsNothing);
+        expect(find.text('DÉMO · REJEU LOCAL'), findsOneWidget);
+        await tester.tap(find.text('Activer le son'));
+        await tester.pump();
+        expect(feed.soundRequests, 1);
+        await tester.ensureVisible(find.text('Télémétrie avancée'));
+        await tester.tap(find.text('Télémétrie avancée'));
+        await tester.pumpAndSettle();
+        expect(find.text('Capteurs Sonde'), findsOneWidget);
+        expect(find.text('Journal des événements'), findsOneWidget);
+        await tester.pumpWidget(host(feed, scale: 1.5));
+        await tester.pumpAndSettle();
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
+  }
+
+  testWidgets(
+    'Nous affichons la Série, le choc, la perte radar et la réécoute',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(375, 1100));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final feed = FixtureFeed()
+        ..stationActive = true
+        ..reading = sample();
+      addTearDown(feed.dispose);
+      await tester.pumpWidget(host(feed));
+      expect(find.text('STATION · SÉRIE'), findsOneWidget);
+      expect(find.text('Distance reçue · 2.40 m'), findsOneWidget);
+      feed.publish(sample(shock: 120));
+      await tester.pump();
+      feed.publish(sample(flags: 4));
+      await tester.pump();
+      expect(find.text('RADAR SANS SIGNAL'), findsOneWidget);
+      expect(find.text('Distance reçue · 2.40 m'), findsNothing);
+      expect(find.text('Zone calme'), findsNothing);
+      feed.publish(sample(distance: 800));
+      await tester.pump();
+      expect(
+        find.text('Distance reçue · 8.00 m · hors échelle'),
+        findsOneWidget,
+      );
+      feed.publish(null);
+      await tester.pump();
+      expect(find.byType(RadarScope), findsOneWidget);
+      expect(find.text('EN ATTENTE DE TÉLÉMÉTRIE'), findsOneWidget);
+      final confirmed = sample(state: 'confirmed');
+      feed.alerts.add(
+        AlertEntry(7, confirmed, DateTime(2026, 12, 5, 9, 30, 12)),
+      );
+      feed.voice = VoiceAlert({
+        'alert_id': 7,
+        'text': 'Prezans konfime.',
+      }, assetUrl: 'assets/assets/audio/static.mp3');
+      feed.soundEnabled = true;
+      feed.publish(confirmed);
+      await tester.pump();
+      expect(
+        tester.widget<Text>(find.text('Prezans konfime.')).style!.color,
+        alertRed,
+      );
+      await tester.ensureVisible(find.text('Réécouter l’annonce'));
+      await tester.tap(find.text('Réécouter l’annonce'));
+      expect(feed.replayRequests, 1);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+}
