@@ -22,6 +22,14 @@ from train_model import STATION_DIR
 from voice_service import VoiceService
 
 
+EXPECTED_ALERT_TEXT = {
+    "dynamic": "Atansyon! Siyal yon mouvman fò detekte nan zòn nan. Verifye kote a touswit.",
+    "static": "Atansyon! Sanble gen yon moun imobil detekte nan zòn nan. Verifye ak prekosyon.",
+    "structural_knock": "Alèt! Siyal plizyè frap detekte nan estrikti a. Verifye zòn nan touswit.",
+    "unknown": "Atansyon! Nou resevwa yon siyal alèt sou stasyon an. Verifye ekran w.",
+}
+
+
 class StationTests(unittest.IsolatedAsyncioTestCase):
     async def test_replay_cli_websocket(self):
         process = subprocess.Popen(
@@ -66,6 +74,7 @@ class StationTests(unittest.IsolatedAsyncioTestCase):
                     if event["type"] == "voice" and event["data"]["alert_id"] == alert_id:
                         self.assertIn(event["data"]["source"], ("local", "text"))
                         self.assertEqual(event["data"]["language"], "ht")
+                        self.assertEqual(event["data"]["text"], EXPECTED_ALERT_TEXT["dynamic"])
                         break
         finally:
             if process.poll() is None:
@@ -179,12 +188,12 @@ class StationTests(unittest.IsolatedAsyncioTestCase):
             task = asyncio.create_task(station.announce())
             try:
                 async with asyncio.timeout(3):
-                    for expected_id in (1, 3):
+                    for expected_id, label in ((1, "dynamic"), (3, "unknown")):
                         kind, data = await messages.get()
                         self.assertEqual(kind, "voice")
                         self.assertEqual(data["alert_id"], expected_id)
                         self.assertEqual(data["source"], "text")
-                        self.assertTrue(data["text"])
+                        self.assertEqual(data["text"], EXPECTED_ALERT_TEXT[label])
                 self.assertEqual([call.args[0] for call in prepare.call_args_list], ["dynamic", "unknown"])
             finally:
                 task.cancel()
@@ -201,10 +210,15 @@ class VoiceTests(unittest.TestCase):
         with patch("voice_service.Path.open", return_value=file) as open_file, \
                 patch("voice_service.requests.post") as post, \
                 patch.dict(os.environ, ELEVENLABS_API_KEY="test"):
-            message = VoiceService(self.audio_dir).prepare("static")
-        self.assertEqual(open_file.call_args.args[0], "rb")
-        self.assertEqual(message["source"], "local")
-        self.assertEqual(message["audio_base64"], "TVAz")
+            voice = VoiceService(self.audio_dir)
+            for label in (*EXPECTED_ALERT_TEXT, "unrecognized"):
+                with self.subTest(label=label):
+                    clip = label if label in EXPECTED_ALERT_TEXT else "unknown"
+                    message = voice.prepare(label)
+                    self.assertEqual(open_file.call_args.args[0], "rb")
+                    self.assertEqual(message["text"], EXPECTED_ALERT_TEXT[clip])
+                    self.assertEqual(message["source"], "local")
+                    self.assertEqual(message["audio_base64"], "TVAz")
         post.assert_not_called()
 
     def test_api_failure_falls_back_to_text(self):

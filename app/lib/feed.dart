@@ -100,12 +100,6 @@ class BlindStormFeed extends ChangeNotifier {
   static const _reconnectDelay = Duration(seconds: 3);
   static const _silence =
       'data:audio/wav;base64,UklGRiYAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQIAAACAgA==';
-  static const _audioClasses = {
-    'dynamic',
-    'static',
-    'structural_knock',
-    'unknown',
-  };
 
   final List<AlertEntry> alerts = [];
   Reading? reading;
@@ -347,13 +341,15 @@ class BlindStormFeed extends ChangeNotifier {
         if (announcement != null) {
           final id = ++_nextId;
           _addAlert(id, current, DateTime.now());
-          final label = _audioClasses.contains(current.classification)
+          final alertText = captures['alert_text'] as Map<String, dynamic>;
+          final label = alertText.containsKey(current.classification)
               ? current.classification
               : 'unknown';
           final asset = 'assets/audio/$label.mp3';
           _setVoice(
             VoiceAlert({
               ...announcement,
+              'text': alertText[label],
               'alert_id': id,
             }, assetUrl: _assets.contains(asset) ? 'assets/$asset' : null),
           );

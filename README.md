@@ -24,7 +24,7 @@ Nous développons une plateforme de détection de présence et d’Écoute struc
 | RandomForest Station | **93,87 %** | Exactitude en validation croisée, cinq blocs chronologiques |
 | TinyML Sonde | **93,17 %** | Exactitude en validation croisée, cinq blocs chronologiques |
 | TinyML Sonde en rejeu | **94,75 %** | 541/571 sur le corpus d’entraînement, via le test natif de rejeu |
-| Tests natifs C++17 | **32/32 Sonde et 32/32 Passerelle** | `test/native/`, deux rôles compilés et exécutés |
+| Tests natifs C++17 | **45/45 Sonde et 45/45 Passerelle** | `test/native/`, deux rôles compilés et exécutés |
 | Tests Python Station | **16/16** | Codec, WebSocket, reconnexion Série, distance inconnue et annonces |
 
 Ces mesures portent sur des captures de banc. La portée radio et la détection à travers des décombres restent à quantifier sur le terrain.

@@ -9,16 +9,17 @@ import requests
 
 
 ALERT_TEXT = {
-    "dynamic": "Alèt, nou detekte yon prezans.",
-    "static": "Alèt, nou detekte yon siy lavi.",
-    "structural_knock": "Alèt, nou detekte yon kou.",
+    "dynamic": "Atansyon! Siyal yon mouvman fò detekte nan zòn nan. Verifye kote a touswit.",
+    "static": "Atansyon! Sanble gen yon moun imobil detekte nan zòn nan. Verifye ak prekosyon.",
+    "structural_knock": "Alèt! Siyal plizyè frap detekte nan estrikti a. Verifye zòn nan touswit.",
+    "unknown": "Atansyon! Nou resevwa yon siyal alèt sou stasyon an. Verifye ekran w.",
 }
 MAX_AUDIO_BYTES = 512 * 1024
 
 
 def text_message(label: str) -> dict:
     return {
-        "text": ALERT_TEXT.get(label, "Nou resevwa yon alèt."),
+        "text": ALERT_TEXT.get(label, ALERT_TEXT["unknown"]),
         "language": "ht",
         "source": "text",
         "mime": None,
