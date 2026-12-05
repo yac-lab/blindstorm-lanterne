@@ -19,6 +19,7 @@ constexpr uint8_t kRegAccelOut = 0x3BU;
 constexpr uint8_t kRegPwrMgmt1 = 0x6BU;
 constexpr uint8_t kMaxErrors = 5U;
 constexpr uint32_t kRetryMs = 1000U;
+constexpr uint32_t kRetryMaxMs = 8000U;
 
 bool writeReg(uint8_t reg, uint8_t value) noexcept {
     Wire1.beginTransmission(bs::hw::kMpu6050I2cAddr);
@@ -40,12 +41,34 @@ bool ImuMpu6050::initDevice() noexcept {
            writeReg(kRegAccelCfg, 0x00U);    // ±2 g
 }
 
+bool ImuMpu6050::startBus() noexcept {
+    bus_ok_ = Wire1.begin(bs::hw::kPinSensSda, bs::hw::kPinSensScl, bs::hw::kI2cFreqHz);
+    if (bus_ok_) {
+        Wire1.setTimeOut(bs::hw::kI2cTimeoutMs);
+    }
+    return bus_ok_;
+}
+
+void ImuMpu6050::scheduleRecovery(uint32_t now_ms) noexcept {
+    ready_ = false;
+    errors_ = 0U;
+    retry_ms_ = now_ms + backoff_ms_;
+    backoff_ms_ = (backoff_ms_ >= kRetryMaxMs / 2U) ? kRetryMaxMs : backoff_ms_ * 2U;
+}
+
 HalStatus ImuMpu6050::begin() noexcept {
 #if BS_FEAT_IMU_MPU6050
-    Wire1.begin(bs::hw::kPinSensSda, bs::hw::kPinSensScl, bs::hw::kI2cFreqHz);
-    Wire1.setTimeOut(bs::hw::kI2cTimeoutMs);
+    backoff_ms_ = kRetryMs;
+    if (!startBus()) {
+        scheduleRecovery(millis());
+        return HalStatus::BUS_ERR;
+    }
     ready_ = initDevice();
-    return ready_ ? HalStatus::OK : HalStatus::BUS_ERR;
+    if (!ready_) {
+        scheduleRecovery(millis());
+        return HalStatus::BUS_ERR;
+    }
+    return HalStatus::OK;
 #else
     return HalStatus::DISABLED;
 #endif
@@ -60,9 +83,17 @@ bool ImuMpu6050::poll(uint32_t now_ms, int16_t& ax_mg, int16_t& ay_mg, int16_t& 
         if (static_cast<int32_t>(now_ms - retry_ms_) < 0) {
             return false;
         }
-        retry_ms_ = now_ms + kRetryMs;
-        ready_ = initDevice();
-        errors_ = 0U;
+        // Reprise bornée : bus I2C redémarré puis capteur ré-initialisé.
+        if (bus_ok_) {
+            Wire1.end();
+        }
+        if (startBus() && initDevice()) {
+            ready_ = true;
+            errors_ = 0U;
+            backoff_ms_ = kRetryMs;
+        } else {
+            scheduleRecovery(now_ms);
+        }
         return false;
     }
     next_ms_ = now_ms + (1000U / bs::hw::kImuPollHz);
@@ -71,8 +102,7 @@ bool ImuMpu6050::poll(uint32_t now_ms, int16_t& ax_mg, int16_t& ay_mg, int16_t& 
     Wire1.write(kRegAccelOut);
     if (Wire1.endTransmission(false) != 0U || Wire1.requestFrom(bs::hw::kMpu6050I2cAddr, static_cast<uint8_t>(6U)) != 6U) {
         if (++errors_ >= kMaxErrors) {
-            ready_ = false; // le capteur est considéré perdu : ré-init différée
-            retry_ms_ = now_ms + kRetryMs;
+            scheduleRecovery(now_ms); // capteur perdu : reprise du bus différée
         }
         return false;
     }

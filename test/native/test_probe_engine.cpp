@@ -210,7 +210,8 @@ void test_engine_knock_corroborates_radar(bs::test::SuiteContext& ctx) {
 void test_engine_ble_count_and_ascii_bytes(bs::test::SuiteContext& ctx) {
     ProbeEngine e(2U);
     e.feedBleCount(1000U, 0U);
-    const char* const text = "Range 120\r\nRange 120\r\nRange 120\r\n";
+    // Un cycle ASCII = « ON » (vote) + « Range » (distance seule) : 3 observations.
+    const char* const text = "ON\r\nRange 120\r\nON\r\nRange 120\r\nON\r\nRange 120\r\n";
     const size_t n = e.feedRadarBytes(reinterpret_cast<const uint8_t*>(text), strlen(text), 100U);
     BS_TEST_CHECK(ctx, n == 3U);
     BS_TEST_CHECK(ctx, e.feedRadarBytes(nullptr, 4U, 100U) == 0U);

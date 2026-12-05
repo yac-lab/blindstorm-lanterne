@@ -8,6 +8,8 @@
 namespace bs::hal {
 
 /// MPU-6050 sur Wire1 (±2 g), interrogé à kImuPollHz sans attente active.
+/// Après kMaxErrors erreurs I2C consécutives : capteur hors service, puis reprise
+/// bornée (Wire1.end() + Wire1.begin() + ré-init) avec délai croissant plafonné.
 class ImuMpu6050 {
 public:
     HalStatus begin() noexcept;
@@ -17,11 +19,15 @@ public:
 
 private:
     bool initDevice() noexcept;
+    bool startBus() noexcept;
+    void scheduleRecovery(uint32_t now_ms) noexcept;
 
     uint32_t next_ms_ = 0U;
     uint32_t retry_ms_ = 0U;
+    uint32_t backoff_ms_ = 0U;
     uint8_t errors_ = 0U;
     bool ready_ = false;
+    bool bus_ok_ = false;
 };
 
 } // namespace bs::hal

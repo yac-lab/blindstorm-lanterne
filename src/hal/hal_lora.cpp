@@ -22,6 +22,9 @@ constexpr uint8_t kCodingRate = 5U;      // 4/5
 constexpr uint8_t kSyncWord = 0x12U;     // réseau privé
 constexpr uint16_t kPreambleSymbols = 8U;
 constexpr float kTcxoVolts = 1.8F;       // TCXO du SX1262 Heltec
+constexpr uint32_t kBusyWaitUs = 2000U;  // attente BUSY bornée avant une commande
+constexpr uint32_t kSpiGpioTimeoutMs = 20U; // attentes BUSY internes à RadioLib
+constexpr uint32_t kReinitBackoffMaxMs = 60000U;
 
 static_assert(bs::hw::kLoraTxDbmDefault <= 14, "TX power capped at 14 dBm");
 
@@ -30,9 +33,22 @@ Module g_module(bs::hw::kPinLoraCs, bs::hw::kPinLoraDio1, bs::hw::kPinLoraRst,
                 bs::hw::kPinLoraBusy, g_spi);
 SX1262 g_radio(&g_module);
 volatile bool g_irq = false;
+uint32_t g_backoff_ms = LoraRadio::kReinitBackoffMs;
+bool g_hw_ready = false; // broches PA et bus SPI configurés une seule fois
 
 void IRAM_ATTR onDio1() {
     g_irq = true;
+}
+
+// Attente active bornée (<= kBusyWaitUs) de BUSY bas : jamais de blocage illimité.
+bool waitBusyLow() noexcept {
+    const uint32_t t0 = micros();
+    while (digitalRead(bs::hw::kPinLoraBusy) == HIGH) {
+        if ((micros() - t0) >= kBusyWaitUs) {
+            return false;
+        }
+    }
+    return true;
 }
 } // namespace
 
@@ -41,29 +57,57 @@ void LoraRadio::paMode(bool tx) noexcept {
     digitalWrite(bs::hw::kPinPaCtx, tx ? HIGH : LOW);
 }
 
+void LoraRadio::paEnable(bool on) noexcept {
+    digitalWrite(bs::hw::kPinPaCsd, on ? HIGH : LOW);
+}
+
+void LoraRadio::markFault(uint32_t now_ms) noexcept {
+    paMode(false);
+    paEnable(false); // PA coupé tant que la radio est hors service
+    ready_ = false;
+    tx_busy_ = false;
+    listening_ = false;
+    g_irq = false;
+    retry_ms_ = now_ms + g_backoff_ms;
+    g_backoff_ms = (g_backoff_ms >= kReinitBackoffMaxMs / 2U) ? kReinitBackoffMaxMs
+                                                               : g_backoff_ms * 2U;
+}
+
 HalStatus LoraRadio::begin() noexcept {
 #if BS_FEAT_LORA_SX1262
-    pinMode(bs::hw::kPinPaVfem, OUTPUT);
-    pinMode(bs::hw::kPinPaCsd, OUTPUT);
-    pinMode(bs::hw::kPinPaCtx, OUTPUT);
-    digitalWrite(bs::hw::kPinPaVfem, HIGH);
-    digitalWrite(bs::hw::kPinPaCsd, HIGH);
+    if (!g_hw_ready) {
+        pinMode(bs::hw::kPinPaVfem, OUTPUT);
+        pinMode(bs::hw::kPinPaCsd, OUTPUT);
+        pinMode(bs::hw::kPinPaCtx, OUTPUT);
+        digitalWrite(bs::hw::kPinPaVfem, HIGH);
+        g_spi.begin(bs::hw::kPinLoraSck, bs::hw::kPinLoraMiso, bs::hw::kPinLoraMosi,
+                    bs::hw::kPinLoraCs);
+        g_module.spiConfig.timeout = kSpiGpioTimeoutMs;
+        g_hw_ready = true;
+    }
+    ready_ = false;
+    tx_busy_ = false;
+    listening_ = false;
+    paEnable(true);
     paMode(false);
 
-    g_spi.begin(bs::hw::kPinLoraSck, bs::hw::kPinLoraMiso, bs::hw::kPinLoraMosi,
-                bs::hw::kPinLoraCs);
-    const int16_t st = g_radio.begin(bs::hw::kLoraFreqMhz, kBandwidthKhz, kSpreadingFactor,
-                                     kCodingRate, kSyncWord, bs::hw::kLoraTxDbmDefault,
-                                     kPreambleSymbols, kTcxoVolts, false);
-#if BS_DIAG_TEXT
+    int16_t st = g_radio.begin(bs::hw::kLoraFreqMhz, kBandwidthKhz, kSpreadingFactor,
+                               kCodingRate, kSyncWord, bs::hw::kLoraTxDbmDefault,
+                               kPreambleSymbols, kTcxoVolts, false);
+    if (st == RADIOLIB_ERR_NONE) {
+        st = g_radio.setDio2AsRfSwitch(true);
+    }
+    if (st == RADIOLIB_ERR_NONE) {
+        st = g_radio.setCRC(2U);
+    }
     init_code_ = st;
-#endif
     if (st != RADIOLIB_ERR_NONE) {
+        markFault(millis());
         return HalStatus::BUS_ERR;
     }
-    (void)g_radio.setDio2AsRfSwitch(true);
-    (void)g_radio.setCRC(2U);
+    g_irq = false;
     g_radio.setDio1Action(onDio1);
+    g_backoff_ms = kReinitBackoffMs;
     ready_ = true;
     return HalStatus::OK;
 #else
@@ -75,11 +119,17 @@ bool LoraRadio::send(const uint8_t* data, size_t len, uint32_t now_ms) noexcept 
     if (!ready_ || tx_busy_ || data == nullptr || len == 0U || len > bs::hw::kLoraMaxPayloadBytes) {
         return false;
     }
+    if (!waitBusyLow()) {
+        ++stats_.tx_rejected;
+        markFault(now_ms); // SX1262 figé : ré-initialisation différée
+        return false;
+    }
+    paEnable(true);
     paMode(true);
     g_irq = false;
     if (g_radio.startTransmit(const_cast<uint8_t*>(data), len) != RADIOLIB_ERR_NONE) {
-        paMode(false);
-        listening_ = false;
+        ++stats_.tx_rejected;
+        markFault(now_ms);
         return false;
     }
     tx_busy_ = true;
@@ -89,15 +139,34 @@ bool LoraRadio::send(const uint8_t* data, size_t len, uint32_t now_ms) noexcept 
 }
 
 void LoraRadio::poll(uint32_t now_ms) noexcept {
+#if BS_FEAT_LORA_SX1262
+    if (!ready_) {
+        if (static_cast<int32_t>(now_ms - retry_ms_) >= 0) {
+            ++stats_.reinit;
+            (void)begin(); // en cas d'échec, markFault() reprogramme la tentative
+        }
+        return;
+    }
+#endif
     if (!tx_busy_) {
         return;
     }
-    const bool timeout = static_cast<int32_t>(now_ms - tx_deadline_ms_) >= 0;
-    if (g_irq || timeout) {
+    if (g_irq) {
         g_irq = false;
-        (void)g_radio.finishTransmit(); // repasse en veille
-        paMode(false);
-        tx_busy_ = false;
+        const uint32_t irq = g_radio.getIrqFlags();
+        if ((irq & RADIOLIB_SX126X_IRQ_TX_DONE) != 0U) {
+            (void)g_radio.finishTransmit(); // efface les IRQ, repasse en veille
+            paMode(false);
+            tx_busy_ = false;
+            ++stats_.tx_done;
+            return;
+        }
+        // IRQ parasite (pas TX_DONE) : nous attendons la vraie fin ou le délai max.
+    }
+    if (static_cast<int32_t>(now_ms - tx_deadline_ms_) >= 0) {
+        ++stats_.tx_timeout;
+        (void)g_radio.finishTransmit();
+        markFault(now_ms); // pas de TX_DONE : la radio est réinitialisée
     }
 }
 
@@ -105,6 +174,11 @@ bool LoraRadio::startListening() noexcept {
     if (!ready_ || tx_busy_) {
         return false;
     }
+    if (!waitBusyLow()) {
+        markFault(millis());
+        return false;
+    }
+    paEnable(true);
     paMode(false);
     g_irq = false;
     listening_ = g_radio.startReceive() == RADIOLIB_ERR_NONE;

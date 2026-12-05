@@ -22,7 +22,7 @@ namespace bs::hal {
 
 #if BS_FEAT_RF_PASSIVE_SCAN
 namespace {
-constexpr uint16_t kMaxDevices = 255U;
+constexpr uint16_t kMaxDevices = BleScanner::kBleMaxResults;
 uint8_t g_addr[kMaxDevices][6];
 volatile uint16_t g_count = 0U;
 
@@ -66,14 +66,18 @@ HalStatus BleScanner::begin() noexcept {
 #endif
 }
 
-bool BleScanner::poll(uint32_t now_ms, uint16_t& count) noexcept {
+bool BleScanner::poll(uint32_t now_ms, bool allow_start, uint16_t& count) noexcept {
 #if BS_FEAT_RF_PASSIVE_SCAN
     if (!ready_) {
         return false;
     }
     if (scanning_) {
         if (g_scan->isScanning()) {
-            return false;
+            const bool expired = static_cast<int32_t>(now_ms - scan_end_ms_) >= 0;
+            if (!expired && g_count < kMaxDevices) {
+                return false;
+            }
+            g_scan->stop(); // borne durée / nombre de résultats atteinte
         }
         scanning_ = false;
         count = g_count;
@@ -81,8 +85,9 @@ bool BleScanner::poll(uint32_t now_ms, uint16_t& count) noexcept {
         next_scan_ms_ = now_ms + kBleScanPeriodMs;
         return true;
     }
-    if (static_cast<int32_t>(now_ms - next_scan_ms_) >= 0) {
+    if (allow_start && static_cast<int32_t>(now_ms - next_scan_ms_) >= 0) {
         g_count = 0U;
+        scan_end_ms_ = now_ms + kBleScanWindowMs;
         scanning_ = g_scan->start(kBleScanDurationS, nullptr, false); // non bloquant
         if (!scanning_) {
             next_scan_ms_ = now_ms + kBleScanPeriodMs;
@@ -90,6 +95,7 @@ bool BleScanner::poll(uint32_t now_ms, uint16_t& count) noexcept {
     }
 #else
     (void)now_ms;
+    (void)allow_start;
     (void)count;
 #endif
     return false;

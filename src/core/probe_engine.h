@@ -6,6 +6,7 @@
 
 #include "config.h"
 #include "core/alert_frame.h"
+#include "core/ld2420_bootstrap.h"
 #include "core/ld2420_parser.h"
 #include "core/tinyml_classifier.h"
 
@@ -22,13 +23,20 @@ namespace bs::core {
 // Sortie : AlertFrameV2 prête pour encodeAlertFrame() via poll().
 //
 // Anti-faux-positifs :
-//   - Radar : confirmation après kConfirmReadings lectures consécutives de même
-//     classe ; retour au repos après kClearReadings lectures « absent ».
-//   - IMU : si la Sonde bouge, les lectures radar sont ignorées (compteurs gelés)
-//     et les chocs piézo sont rejetés.
+//   - Radar : confirmation après kConfirmReadings observations consécutives de même
+//     classe ; retour au repos après kClearReadings observations « absent ».
+//     L'absence explicite (état radar 0 / « OFF ») est traitée AVANT le classifieur
+//     TinyML. En ASCII, seule « ON »/« OFF » vote ; « Range » met à jour la distance.
+//     Après une coupure radar (> radar_timeout_ms), les anciens votes sont effacés.
+//   - IMU (3 états) : Stable -> fusion complète ; EnMouvement -> décision et votes
+//     invalidés, lectures ignorées ; Indisponible (muet) -> mode radar dégradé
+//     (piézo ignoré). Toute reprise impose imu_stable_hold_ms de calme.
 //   - Piézo : un coup = front montant au-dessus du seuil, espacé d'au moins
-//     kKnockMinGapMs ; une vibration soutenue ne compte qu'une fois.
-//   - Fusion : 2 coups en kKnockWindowMs, ou 1 coup + radar suspect => Confirmed.
+//     kKnockMinGapMs ; une fenêtre écrêtée (rails ADC) n'entre jamais dans une
+//     confirmation.
+//   - Fusion : 2 coups non écrêtés en kKnockWindowMs, ou 1 coup non écrêté + radar
+//     suspect => Confirmed. La première transition vers Confirmed est émise sans
+//     attendre le cooldown ; le cooldown court depuis le départ TX réel.
 // ============================================================================
 
 struct ProbeEngineConfig {
@@ -45,6 +53,13 @@ struct ProbeEngineConfig {
     uint32_t heartbeat_ms = bs::hw::kLoraHeartbeatMs;
 };
 
+/// État de l'IMU vu par la fusion.
+enum class ImuState : uint8_t {
+    Unavailable = 0, // jamais vu ou muet > imu_stale_ms : mode radar dégradé
+    Moving = 1,      // secousse ou période de calme après reprise
+    Stable = 2,
+};
+
 /// Décision courante de la machine d'états (avant sérialisation).
 struct ProbeDecision {
     AlertClass cls = AlertClass::None;
@@ -59,14 +74,19 @@ public:
 
     void reset(uint32_t now_ms = 0U) noexcept;
 
-    /// Injecte des octets UART du LD2420 ; traite chaque nouvelle lecture. Retourne leur nombre.
+    /// Injecte des octets UART du LD2420. Retourne le nombre d'observations de présence
+    /// (une par cycle radar : trame binaire ou ligne « ON »/« OFF » ; « Range » exclu).
     size_t feedRadarBytes(const uint8_t* data, size_t len, uint32_t now_ms) noexcept;
     /// Injecte directement une lecture radar déjà décodée (tests, rejeu).
     void feedRadarReading(const RadarReading& reading, uint32_t now_ms) noexcept;
     /// Accélération MPU-6050 en milli-g (axes x, y, z).
     void feedImuAccel(int16_t ax_mg, int16_t ay_mg, int16_t az_mg, uint32_t now_ms) noexcept;
     /// Crête piézo (comptes ADC au-dessus de la ligne de base) d'une fenêtre de 256 points.
-    void feedPiezoPeak(uint16_t peak_counts, uint32_t now_ms) noexcept;
+    void feedPiezoPeak(uint16_t peak_counts, uint32_t now_ms) noexcept {
+        feedPiezoWindow(peak_counts, false, now_ms);
+    }
+    /// Idem avec indicateur d'écrêtage aux rails ADC (fenêtre exclue des confirmations).
+    void feedPiezoWindow(uint16_t peak_counts, bool clipped, uint32_t now_ms) noexcept;
     /// Nombre d'appareils BLE du dernier Repérage RF passif (saturé à 255).
     void feedBleCount(uint16_t count, uint32_t now_ms) noexcept;
 
@@ -77,15 +97,24 @@ public:
     /// sinon Heartbeat périodique). Retourne faux si rien à émettre.
     bool poll(uint32_t now_ms, AlertFrameV2& out) noexcept;
 
-    bool isImuStable(uint32_t now_ms) const noexcept;
+    /// Départ TX LoRa réel : le cooldown anti-rafale est mesuré à partir d'ici.
+    void notifyTxStarted(uint32_t now_ms) noexcept;
+    /// État de la liaison LD2420 (init bornée). Booting : lectures non votantes.
+    void setRadarLink(RadarLink link) noexcept;
+    RadarLink radarLink() const noexcept { return link_; }
+
+    ImuState imuState(uint32_t now_ms) const noexcept;
+    bool isImuStable(uint32_t now_ms) const noexcept { return imuState(now_ms) == ImuState::Stable; }
     bool isRadarLost(uint32_t now_ms) const noexcept;
     const Ld2420Parser& parser() const noexcept { return parser_; }
 
 private:
+    // Single : au moins un coup ; Double : au moins deux coups non écrêtés.
     enum class KnockLevel : uint8_t { None = 0, Single = 1, Double = 2 };
 
-    void processRadar(const RadarReading& reading, uint32_t now_ms) noexcept;
+    bool processRadar(const RadarReading& reading, uint32_t now_ms) noexcept;
     void clearRadarTracker() noexcept;
+    void invalidateVotes() noexcept;
     KnockLevel knockLevel(uint32_t now_ms) noexcept;
 
     ProbeEngineConfig cfg_;
@@ -105,10 +134,14 @@ private:
     uint16_t seq_ = 0U;
     AlertClass radar_cls_ = AlertClass::None;
     AlertState radar_state_ = AlertState::Idle;
+    AlertClass sent_cls_ = AlertClass::None;
+    AlertState sent_state_ = AlertState::Idle;
+    RadarLink link_ = RadarLink::Ready;
     uint8_t radar_conf_ = 0U;
     uint8_t positive_streak_ = 0U;
     uint8_t absent_streak_ = 0U;
     uint8_t knock_count_ = 0U;
+    uint8_t clean_knock_count_ = 0U; // coups sans écrêtage ADC
     uint8_t ble_count_ = 0U;
     uint8_t node_id_ = 0U;
     bool has_radar_ = false;

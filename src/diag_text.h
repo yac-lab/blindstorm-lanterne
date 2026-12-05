@@ -10,6 +10,7 @@
 #include "core/alert_frame.h"
 #include "core/probe_engine.h"
 #include "core/tinyml_classifier.h"
+#include "hal/hal_lora.h"
 #include "hal/hal_piezo.h"
 
 namespace bs::diag {
@@ -18,21 +19,17 @@ inline constexpr uint32_t kPeriodMs = 500U;
 
 class DiagText {
 public:
-    void begin(uint32_t now_ms, int16_t lora_code) noexcept {
-        last_ms_ = now_ms;
-        lora_code_ = lora_code;
-    }
+    void begin(uint32_t now_ms) noexcept { last_ms_ = now_ms; }
     void noteRadarBytes(size_t n) noexcept { radar_bytes_ += static_cast<uint32_t>(n); }
     void noteImu(int16_t ax, int16_t ay, int16_t az) noexcept {
         ax_ = ax;
         ay_ = ay;
         az_ = az;
-        imu_seen_ = true;
     }
-    void noteImuUnavailable() noexcept { imu_seen_ = false; }
     void noteBle(uint16_t count) noexcept { ble_ = count; }
 
-    void tick(uint32_t now_ms, bs::core::ProbeEngine& engine, bs::hal::PiezoAdc& piezo) noexcept {
+    void tick(uint32_t now_ms, bs::core::ProbeEngine& engine, bs::hal::PiezoAdc& piezo,
+              const bs::hal::LoraRadio& lora) noexcept {
         if ((now_ms - last_ms_) < kPeriodMs) {
             return;
         }
@@ -46,20 +43,29 @@ public:
         const char* radar_status = parser.hasReading() ? radarName(radar.state) : "attente";
         const auto ml = bs::core::classifyRadarReading(radar);
         const auto decision = engine.evaluate(now_ms);
-        const char* imu_status = !imu_seen_ ? "indispo" : (engine.isImuStable(now_ms) ? "stable" : "instable");
+        const bs::core::ImuState imu = engine.imuState(now_ms);
+        const bool imu_ok = (imu != bs::core::ImuState::Unavailable);
+        const char* imu_status = !imu_ok ? "indispo(radar degrade)"
+                                 : (imu == bs::core::ImuState::Stable) ? "stable"
+                                                                       : "mouvement";
+        const auto& tx = lora.stats();
 
-        char line[224];
+        char line[288];
         const int n = snprintf(
             line, sizeof(line),
-            "[DIAG t=%lu] SX1262=%d | MPU6050 ax=%d ay=%d az=%d mg %s | "
-            "LD2420 rx=%lu o trame=%u o d=%u cm %s ML=%s | PIEZO max=%u/%u ADC | BLE=%u | ENG=%s\r\n",
-            static_cast<unsigned long>(now_ms), static_cast<int>(lora_code_),
-            imu_seen_ ? ax_ : 0, imu_seen_ ? ay_ : 0, imu_seen_ ? az_ : 0, imu_status,
+            "[DIAG t=%lu] SX1262=%d %s ok=%lu to=%lu | MPU6050 ax=%d ay=%d az=%d mg %s | "
+            "LD2420 %s rx=%lu o trame=%u o d=%u cm %s ML=%s | PIEZO max=%u/%u ADC perdu=%lu | "
+            "BLE=%u | ENG=%s\r\n",
+            static_cast<unsigned long>(now_ms), static_cast<int>(lora.initCode()),
+            lora.ready() ? "pret" : "panne", static_cast<unsigned long>(tx.tx_done),
+            static_cast<unsigned long>(tx.tx_timeout), imu_ok ? ax_ : 0, imu_ok ? ay_ : 0,
+            imu_ok ? az_ : 0, imu_status, linkName(engine.radarLink()),
             static_cast<unsigned long>(radar_bytes), static_cast<unsigned>(parser.latestFrameBytes()),
             static_cast<unsigned>(radar.distance_cm), radar_status,
             ml.valid ? mlName(ml.cls) : "n/a", static_cast<unsigned>(piezo_max),
             static_cast<unsigned>(bs::core::ProbeEngineConfig{}.piezo_threshold),
-            static_cast<unsigned>(ble_), stateName(decision.state));
+            static_cast<unsigned long>(piezo.droppedWindows()), static_cast<unsigned>(ble_),
+            stateName(decision.state));
         if (n > 0 && static_cast<size_t>(n) < sizeof(line) && Serial.availableForWrite() >= n) {
             (void)Serial.write(reinterpret_cast<const uint8_t*>(line), static_cast<size_t>(n));
         }
@@ -72,6 +78,14 @@ private:
         case bs::core::RadarTargetState::Static:        return "statique";
         case bs::core::RadarTargetState::PresentSimple: return "presence";
         default:                                       return "absent";
+        }
+    }
+
+    static const char* linkName(bs::core::RadarLink l) noexcept {
+        switch (l) {
+        case bs::core::RadarLink::Ready:    return "energie";
+        case bs::core::RadarLink::Degraded: return "degrade";
+        default:                            return "init";
         }
     }
 
@@ -91,12 +105,10 @@ private:
     }
     uint32_t last_ms_ = 0U;
     uint32_t radar_bytes_ = 0U;
-    int16_t lora_code_ = 1;
     int16_t ax_ = 0;
     int16_t ay_ = 0;
     int16_t az_ = 0;
     uint16_t ble_ = 0U;
-    bool imu_seen_ = false;
 };
 
 } // namespace bs::diag

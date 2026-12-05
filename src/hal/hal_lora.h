@@ -9,18 +9,33 @@
 
 namespace bs::hal {
 
+/// Compteurs de santé de la radio (diagnostic de banc).
+struct LoraStats {
+    uint32_t tx_done = 0U;      // IRQ TX_DONE confirmée
+    uint32_t tx_timeout = 0U;   // aucune fin d'émission avant kLoraTxTimeoutMs
+    uint32_t tx_rejected = 0U;  // BUSY bloqué ou startTransmit() en erreur
+    uint32_t reinit = 0U;       // ré-initialisations tentées
+};
+
 /// SX1262 + PA KCT8103L : 915 MHz, SF10, SyncWord 0x12, 14 dBm max.
-/// Émission et réception pilotées par DIO1 (aucune attente bloquante).
+/// Émission et réception pilotées par DIO1 ; toutes les attentes BUSY sont bornées.
+/// En cas de panne (init, BUSY, timeout TX), la radio est marquée hors service, le
+/// PA coupé (CSD bas) et une ré-initialisation est retentée après kReinitBackoffMs.
 class LoraRadio {
 public:
+    static constexpr uint32_t kReinitBackoffMs = 5000U;
+
     HalStatus begin() noexcept;
     /// Démarre une émission asynchrone. Faux si occupée, trop longue ou radio absente.
     bool send(const uint8_t* data, size_t len, uint32_t now_ms) noexcept;
-    /// À appeler à chaque tour de loop() : termine l'émission, gère le délai max.
+    /// À appeler à chaque tour de loop() : termine l'émission (TX_DONE vs timeout)
+    /// et relance l'initialisation de la radio en panne (avec délai entre tentatives).
     void poll(uint32_t now_ms) noexcept;
+    bool ready() const noexcept { return ready_; }
     bool txBusy() const noexcept { return tx_busy_; }
+    const LoraStats& stats() const noexcept { return stats_; }
 #if BS_DIAG_TEXT
-    /// Code RadioLib de begin() (0 = OK, 1 = initialisation non lancée).
+    /// Code RadioLib de la dernière initialisation (0 = OK, 1 = non lancée).
     int16_t initCode() const noexcept { return init_code_; }
 #endif
     /// Passerelle : met la radio en écoute continue.
@@ -30,11 +45,13 @@ public:
 
 private:
     void paMode(bool tx) noexcept;
+    void paEnable(bool on) noexcept;
+    void markFault(uint32_t now_ms) noexcept;
 
+    LoraStats stats_{};
     uint32_t tx_deadline_ms_ = 0U;
-#if BS_DIAG_TEXT
+    uint32_t retry_ms_ = 0U;
     int16_t init_code_ = 1;
-#endif
     bool ready_ = false;
     bool tx_busy_ = false;
     bool listening_ = false;

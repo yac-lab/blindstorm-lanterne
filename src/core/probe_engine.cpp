@@ -54,43 +54,53 @@ size_t ProbeEngine::feedRadarBytes(const uint8_t* data, size_t len, uint32_t now
     if (data == nullptr) {
         return 0U;
     }
-    size_t readings = 0U;
+    size_t observations = 0U;
     for (size_t i = 0U; i < len; ++i) {
-        if (parser_.feedByte(data[i], now_ms)) {
-            ++readings;
-            processRadar(parser_.latest(), now_ms);
+        if (parser_.feedByte(data[i], now_ms) && processRadar(parser_.latest(), now_ms)) {
+            ++observations;
         }
     }
-    return readings;
+    return observations;
 }
 
 void ProbeEngine::feedRadarReading(const RadarReading& reading, uint32_t now_ms) noexcept {
-    processRadar(reading, now_ms);
+    (void)processRadar(reading, now_ms);
+}
+
+void ProbeEngine::invalidateVotes() noexcept {
+    clearRadarTracker();
+    knock_count_ = 0U;
+    clean_knock_count_ = 0U;
 }
 
 void ProbeEngine::feedImuAccel(int16_t ax_mg, int16_t ay_mg, int16_t az_mg,
                                uint32_t now_ms) noexcept {
-    if (!imu_seen_) {
-        imu_seen_ = true;
-        last_unstable_ms_ = now_ms; // Calme requis avant de se déclarer stable
+    const bool resumed = !imu_seen_ || (now_ms - last_imu_ms_) > cfg_.imu_stale_ms;
+    if (resumed) {
+        // Premier échantillon ou reprise après silence : période de calme imposée.
+        last_unstable_ms_ = now_ms;
+        invalidateVotes();
     } else {
         const int32_t motion = absDiff(ax_mg, prev_ax_) + absDiff(ay_mg, prev_ay_) +
                                absDiff(az_mg, prev_az_);
         if (motion > static_cast<int32_t>(cfg_.imu_motion_threshold_mg)) {
             last_unstable_ms_ = now_ms;
+            invalidateVotes(); // jamais de Confirmed figé pendant un mouvement
         }
     }
+    imu_seen_ = true;
     prev_ax_ = ax_mg;
     prev_ay_ = ay_mg;
     prev_az_ = az_mg;
     last_imu_ms_ = now_ms;
 }
 
-bool ProbeEngine::isImuStable(uint32_t now_ms) const noexcept {
+ImuState ProbeEngine::imuState(uint32_t now_ms) const noexcept {
     if (!imu_seen_ || (now_ms - last_imu_ms_) > cfg_.imu_stale_ms) {
-        return false;
+        return ImuState::Unavailable;
     }
-    return (now_ms - last_unstable_ms_) >= cfg_.imu_stable_hold_ms;
+    return ((now_ms - last_unstable_ms_) >= cfg_.imu_stable_hold_ms) ? ImuState::Stable
+                                                                      : ImuState::Moving;
 }
 
 bool ProbeEngine::isRadarLost(uint32_t now_ms) const noexcept {
@@ -98,7 +108,19 @@ bool ProbeEngine::isRadarLost(uint32_t now_ms) const noexcept {
     return !has_radar_ || (now_ms - ref) > cfg_.radar_timeout_ms;
 }
 
-void ProbeEngine::feedPiezoPeak(uint16_t peak_counts, uint32_t now_ms) noexcept {
+void ProbeEngine::notifyTxStarted(uint32_t now_ms) noexcept {
+    last_tx_ms_ = now_ms;
+    has_tx_ = true;
+}
+
+void ProbeEngine::setRadarLink(RadarLink link) noexcept {
+    if (link != link_) {
+        clearRadarTracker(); // votes acquis sous l'ancien mode radar : périmés
+        link_ = link;
+    }
+}
+
+void ProbeEngine::feedPiezoWindow(uint16_t peak_counts, bool clipped, uint32_t now_ms) noexcept {
     if (peak_counts > piezo_peak_since_tx_) {
         piezo_peak_since_tx_ = peak_counts;
     }
@@ -108,8 +130,8 @@ void ProbeEngine::feedPiezoPeak(uint16_t peak_counts, uint32_t now_ms) noexcept 
     if (!rising) {
         return;
     }
-    // Sonde en mouvement : le choc vient de la Sonde elle-même, pas de la structure.
-    if (imu_seen_ && !isImuStable(now_ms)) {
+    // Sonde en mouvement ou IMU muet : impossible d'exclure un choc de la Sonde elle-même.
+    if (imuState(now_ms) != ImuState::Stable) {
         return;
     }
     if (knock_count_ > 0U && (now_ms - last_knock_ms_) < cfg_.knock_min_gap_ms) {
@@ -117,12 +139,16 @@ void ProbeEngine::feedPiezoPeak(uint16_t peak_counts, uint32_t now_ms) noexcept 
     }
     if (knock_count_ > 0U && (now_ms - first_knock_ms_) > cfg_.knock_window_ms) {
         knock_count_ = 0U;
+        clean_knock_count_ = 0U;
     }
     if (knock_count_ == 0U) {
         first_knock_ms_ = now_ms;
     }
     if (knock_count_ < 255U) {
         ++knock_count_;
+    }
+    if (!clipped && clean_knock_count_ < 255U) {
+        ++clean_knock_count_;
     }
     last_knock_ms_ = now_ms;
     knock_since_tx_ = true;
@@ -140,21 +166,40 @@ void ProbeEngine::clearRadarTracker() noexcept {
     absent_streak_ = 0U;
 }
 
-void ProbeEngine::processRadar(const RadarReading& reading, uint32_t now_ms) noexcept {
-    last_reading_ = reading;
+bool ProbeEngine::processRadar(const RadarReading& reading, uint32_t now_ms) noexcept {
+    // Reprise après coupure : les votes antérieurs sont périmés.
+    if (has_radar_ && (now_ms - last_radar_ms_) > cfg_.radar_timeout_ms) {
+        clearRadarTracker();
+    }
     last_radar_ms_ = now_ms;
     has_radar_ = true;
 
-    // Sonde en mouvement : lecture radar peu fiable, nous gelons les compteurs.
-    if (imu_seen_ && !isImuStable(now_ms)) {
-        return;
+    if (!reading.presence_update) {
+        // Ligne ASCII « Range » : distance seule, aucun vote (une observation par cycle).
+        last_reading_.timestamp_ms = reading.timestamp_ms;
+        last_reading_.distance_cm = reading.distance_cm;
+        last_reading_.has_distance = reading.has_distance;
+        return false;
+    }
+    last_reading_ = reading;
+
+    // Init LD2420 en cours, ou Sonde en mouvement : aucune lecture ne vote.
+    if (link_ == RadarLink::Booting || imuState(now_ms) == ImuState::Moving) {
+        return true;
     }
 
-    TinyMlResult r = classifyRadarReading(reading);
-    if (!r.valid) {
-        r = fallbackFromState(reading.state);
+    // Absence explicite traitée AVANT TinyML : une trame d'absence aux énergies nulles
+    // tomberait sinon dans la feuille « Static 99 % ».
+    AlertClass cand = AlertClass::None;
+    uint8_t conf = 0U;
+    if (reading.state != RadarTargetState::None) {
+        TinyMlResult r = classifyRadarReading(reading);
+        if (!r.valid) {
+            r = fallbackFromState(reading.state);
+        }
+        cand = toAlertClass(r.cls);
+        conf = r.confidence_pct;
     }
-    const AlertClass cand = toAlertClass(r.cls);
 
     if (cand == AlertClass::None) {
         positive_streak_ = 0U;
@@ -165,7 +210,7 @@ void ProbeEngine::processRadar(const RadarReading& reading, uint32_t now_ms) noe
             clearRadarTracker();
             absent_streak_ = cfg_.clear_readings;
         }
-        return;
+        return true;
     }
 
     absent_streak_ = 0U;
@@ -177,24 +222,31 @@ void ProbeEngine::processRadar(const RadarReading& reading, uint32_t now_ms) noe
         radar_cls_ = cand;
         positive_streak_ = 1U;
     }
-    radar_conf_ = r.confidence_pct;
+    radar_conf_ = conf;
     radar_state_ = (positive_streak_ >= cfg_.confirm_readings) ? AlertState::Confirmed
                                                                : AlertState::Suspect;
+    return true;
 }
 
 ProbeEngine::KnockLevel ProbeEngine::knockLevel(uint32_t now_ms) noexcept {
     if (knock_count_ > 0U && (now_ms - first_knock_ms_) > cfg_.knock_window_ms) {
         knock_count_ = 0U;
+        clean_knock_count_ = 0U;
     }
-    if (knock_count_ >= 2U) {
+    if (clean_knock_count_ >= 2U) {
         return KnockLevel::Double;
     }
-    return (knock_count_ == 1U) ? KnockLevel::Single : KnockLevel::None;
+    return (knock_count_ >= 1U) ? KnockLevel::Single : KnockLevel::None;
 }
 
 ProbeDecision ProbeEngine::evaluate(uint32_t now_ms) noexcept {
     if (isRadarLost(now_ms)) {
         clearRadarTracker();
+    }
+    // Sonde en mouvement : décision courante invalidée (aucune alerte figée).
+    if (imuState(now_ms) == ImuState::Moving) {
+        invalidateVotes();
+        return ProbeDecision{};
     }
     const KnockLevel knock = knockLevel(now_ms);
 
@@ -214,7 +266,7 @@ ProbeDecision ProbeEngine::evaluate(uint32_t now_ms) noexcept {
     if (radar_state_ == AlertState::Suspect) {
         d.cls = radar_cls_;
         d.confidence_pct = radar_conf_;
-        if (knock == KnockLevel::Single) { // Corroboration radar + coup
+        if (clean_knock_count_ >= 1U) { // Corroboration radar + coup non écrêté
             d.state = AlertState::Confirmed;
             d.confidence_pct = (radar_conf_ > kCorroboratedConfidencePct) ? radar_conf_
                                                                            : kCorroboratedConfidencePct;
@@ -234,17 +286,24 @@ ProbeDecision ProbeEngine::evaluate(uint32_t now_ms) noexcept {
 bool ProbeEngine::poll(uint32_t now_ms, AlertFrameV2& out) noexcept {
     const ProbeDecision d = evaluate(now_ms);
     const bool alerting = (d.state != AlertState::Idle);
+    // Première transition vers Confirmed (ou changement de classe confirmée) : émise
+    // immédiatement, sans attendre le cooldown d'une trame Suspect précédente.
+    const bool confirm_edge = (d.state == AlertState::Confirmed) &&
+                              (sent_state_ != AlertState::Confirmed || sent_cls_ != d.cls);
     const uint32_t period = alerting ? cfg_.alert_cooldown_ms : cfg_.heartbeat_ms;
-    if (has_tx_ && (now_ms - last_tx_ms_) < period) {
+    const int32_t elapsed = static_cast<int32_t>(now_ms - last_tx_ms_);
+    if (has_tx_ && !confirm_edge && elapsed < static_cast<int32_t>(period)) {
         return false;
     }
 
     const bool radar_lost = isRadarLost(now_ms);
+    const bool dist_ok = !radar_lost && last_reading_.state != RadarTargetState::None &&
+                         last_reading_.has_distance;
     AlertFrameV2 f{};
     f.type = static_cast<uint8_t>(alerting ? AlertFrameType::Alert : AlertFrameType::Heartbeat);
     f.seq = seq_;
     f.uptime_ms = now_ms;
-    f.dist_cm = radar_lost ? kAlertDistUnknown : last_reading_.distance_cm;
+    f.dist_cm = dist_ok ? last_reading_.distance_cm : kAlertDistUnknown;
     f.piezo_shock = piezo_peak_since_tx_;
     f.tinyml_class = static_cast<uint8_t>(d.cls);
     f.tinyml_state = static_cast<uint8_t>(d.state);
@@ -271,8 +330,10 @@ bool ProbeEngine::poll(uint32_t now_ms, AlertFrameV2& out) noexcept {
 
     out = f;
     ++seq_;
-    last_tx_ms_ = now_ms;
+    last_tx_ms_ = now_ms; // affiné par notifyTxStarted() au départ TX réel
     has_tx_ = true;
+    sent_cls_ = d.cls;
+    sent_state_ = d.state;
     piezo_peak_since_tx_ = 0U;
     knock_since_tx_ = false;
     return true;

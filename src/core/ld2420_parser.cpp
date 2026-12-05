@@ -36,6 +36,7 @@ Ld2420Parser::Ld2420Parser(uint32_t init_ms) noexcept {
 void Ld2420Parser::reset(uint32_t now_ms) noexcept {
     latest_ = RadarReading{};
     stats_ = RadarParserStats{};
+    last_ack_ = Ld2420Ack{};
     ascii_buf_.fill('\0');
     bin_buf_.fill(0U);
     origin_ms_ = now_ms;
@@ -314,6 +315,8 @@ size_t Ld2420Parser::stepByte(uint8_t initial_byte, uint32_t now_ms) noexcept {
                         latest_frame_bytes_ = static_cast<uint8_t>(kDataHeader.size() + 2U + expected_total);
 #endif
                         ++decoded;
+                    } else if (bin_kind_ == BinKind::Ack) {
+                        recordAck();
                     }
                     break;
                 }
@@ -383,11 +386,23 @@ const RadarParserStats& Ld2420Parser::stats() const noexcept {
     return stats_;
 }
 
+void Ld2420Parser::recordAck() noexcept {
+    if (bin_payload_len_ < 4U) {
+        return; // ACK sans mot de commande ni statut : ignoré
+    }
+    last_ack_.command = readLe16(bin_buf_[0], bin_buf_[1]);
+    last_ack_.status = readLe16(bin_buf_[2], bin_buf_[3]);
+    ++stats_.ack_frames;
+}
+
 void Ld2420Parser::commitSimpleReading(RadarTargetState state, uint16_t distance_cm,
+                                       bool has_distance, bool presence_update,
                                        uint32_t now_ms) noexcept {
     latest_.timestamp_ms = now_ms;
     latest_.distance_cm = distance_cm;
     latest_.state = state;
+    latest_.has_distance = has_distance;
+    latest_.presence_update = presence_update;
     latest_.has_gate_energies = false;
     latest_.gate_energies.fill(0U);
     has_reading_ = true;
@@ -420,9 +435,12 @@ bool Ld2420Parser::parseBinaryDataPayload(uint32_t now_ms) noexcept {
     latest_.timestamp_ms = now_ms;
     latest_.state = decoded_state;
     latest_.distance_cm = (decoded_state == RadarTargetState::None) ? 0U : raw_distance;
+    latest_.has_distance = (decoded_state != RadarTargetState::None);
+    latest_.presence_update = true;
 
     if (bin_payload_len_ == kGateEnergyPayloadBytes) {
         latest_.has_gate_energies = true;
+        ++stats_.energy_frames;
         for (size_t i = 0U; i < kLd2420GateCount; ++i) {
             const size_t off = 3U + (i * 2U);
             latest_.gate_energies[i] = readLe16(bin_buf_[off], bin_buf_[off + 1U]);
@@ -446,16 +464,15 @@ bool Ld2420Parser::parseAsciiLine(uint32_t now_ms) noexcept {
     }
 
     if (len == 3U && ascii_buf_[0] == 'O' && ascii_buf_[1] == 'F' && ascii_buf_[2] == 'F') {
-        commitSimpleReading(RadarTargetState::None, 0U, now_ms);
+        commitSimpleReading(RadarTargetState::None, 0U, false, true, now_ms);
         return true;
     }
 
     if (len == 2U && ascii_buf_[0] == 'O' && ascii_buf_[1] == 'N') {
-        const uint16_t preserved_dist =
-            (has_reading_ && latest_.state == RadarTargetState::PresentSimple)
-                ? latest_.distance_cm
-                : 0U;
-        commitSimpleReading(RadarTargetState::PresentSimple, preserved_dist, now_ms);
+        const bool keep = has_reading_ && latest_.state == RadarTargetState::PresentSimple &&
+                          latest_.has_distance;
+        commitSimpleReading(RadarTargetState::PresentSimple, keep ? latest_.distance_cm : 0U,
+                            keep, true, now_ms);
         return true;
     }
 
@@ -479,7 +496,7 @@ bool Ld2420Parser::parseAsciiLine(uint32_t now_ms) noexcept {
         if (pos == len ||
             ((len - pos) == 2U && ascii_buf_[pos] == 'c' && ascii_buf_[pos + 1U] == 'm')) {
             commitSimpleReading(RadarTargetState::PresentSimple, static_cast<uint16_t>(value),
-                                now_ms);
+                                true, false, now_ms);
             return true;
         }
     }

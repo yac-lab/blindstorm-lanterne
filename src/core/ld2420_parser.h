@@ -24,13 +24,26 @@ struct RadarReading {
     uint16_t distance_cm = 0U;
     RadarTargetState state = RadarTargetState::None;
     bool has_gate_energies = false;
+    // Faux si la distance n'est pas mesurée (absence, « ON » sans « Range » préalable).
+    bool has_distance = true;
+    // Faux pour une ligne ASCII « Range » : mise à jour de distance seule, sans vote
+    // de présence (un cycle radar ASCII = « ON »/« OFF » + éventuel « Range »).
+    bool presence_update = true;
     std::array<uint16_t, kLd2420GateCount> gate_energies{};
+};
+
+/// Dernier ACK de commande reçu (trame FD FC FB FA ... 04 03 02 01).
+struct Ld2420Ack {
+    uint16_t command = 0U; // mot de commande renvoyé (commande | 0x0100)
+    uint16_t status = 0xFFFFU; // 0 = succès
 };
 
 struct RadarParserStats {
     uint32_t valid_frames = 0U;
     uint32_t invalid_frames = 0U;
     uint32_t resync_count = 0U;
+    uint32_t ack_frames = 0U;    // ACK de commande valides
+    uint32_t energy_frames = 0U; // trames binaires de 45 octets (mode énergie 0x04)
 };
 
 class Ld2420Parser {
@@ -45,6 +58,7 @@ public:
     const RadarReading& latest() const noexcept;
     bool isSignalLost(uint32_t now_ms, uint32_t timeout_ms) const noexcept;
     const RadarParserStats& stats() const noexcept;
+    const Ld2420Ack& lastAck() const noexcept { return last_ack_; }
 #if BS_DIAG_TEXT
     uint8_t latestFrameBytes() const noexcept { return latest_frame_bytes_; }
 #endif
@@ -78,11 +92,14 @@ private:
     bool matchWindowHeader(BinKind& out_kind) const noexcept;
     void handleDiscardByte(uint8_t byte, bool count_resync_on_header) noexcept;
     bool parseAsciiLine(uint32_t now_ms) noexcept;
-    void commitSimpleReading(RadarTargetState state, uint16_t distance_cm, uint32_t now_ms) noexcept;
+    void commitSimpleReading(RadarTargetState state, uint16_t distance_cm, bool has_distance,
+                             bool presence_update, uint32_t now_ms) noexcept;
     bool parseBinaryDataPayload(uint32_t now_ms) noexcept;
+    void recordAck() noexcept;
 
     RadarReading latest_{};
     RadarParserStats stats_{};
+    Ld2420Ack last_ack_{};
     std::array<char, kMaxAsciiLineBytes> ascii_buf_{};
     std::array<uint8_t, kMaxBinaryFrameBodyBytes> bin_buf_{};
     uint32_t origin_ms_ = 0U;

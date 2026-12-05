@@ -191,6 +191,7 @@ inline constexpr int8_t   kLoraTxDbmDefault     = 14; // Safe bench-test initial
 inline constexpr uint32_t kLoraHeartbeatMs      = 2000U;
 inline constexpr uint32_t kLoraAlertCooldownMs  = 500U;
 inline constexpr uint32_t kLoraTxTimeoutMs      = 1500U;
+inline constexpr uint32_t kLoraPendingTtlMs     = 1500U; // trame LoRa en attente expirée au-delà
 
 // Wi-Fi SoftAP UDP (100% offline local telemetry stream)
 inline constexpr char     kWifiApSsid[]         = "BlindStorm-Probe";
