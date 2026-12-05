@@ -39,3 +39,6 @@ station/assets/cache/
 
 # Cache Cloudflare Pages
 .wrangler/
+
+# Journaux de session Série (analyse temporelle Station)
+data/sessions/
