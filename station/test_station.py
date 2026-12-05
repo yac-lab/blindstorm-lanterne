@@ -184,7 +184,7 @@ class StationTests(unittest.IsolatedAsyncioTestCase):
         with patch("main.time", wraps=time) as clock, \
                 patch.object(station.voice, "prepare", side_effect=RuntimeError("MP3 illisible")) as prepare, \
                 patch.object(station, "publish", side_effect=lambda kind, data: messages.put_nowait((kind, data))):
-            clock.monotonic.side_effect = [0, 0, 7.99, 8, 8]
+            clock.monotonic.side_effect = [0, 0, 3.99, 4, 4]
             task = asyncio.create_task(station.announce())
             try:
                 async with asyncio.timeout(3):
