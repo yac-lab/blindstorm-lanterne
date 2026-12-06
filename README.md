@@ -15,19 +15,21 @@ Nous développons une plateforme de détection de présence et d’Écoute struc
 ## Statut
 
 - **Sonde et Passerelle**. La Trame d’alerte binaire `AlertFrameV2` (24 octets, CRC-16), le classifieur TinyML et la chaîne série sont implémentés. Nous avons validé au banc la coexistence de LoRa 915 MHz (`KCT8103L`, 14 dBm), du radar `HLK-LD2420`, de l’IMU `MPU-6050` et du piézo 35 mm.
-- **Station**. En Rejeu, nous utilisons le RandomForest sur une fenêtre de trois secondes. En Série, nous lisons la Passerelle USB et affichons les mesures de la Sonde. La Station réessaie le port toutes les secondes après débranchement. Les annonces vocales en Série sont espacées d’au moins huit secondes.
-- **Application Web**. Le Mode Démo Autonome démarre sur Cloudflare Pages. En local, la connexion à la Station se rétablit automatiquement après une coupure. Les captures, les polices et la lecture des annonces locales sont prévues pour une utilisation sans Internet.
+- **Station**. En Rejeu, nous utilisons le RandomForest sur une fenêtre de trois secondes. En Série, nous lisons la Passerelle USB et affichons les mesures de la Sonde. La Station réessaie le port toutes les secondes après débranchement. Les annonces vocales en Série sont espacées d’au moins quatre secondes.
+- **Analyse temporelle Station**. En Série, une copie isolée du flux suit chaque Sonde sur une fenêtre glissante : trames manquantes déduites des trous de `seq`, part du temps en alerte confirmée, part du temps où la Sonde bouge (IMU), tendance de la distance radar, épisodes de frappe et leur régularité. Une synthèse s’affiche en console toutes les dix secondes. Une panne de l’analyse n’interrompt jamais le direct.
+- **Journal de session**. Chaque session Série écrit un journal JSONL dans `data/sessions/`, exclu de Git. L’option `--journal-dir` change le dossier et `--no-journal` désactive l’écriture. La commande `python station/analysis.py <journal>` produit le rapport hors ligne.
+- **Application Web**. Le Mode Démo Autonome démarre sur Cloudflare Pages. En local, la connexion à la Station se rétablit automatiquement après une coupure. L’en-tête indique l’âge de la dernière trame, le taux de trames perdues et signale une liaison Sonde muette au-delà de six secondes. Les captures, les polices et la lecture des annonces locales sont prévues pour une utilisation sans Internet.
 
 | Métrique vérifiée | Résultat | Vérification |
 | --- | --- | --- |
 | Corpus radar | **571 trames** | 191 sans présence, 190 immobiles, 190 en mouvement |
-| RandomForest Station | **93,87 %** | Exactitude en validation croisée, cinq blocs chronologiques |
-| TinyML Sonde | **93,17 %** | Exactitude en validation croisée, cinq blocs chronologiques |
+| RandomForest Station | **93,87 %** | Exactitude au banc, dans un seul environnement, en validation croisée sur cinq blocs chronologiques |
+| TinyML Sonde | **93,17 %** | Exactitude au banc, dans un seul environnement, en validation croisée sur cinq blocs chronologiques |
 | TinyML Sonde en rejeu | **94,75 %** | 541/571 sur le corpus d’entraînement, via le test natif de rejeu |
 | Tests natifs C++17 | **45/45 Sonde et 45/45 Passerelle** | `test/native/`, deux rôles compilés et exécutés |
-| Tests Python Station | **16/16** | Codec, WebSocket, reconnexion Série, distance inconnue et annonces |
+| Tests Python Station | **25/25** | Codec, WebSocket, reconnexion Série, distance inconnue, annonces et analyse temporelle |
 
-Ces mesures portent sur des captures de banc. La portée radio et la détection à travers des décombres restent à quantifier sur le terrain.
+Ces exactitudes sont mesurées au banc, sur des captures réalisées dans un seul environnement. Elles ne garantissent pas le même résultat dans un autre lieu. La portée radio et la détection à travers des décombres restent à quantifier sur le terrain.
 
 ## Utilisateur en Haïti et problème traité
 
@@ -38,7 +40,7 @@ Au quotidien, un vigile peut aussi vérifier la présence derrière un mur d’e
 ## Déclaration de code préexistant (Règle 03)
 
 - **Avant le coup d’envoi**. Nous avions préparé les spécifications matérielles et le brochage, validé la coexistence des capteurs au banc, collecté les 571 trames radar et écrit le socle PlatformIO, la configuration, le parseur LD2420 initial et ses tests natifs.
-- **Pendant le hackathon**. Nous avons ajouté `AlertFrameV2`, le classifieur TinyML, la couche HAL des firmwares Sonde et Passerelle, la Station Python en modes Série et Rejeu, et l’interface Flutter Web avec Mode Démo Autonome.
+- **Pendant le hackathon**. Nous avons ajouté `AlertFrameV2`, le classifieur TinyML, la couche HAL des firmwares Sonde et Passerelle, la Station Python en modes Série et Rejeu avec son analyse temporelle et son journal de session, et l’interface Flutter Web avec Mode Démo Autonome.
 
 [Guide des équipes et règles de soumission](https://hackathon.ayiti.ai/en/guidelines)
 
@@ -46,6 +48,7 @@ Au quotidien, un vigile peut aussi vérifier la présence derrière un mur d’e
 
 ```text
 Capteurs → Sonde (TinyML C++17) → LoRa 915 MHz → Passerelle → USB → Station Python
+Station Python (Série) → analyse temporelle → console et data/sessions/*.jsonl
 Captures radar → Station Python (RandomForest en Rejeu) → WebSocket local → Flutter Web
 Captures embarquées → Flutter Web en Mode Démo Autonome
 ```
@@ -96,16 +99,22 @@ Ouvrons [BlindStorm en local](http://127.0.0.1:8080), puis cliquons sur **Active
 | Synthèse de secours | ElevenLabs `eleven_multilingual_v2`, repli cloud optionnel de la Station, activé par clé | Conditions commerciales ElevenLabs |
 | Police embarquée | Noto Sans, The Noto Project Authors | [SIL OFL 1.1](app/assets/fonts/OFL.txt) |
 | Dépendances Python | `numpy`, `joblib`, `pyserial`, `websockets`, `python-dotenv` et `requests` | BSD-3-Clause pour les cinq premières, Apache-2.0 pour `requests` |
-| Flutter Web | Flutter et `flutter_localizations`, `web`, `web_socket_channel`, `cupertino_icons` et `flutter_lints` | BSD-3-Clause |
+| Flutter Web | Flutter et `flutter_localizations`, `web`, `web_socket_channel`, `cupertino_icons`, `flutter_test` et `flutter_lints` | BSD-3-Clause |
 | Firmware | RadioLib, U8g2 et Arduino-ESP32, compilés avec PlatformIO | MIT, BSD-2-Clause et LGPL-2.1, respectivement |
 | Construction et diffusion | Python, g++, Flutter et Cloudflare Pages | Licences et conditions de leurs éditeurs |
 | Assistance au développement | Claude Code, Codex et Gemini utilisés pour le code et sa revue | Conditions des services Anthropic, OpenAI et Google |
 
 Nous avons généré les quatre annonces créoles avec la voix `man3`, puis converti les WAV en MP3 avec FFmpeg. Les fichiers sont identiques dans `station/audio/` et `app/assets/audio/`. [Démo de génération The Trio Serie](https://huggingface.co/spaces/jsbeaudry/The-Trio-Serie)
 
-## Évolutions futures
+## Feuille de route
+
+Prototype validé hors branche principale : un APK Android `armeabi-v7a` lit en USB-OTG (115200 bauds) les Trames d’alerte de la Sonde sur un Motorola Moto G Pure. Il vit sur la branche `codex/apk-probe-usb` et n’est pas encore intégré.
+
+Les éléments suivants ne sont pas encore implémentés.
 
 - Synthèse tactique avec `Qwen2.5-0.5B-Instruct` via Ollama.
-- APK Android `armeabi-v7a` et connexion USB-OTG au Motorola Moto G Pure.
+- Intégration de l’APK USB-OTG dans l’application principale.
+- Flux télémétrique à 10 Hz de la Sonde vers le téléphone en USB-OTG.
+- Publication de l’analyse temporelle vers l’application par WebSocket.
 - Synthèse vocale par le système d’exploitation en dernier repli.
 - Relevé spatial 3D avec capteur ToF `VL53L1X`, préamplification active `LMC6482AIN` et alimentation LiPo dédiée.

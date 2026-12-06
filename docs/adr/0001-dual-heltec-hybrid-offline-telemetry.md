@@ -11,6 +11,8 @@ Pour répondre à la contrainte hors ligne tout en couvrant à la fois la longue
 
 ## Consequences
 
-- La **Sonde** (OLED éteint via `0xAE`, `GPIO36 = LOW`) est alimentée directement en `USB-OTG` par le smartphone terrain (`Motorola Moto G Pure`, APK `armeabi-v7a`) auquel elle transmet son **Flux télémétrique** en Série `115200` bauds, tout en émettant ses **Trames d'alerte** (`AlertFrameV2`, `24` octets `<= 32` octets, `CRC-16`) en `LoRa 915 MHz` (Région 2 / Haïti) vers la **Passerelle** USB-série.
+- La **Sonde** (OLED éteint via `0xAE`, `GPIO36 = LOW`) est alimentée directement en `USB-OTG` par le smartphone terrain (`Motorola Moto G Pure`, APK `armeabi-v7a`), tout en émettant ses **Trames d'alerte** (`AlertFrameV2`, `24` octets `<= 32` octets, `CRC-16`) en `LoRa 915 MHz` (Région 2 / Haïti) vers la **Passerelle** USB-série.
 - Le **Repérage RF passif** (`BLE` uniquement, `WIFI_OFF`) est isolé dans une fenêtre ponctuelle à la demande de `1,5 s` sous sas de protection radio (pause LoRa + `setPaOff()` + suspension `ADC1` piézo + purge `Serial1`).
-- La **Station** Python absorbe l'interface Web locale (`flutter build web --no-web-resources-cdn`), le modèle temporel `RandomForest` (`3 s`), la synthèse tactique asynchrone `Qwen2.5-0.5B` (`Ollama`) et la cascade vocale créole *Offline-First*.
+- La **Station** Python absorbe l'interface Web locale (`flutter build web --no-web-resources-cdn`), le modèle temporel `RandomForest` (`3 s`), l'analyse temporelle des **Trames d'alerte** et la cascade vocale créole *Offline-First* (annonces Série espacées d'au moins `4 s`).
+- Un prototype APK `USB-OTG` (branche `codex/apk-probe-usb`) lit les **Trames d'alerte** de la **Sonde** en Série `115200` bauds ; il est validé sur `Moto G Pure` mais pas encore intégré.
+- Feuille de route : **Flux télémétrique** `USB-OTG` à `10 Hz` vers le smartphone et synthèse tactique `Qwen2.5-0.5B` (`Ollama`).
