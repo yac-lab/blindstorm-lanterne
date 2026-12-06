@@ -1,5 +1,5 @@
-"""Décodons les messages tactiques relayés par la Passerelle (miroir de
-`src/core/tactical_msg.h`), sans toucher au contrat AlertFrameV2."""
+"""Décodons les messages tactiques relayés par la Passerelle et préparons ceux du
+QG (miroir de `src/core/tactical_msg.h`), sans toucher au contrat AlertFrameV2."""
 
 from dataclasses import dataclass
 from struct import Struct
@@ -8,8 +8,10 @@ from alert_frame import FRAME_SIZE, FRAME_VERSION, AlertFrameV2, crc16_ccitt_fal
 
 
 MAGIC0 = 0xFE                 # jamais présent en UTF-8, différent de FRAME_VERSION (2)
-MSG_MAGIC = bytes((MAGIC0, 0x4D))     # TacticalMsgFrame (LoRa)
+MSG_MAGIC = bytes((MAGIC0, 0x4D))     # TacticalMsgFrame Sonde -> QG (LoRa)
+DOWN_MAGIC = bytes((MAGIC0, 0x4E))    # TacticalMsgFrame QG -> Sonde (émise par la Passerelle)
 RELAY_MAGIC = bytes((MAGIC0, 0x52))   # TacticalRelay (USB de la Passerelle)
+BROADCAST_NODE = 0x00                 # FE 4E : toutes les Sondes
 TEXT_MAX = 48
 MSG_HEADER = 5                # magic, node_id, msg_seq, text_len
 MSG_CRC = 2
@@ -40,21 +42,24 @@ def is_valid_text(text: bytes) -> bool:
     return not any(ord(char) < 0x20 or ord(char) == 0x7F for char in decoded)
 
 
-def encode_tactical_msg(node_id: int, msg_seq: int, text: bytes) -> bytes:
+def encode_tactical_msg(node_id: int, msg_seq: int, text: bytes, *, magic: bytes = MSG_MAGIC) -> bytes:
+    if magic not in (MSG_MAGIC, DOWN_MAGIC):
+        raise ValueError("Magic de message tactique invalide")
     if not 1 <= len(text) <= TEXT_MAX or not is_valid_text(text):
         raise ValueError("Texte de message tactique invalide")
     if not (0 <= node_id <= 255 and 0 <= msg_seq <= 255):
         raise ValueError("node_id ou msg_seq invalide")
-    body = _MSG_HEAD.pack(MSG_MAGIC, node_id, msg_seq, len(text)) + text
+    body = _MSG_HEAD.pack(magic, node_id, msg_seq, len(text)) + text
     return body + _CRC.pack(crc16_ccitt_false(body))
 
 
-def decode_tactical_msg(data: bytes | bytearray | memoryview) -> TacticalMessage:
+def decode_tactical_msg(data: bytes | bytearray | memoryview, *, magic: bytes = MSG_MAGIC) -> TacticalMessage:
+    """Décode une trame du sens `magic` (FE 4D par défaut) : l'autre sens est refusé."""
     data = bytes(data)
     if not MSG_MIN <= len(data) <= MSG_MAX:
         raise ValueError("Taille de message tactique invalide")
-    magic, node_id, msg_seq, text_len = _MSG_HEAD.unpack_from(data)
-    if magic != MSG_MAGIC:
+    found, node_id, msg_seq, text_len = _MSG_HEAD.unpack_from(data)
+    if found != magic:
         raise ValueError("Magic de message tactique invalide")
     if not 1 <= text_len <= TEXT_MAX or len(data) != MSG_HEADER + text_len + MSG_CRC:
         raise ValueError("Longueur de texte invalide")
@@ -66,6 +71,31 @@ def decode_tactical_msg(data: bytes | bytearray | memoryview) -> TacticalMessage
     if not is_valid_text(text):
         raise ValueError("Texte de message tactique invalide")
     return TacticalMessage(node_id, msg_seq, text.decode("utf-8"))
+
+
+def clean_operator_text(text: object) -> str:
+    """Texte QG -> Sonde reçu du cockpit : une seule ligne, non vide, 48 octets UTF-8
+    au plus. Comme sur la Sonde, les autres caractères de contrôle deviennent des
+    espaces et les espaces de bord sont retirés ; rien n'est tronqué en silence."""
+    if not isinstance(text, str):
+        raise ValueError("Texte absent")
+    if "\n" in text or "\r" in text:
+        raise ValueError("Saut de ligne interdit")
+    cleaned = "".join(" " if ord(char) < 0x20 or ord(char) == 0x7F else char for char in text).strip()
+    if not cleaned:
+        raise ValueError("Message vide")
+    try:
+        size = len(cleaned.encode("utf-8"))
+    except UnicodeEncodeError as error:
+        raise ValueError("Texte UTF-8 invalide") from error
+    if size > TEXT_MAX:
+        raise ValueError(f"Message trop long ({size} octets, {TEXT_MAX} au plus)")
+    return cleaned
+
+
+def operator_command(text: str) -> bytes:
+    """Ligne lue par la Passerelle sur son USB : `MSG:<texte>` + LF."""
+    return f"MSG:{clean_operator_text(text)}\n".encode("utf-8")
 
 
 def encode_tactical_relay(frame: bytes, rssi_dbm: int, snr_qdb: int) -> bytes:

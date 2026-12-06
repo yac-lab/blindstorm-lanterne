@@ -19,8 +19,9 @@ from analysis import SessionAnalyzer
 from alert_frame import AlertClass, AlertFrameV2, AlertState, decode_alert_frame, encode_alert_frame
 from main import RESUME_OPERATOR_MESSAGES, SerialAlertGate, Station, read_serial, serial_data
 from tactical_msg import (
-    GatewayStream, MessageDeduplicator, TacticalMessage, decode_tactical_msg,
-    decode_tactical_relay, encode_tactical_msg, encode_tactical_relay,
+    DOWN_MAGIC, GatewayStream, MessageDeduplicator, TacticalMessage, clean_operator_text,
+    decode_tactical_msg, decode_tactical_relay, encode_tactical_msg, encode_tactical_relay,
+    operator_command,
 )
 from test_alert_frame import FRAME, GOLDEN
 from train_model import STATION_DIR
@@ -39,6 +40,11 @@ EXPECTED_ALERT_TEXT = {
 # « Victime localisée », Sonde 7, msg_seq 42.
 TACTICAL_GOLDEN = bytes.fromhex(
     "fe4d072a12" + "Victime localisée".encode().hex() + "298b")
+
+# Sens QG -> Sonde, partagé avec test/native/test_tactical_msg.cpp et app/test :
+# « Évacuez la zone », toutes les Sondes (0x00), msg_seq 42.
+DOWN_GOLDEN = bytes.fromhex(
+    "fe4e002a10" + "Évacuez la zone".encode().hex() + "4d6d")
 
 
 def relay(text: str, *, node: int = 7, seq: int = 42, rssi: int = -97, snr_qdb: int = -22) -> bytes:
@@ -89,6 +95,37 @@ class TacticalMessageTests(unittest.TestCase):
                 for start in range(0, len(payload), size):
                     items.extend(stream.feed(payload[start:start + size]))
                 self.assertEqual(items, expected)
+
+    def test_down_golden_frame_matches_firmware(self):
+        self.assertEqual(encode_tactical_msg(0, 42, "Évacuez la zone".encode(), magic=DOWN_MAGIC),
+                         DOWN_GOLDEN)
+        self.assertEqual(decode_tactical_msg(DOWN_GOLDEN, magic=DOWN_MAGIC),
+                         TacticalMessage(0, 42, "Évacuez la zone"))
+        # Chaque sens n'accepte que son magic ; une FE 4E n'est jamais relayée.
+        with self.assertRaises(ValueError):
+            decode_tactical_msg(DOWN_GOLDEN)
+        with self.assertRaises(ValueError):
+            decode_tactical_msg(TACTICAL_GOLDEN, magic=DOWN_MAGIC)
+        with self.assertRaises(ValueError):
+            encode_tactical_relay(DOWN_GOLDEN, -90, 0)
+        with self.assertRaises(ValueError):
+            encode_tactical_msg(0, 1, b"ok", magic=b"\xfe\x52")
+        # Une FE 4E égarée sur l'USB de la Passerelle n'est jamais prise pour un message.
+        stream = GatewayStream()
+        alert = encode_alert_frame(FRAME)
+        self.assertEqual(stream.feed(DOWN_GOLDEN + alert), [FRAME])
+
+    def test_operator_text_validation_and_cleaning(self):
+        self.assertEqual(clean_operator_text("  Restez en position "), "Restez en position")
+        self.assertEqual(clean_operator_text("Zone\tnord"), "Zone nord")
+        self.assertEqual(clean_operator_text("é" * 24), "é" * 24)          # 48 octets
+        self.assertEqual(operator_command("Évacuez la zone"), "MSG:Évacuez la zone\n".encode())
+        for text, reason in (("", "vide"), ("   \t", "vide"), ("a\nb", "Saut de ligne"),
+                             ("a\rb", "Saut de ligne"), ("x" * 49, "trop long"),
+                             ("é" * 25, "trop long"), (None, "absent"), (42, "absent"),
+                             ("\ud800", "UTF-8")):
+            with self.subTest(text=text), self.assertRaisesRegex(ValueError, reason):
+                clean_operator_text(text)
 
     def test_deduplicates_lora_repetition_within_five_seconds(self):
         dedup = MessageDeduplicator(5)
@@ -278,9 +315,10 @@ class StationTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual([kind for kind, _ in received],
                                  ["status", "telemetry", "operator_message", "telemetry"])
                 data = received[2][1]
-                self.assertEqual({key: data[key] for key in ("node_id", "msg_seq", "text", "rssi", "snr")},
-                                 {"node_id": 7, "msg_seq": 42, "text": "Victime localisée",
-                                  "rssi": -97, "snr": -5.5})
+                self.assertEqual({key: data[key] for key in ("direction", "node_id", "msg_seq", "text",
+                                                             "rssi", "snr")},
+                                 {"direction": "probe_to_qg", "node_id": 7, "msg_seq": 42,
+                                  "text": "Victime localisée", "rssi": -97, "snr": -5.5})
                 self.assertIsInstance(data["timestamp_ms"], int)
                 with self.assertRaises(TimeoutError):
                     async with asyncio.timeout(0.3):
@@ -308,6 +346,106 @@ class StationTests(unittest.IsolatedAsyncioTestCase):
                 station.operator_message(TacticalMessage(7, 99, "Zone sécurisée"), now=40.0)
                 live = json.loads(await socket.recv())
                 self.assertEqual((live["type"], live["data"]["text"]), ("operator_message", "Zone sécurisée"))
+
+    async def test_qg_message_written_to_gateway_and_broadcast(self):
+        station = Station("serial", None)
+        station.journal = MagicMock()
+        with serial.serial_for_url("loop://", timeout=0.2) as connection, \
+                patch("main.serial.Serial", return_value=connection), \
+                patch.object(connection, "write", wraps=connection.write) as write:
+            async with serve(station.handle, "127.0.0.1", 0) as server:
+                port = server.sockets[0].getsockname()[1]
+                url = f"ws://127.0.0.1:{port}"
+                async with connect(url) as sender, connect(url) as watcher, asyncio.timeout(5):
+                    for socket in (sender, watcher):
+                        self.assertEqual(json.loads(await socket.recv())["type"], "status")
+                    task = asyncio.create_task(read_serial(station, "COM5", 115200))
+                    try:
+                        for socket in (sender, watcher):
+                            ready = json.loads(await socket.recv())
+                            self.assertTrue(ready["data"]["serial_connected"])
+                        await sender.send(json.dumps(
+                            {"type": "send_operator_message", "text": "  Restez\ten position "}))
+                        events = [json.loads(await socket.recv()) for socket in (sender, watcher)]
+                        for event in events:
+                            self.assertEqual(event["type"], "operator_message")
+                            data = event["data"]
+                            self.assertEqual({key: data[key] for key in
+                                              ("direction", "node_id", "msg_seq", "text", "rssi", "snr")},
+                                             {"direction": "qg_to_probe", "node_id": 0, "msg_seq": None,
+                                              "text": "Restez en position", "rssi": None, "snr": None})
+                            self.assertIsInstance(data["timestamp_ms"], int)
+                        # Une seule ligne, sur l'USB de la Passerelle (COM5).
+                        self.assertEqual([call.args[0] for call in write.call_args_list],
+                                         [b"MSG:Restez en position\n"])
+                        station.journal.write.assert_called_once_with("operator_message", events[0]["data"])
+                        # Un nouveau client retrouve le message (reprise d'état).
+                        async with connect(url) as late:
+                            resumed = [json.loads(await late.recv()) for _ in range(2)]
+                            self.assertEqual([event["type"] for event in resumed],
+                                             ["status", "operator_message"])
+                            self.assertEqual(resumed[1], events[0])
+                    finally:
+                        task.cancel()
+                        await asyncio.gather(task, return_exceptions=True)
+        self.assertIsNone(station.serial_connection)
+
+    async def test_qg_message_rejections_reach_only_the_sender(self):
+        station = Station("serial", None)
+        async with serve(station.handle, "127.0.0.1", 0) as server:
+            port = server.sockets[0].getsockname()[1]
+            url = f"ws://127.0.0.1:{port}"
+            async with connect(url) as sender, connect(url) as watcher, asyncio.timeout(5):
+                for socket in (sender, watcher):
+                    await socket.recv()
+
+                async def rejected(command: dict) -> dict:
+                    await sender.send(json.dumps(command))
+                    event = json.loads(await sender.recv())
+                    self.assertEqual(event["type"], "error")
+                    return event["data"]
+
+                # Texte invalide : refusé avant tout accès série.
+                for text in ("", "a\nb", "x" * 49, None):
+                    with self.subTest(text=text):
+                        error = await rejected({"type": "send_operator_message", "text": text})
+                        self.assertEqual(error["code"], "operator_message_invalid")
+                # Passerelle absente.
+                error = await rejected({"type": "send_operator_message", "text": "Reçu"})
+                self.assertEqual(error, {"code": "operator_message_failed",
+                                         "reason": "Passerelle non connectée"})
+                # Écriture USB en échec (délai dépassé) : rien n'est diffusé.
+                station.serial_connection = MagicMock()
+                station.serial_connection.write.side_effect = serial.SerialTimeoutException("Write timeout")
+                error = await rejected({"type": "send_operator_message", "text": "Reçu"})
+                self.assertEqual(error["code"], "operator_message_failed")
+                self.assertEqual(list(station.recent_operator_messages), [])
+                with self.assertRaises(TimeoutError):
+                    async with asyncio.timeout(0.3):
+                        await watcher.recv()
+
+        # Rejeu (aucune Passerelle) : jamais d'envoi.
+        replay = Station("replay", "auto")
+        self.assertEqual((await replay.send_operator_message("Reçu"))["code"], "operator_message_failed")
+
+    async def test_resume_keeps_both_directions_in_order(self):
+        station = Station("serial", None)
+        station.serial_connection = MagicMock()
+        self.assertTrue(station.operator_message(TacticalMessage(7, 1, "Victime localisée", -90, 6.0), 1.0))
+        self.assertIsNone(await station.send_operator_message("Reçu, renforts en route"))
+        self.assertTrue(station.operator_message(TacticalMessage(7, 2, "Besoin médical", -91, 5.0), 2.0))
+        async with serve(station.handle, "127.0.0.1", 0) as server:
+            port = server.sockets[0].getsockname()[1]
+            async with connect(f"ws://127.0.0.1:{port}") as socket, asyncio.timeout(5):
+                events = [json.loads(await socket.recv()) for _ in range(4)]
+        self.assertEqual([(event["data"]["direction"], event["data"]["text"]) for event in events[1:]],
+                         [("probe_to_qg", "Victime localisée"), ("qg_to_probe", "Reçu, renforts en route"),
+                          ("probe_to_qg", "Besoin médical")])
+        # Plafond commun de 20 messages, deux sens confondus.
+        for index in range(RESUME_OPERATOR_MESSAGES):
+            await station.send_operator_message(f"Ordre {index}")
+        self.assertEqual(len(station.recent_operator_messages), RESUME_OPERATOR_MESSAGES)
+        self.assertEqual(json.loads(station.recent_operator_messages[0])["data"]["text"], "Ordre 0")
 
     async def test_first_client_without_history_receives_status_only(self):
         station = Station("serial", None)

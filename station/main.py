@@ -6,6 +6,7 @@ from collections import deque
 from itertools import count
 import json
 from pathlib import Path
+import threading
 import time
 
 from dotenv import load_dotenv
@@ -17,7 +18,9 @@ from websockets.exceptions import ConnectionClosed
 
 from analysis import SessionAnalyzer, SessionJournal, describe
 from alert_frame import DIST_UNKNOWN, AlertClass, AlertFrameV2, AlertState
-from tactical_msg import GatewayStream, MessageDeduplicator, TacticalMessage
+from tactical_msg import (
+    BROADCAST_NODE, GatewayStream, MessageDeduplicator, TacticalMessage, operator_command,
+)
 from train_model import CLASSES, DATA_DIR, FEATURE_NAMES, MODEL_PATH, STATION_DIR, load_capture_rows
 from voice_service import VoiceService, text_message
 
@@ -26,6 +29,8 @@ HOST = "127.0.0.1"
 SCENARIOS = (*CLASSES, "auto")
 WINDOW_MS = 3000
 SERIAL_RETRY_SECONDS = 1
+# Une Passerelle qui ne lit plus son USB ne bloque jamais un envoi QG -> Sonde.
+SERIAL_WRITE_TIMEOUT_S = 1
 SERIAL_VOICE_INTERVAL = 4
 # Délai minimal entre deux alertes de la famille présence (`static` ↔ `dynamic`)
 # d'une même Sonde tant que la présence confirmée reste active.
@@ -68,6 +73,10 @@ class Station:
         self.last_telemetry: tuple[float, str] | None = None
         self.recent_operator_messages: deque[str] = deque(maxlen=RESUME_OPERATOR_MESSAGES)
         self.operator_dedup = MessageDeduplicator(OPERATOR_DEDUP_SECONDS)
+        # Port Série de la Passerelle ouvert par read_serial() ; les écritures QG -> Sonde
+        # (fils de travail) sont sérialisées, la lecture continue en parallèle.
+        self.serial_connection: serial.Serial | None = None
+        self.serial_write_lock = threading.Lock()
 
     def enable_analysis(self, journal_dir: Path | None) -> None:
         """Activons l'analyse temporelle, copie isolée du flux Série."""
@@ -176,15 +185,20 @@ class Station:
                 broadcast({socket}, raw)
             self.clients.add(socket)
             async for raw in socket:
-                scenario = None
+                command = None
                 if isinstance(raw, str):
                     try:
                         command = json.loads(raw)
                     except ValueError:
                         command = None
-                    if isinstance(command, dict) and command.get("type") == "set_scenario":
-                        scenario = command.get("scenario")
-                if self.mode == "replay" and scenario in SCENARIOS:
+                kind = command.get("type") if isinstance(command, dict) else None
+                if kind == "send_operator_message":
+                    error = await self.send_operator_message(command.get("text"))
+                    if error is not None:
+                        await socket.send(self.message("error", error))
+                    continue
+                scenario = command.get("scenario") if kind == "set_scenario" else None
+                if self.mode == "replay" and isinstance(scenario, str) and scenario in SCENARIOS:
                     if scenario != self.scenario:
                         self.scenario = scenario
                         self.revision += 1
@@ -201,11 +215,16 @@ class Station:
         sa double émission. Vrai s'il a été publié."""
         if not self.operator_dedup.accept(message, now):
             return False
-        data = {
+        self.publish_operator_message({
+            "direction": "probe_to_qg",
             "node_id": message.node_id, "msg_seq": message.msg_seq, "text": message.text,
             "timestamp_ms": time.time_ns() // 1_000_000,
             "rssi": message.rssi_dbm, "snr": message.snr_db,
-        }
+        })
+        return True
+
+    def publish_operator_message(self, data: dict) -> None:
+        """Diffusion, historique de reprise (20 derniers, deux sens) et journal."""
         self.publish("operator_message", data)
         if self.journal is not None:
             try:
@@ -213,7 +232,39 @@ class Station:
             except OSError as error:
                 print(f"Journal de session désactivé — {error}", flush=True)
                 self.close_journal()
-        return True
+
+    def write_serial(self, payload: bytes) -> None:
+        """Écriture sur l'USB de la Passerelle depuis un fil de travail : les écritures
+        sont sérialisées, la lecture de read_serial() continue en parallèle."""
+        with self.serial_write_lock:
+            connection = self.serial_connection
+            if connection is None:
+                raise serial.SerialException("Passerelle non connectée")
+            connection.write(payload)
+
+    async def send_operator_message(self, text: object) -> dict | None:
+        """QG -> Sonde : écrivons `MSG:<texte>` sur l'USB de la Passerelle, qui l'émet
+        deux fois en LoRa (trame FE 4E, sans accusé de réception radio). Retourne
+        l'erreur destinée au seul demandeur, ou None si la ligne a été écrite."""
+        try:
+            line = operator_command(text)
+        except ValueError as error:
+            return {"code": "operator_message_invalid", "reason": str(error)}
+        if self.mode != "serial" or self.serial_connection is None:
+            return {"code": "operator_message_failed", "reason": "Passerelle non connectée"}
+        try:
+            await asyncio.to_thread(self.write_serial, line)
+        except (serial.SerialException, OSError) as error:
+            print(f"Message QG non transmis — {error}", flush=True)
+            return {"code": "operator_message_failed", "reason": "Écriture USB impossible"}
+        self.publish_operator_message({
+            "direction": "qg_to_probe",
+            "node_id": BROADCAST_NODE, "msg_seq": None,
+            "text": line[len(b"MSG:"):-1].decode("utf-8"),
+            "timestamp_ms": time.time_ns() // 1_000_000,
+            "rssi": None, "snr": None,
+        })
+        return None
 
     def sample(self, data: dict, *, alert: bool) -> None:
         self.publish("telemetry", data)
@@ -295,21 +346,26 @@ async def read_serial(station: Station, port: str, baud: int) -> None:
     gate = SerialAlertGate()
     while True:
         try:
-            with serial.Serial(port, baudrate=baud, timeout=0.2) as connection:
+            with serial.Serial(port, baudrate=baud, timeout=0.2,
+                               write_timeout=SERIAL_WRITE_TIMEOUT_S) as connection:
                 stream = GatewayStream()
+                station.serial_connection = connection
                 station.serial_connected = True
                 station.publish("status", station.status())
-                while True:
-                    size = min(connection.in_waiting or 1, 4096)
-                    chunk = await asyncio.to_thread(connection.read, size)
-                    for frame in stream.feed(chunk):
-                        if isinstance(frame, TacticalMessage):
-                            station.operator_message(frame, time.monotonic())
-                            continue
-                        alert = gate.update(frame, time.monotonic())
-                        data = serial_data(frame)
-                        station.sample(data, alert=alert)
-                        station.observe(frame, data)
+                try:
+                    while True:
+                        size = min(connection.in_waiting or 1, 4096)
+                        chunk = await asyncio.to_thread(connection.read, size)
+                        for frame in stream.feed(chunk):
+                            if isinstance(frame, TacticalMessage):
+                                station.operator_message(frame, time.monotonic())
+                                continue
+                            alert = gate.update(frame, time.monotonic())
+                            data = serial_data(frame)
+                            station.sample(data, alert=alert)
+                            station.observe(frame, data)
+                finally:
+                    station.serial_connection = None
         except serial.SerialException:
             station.serial_connected = False
             station.publish("error", {"code": "serial_lost"})

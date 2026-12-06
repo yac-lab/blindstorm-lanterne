@@ -217,6 +217,19 @@ inline constexpr uint32_t kTacticalTtlMs        = 15000U; // message jamais émi
 inline constexpr uint32_t kTacticalLineIdleMs   = 1000U;  // ligne USB incomplète abandonnée
 inline constexpr uint8_t  kSerialCmdRxBudget    = 64U;    // octets USB lus au plus par tour de loop()
 
+// Sens retour (Station -> Passerelle -> LoRa -> Sonde -> téléphone USB-OTG, trame FE 4E)
+inline constexpr uint32_t kTacticalDownRepeatMs = 700U;   // Passerelle : répétition après le départ TX initial
+inline constexpr uint32_t kTacticalDedupMs      = 5000U;  // Sonde : même msg_seq ignoré pendant 5 s
+
+// Partage du canal LoRa semi-duplex (sans ACK radio) entre Sonde et Passerelle.
+// En alerte, la Sonde émet toutes les ~500 ms (~370 ms d'antenne) : sans tour de parole,
+// une trame FE 4E (450..660 ms) n'atteindrait presque jamais la Sonde.
+inline constexpr uint32_t kLoraHeaderAirtimeMs  = 170U;   // préambule 12,25 + en-tête 8 symboles (SF10/125 kHz)
+inline constexpr uint32_t kLoraListenAfterTxMs  = 250U;   // Sonde : écoute garantie après chaque fin d'émission
+inline constexpr uint32_t kLoraRxGuardMaxMs     = 900U;   // émission reportée au plus pendant une réception en cours
+inline constexpr uint32_t kLoraDownSyncWindowMs = 40U;    // Passerelle : envoi initial juste après une trame Sonde
+inline constexpr uint32_t kLoraDownSyncMaxWaitMs = 2500U; // Sonde muette : envoi initial sans attendre au-delà
+
 // Wi-Fi SoftAP UDP (100% offline local telemetry stream)
 inline constexpr char     kWifiApSsid[]         = "BlindStorm-Probe";
 inline constexpr uint8_t  kWifiApChannel        = 6U;
@@ -233,6 +246,14 @@ static_assert(bs::hw::kLoraRadioMaxPayloadBytes >= bs::hw::kLoraMaxPayloadBytes,
               "LoRa radio buffer must hold an alert payload");
 static_assert(bs::hw::kTacticalRepeatMs < bs::hw::kTacticalTtlMs,
               "Tactical repeat must happen before the message expires");
+static_assert(bs::hw::kTacticalDownRepeatMs < bs::hw::kTacticalTtlMs,
+              "Downlink repeat must happen before the message expires");
+static_assert(bs::hw::kLoraDownSyncWindowMs + bs::hw::kLoraHeaderAirtimeMs < bs::hw::kLoraListenAfterTxMs,
+              "Downlink header must reach the Probe inside its post-TX listen window");
+static_assert(bs::hw::kLoraListenAfterTxMs + bs::hw::kLoraRxGuardMaxMs < bs::hw::kLoraPendingTtlMs,
+              "A deferred alert frame must never expire because of turn-taking alone");
+static_assert(bs::hw::kLoraRxGuardMaxMs > 660U,
+              "RX guard must cover the longest tactical frame (55 bytes, ~660 ms in SF10)");
 static_assert((bs::hw::kLoraTxDbmDefault >= -9) && (bs::hw::kLoraTxDbmDefault <= 28),
               "LoRa TX power out of valid bounds");
 static_assert(bs::hw::kRadarSignalTimeoutMs > 0U,

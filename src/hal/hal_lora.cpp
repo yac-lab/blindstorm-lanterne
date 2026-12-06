@@ -73,6 +73,15 @@ void LoraRadio::markFault(uint32_t now_ms) noexcept {
                                                                : g_backoff_ms * 2U;
 }
 
+void LoraRadio::markTxFault(uint32_t now_ms) noexcept {
+    markFault(now_ms);
+    if (listen_when_idle_) {
+        // Jamais sourde après un échec d'émission : remise à zéro de la puce et retour
+        // en écoute dès le prochain poll() ; un nouvel échec reprend le délai croissant.
+        retry_ms_ = now_ms;
+    }
+}
+
 HalStatus LoraRadio::begin() noexcept {
 #if BS_FEAT_LORA_SX1262
     if (!g_hw_ready) {
@@ -109,7 +118,10 @@ HalStatus LoraRadio::begin() noexcept {
     g_radio.setDio1Action(onDio1);
     g_backoff_ms = kReinitBackoffMs;
     ready_ = true;
-    return HalStatus::OK;
+    if (listen_when_idle_) {
+        (void)startListening(); // en cas d'échec, markFault() reprogramme la tentative
+    }
+    return ready_ ? HalStatus::OK : HalStatus::BUS_ERR;
 #else
     return HalStatus::DISABLED;
 #endif
@@ -122,15 +134,25 @@ bool LoraRadio::send(const uint8_t* data, size_t len, uint32_t now_ms) noexcept 
     }
     if (!waitBusyLow()) {
         ++stats_.tx_rejected;
-        markFault(now_ms); // SX1262 figé : ré-initialisation différée
+        markTxFault(now_ms); // SX1262 figé : ré-initialisation
         return false;
+    }
+    if (listening_) {
+        // RadioLib ne quitte pas la réception avant d'écrire le tampon d'émission :
+        // SetPacketParams/WriteBuffer exigent le mode STDBY.
+        listening_ = false;
+        if (g_radio.standby() != RADIOLIB_ERR_NONE) {
+            ++stats_.tx_rejected;
+            markTxFault(now_ms);
+            return false;
+        }
     }
     paEnable(true);
     paMode(true);
     g_irq = false;
     if (g_radio.startTransmit(const_cast<uint8_t*>(data), len) != RADIOLIB_ERR_NONE) {
         ++stats_.tx_rejected;
-        markFault(now_ms);
+        markTxFault(now_ms);
         return false;
     }
     tx_busy_ = true;
@@ -144,7 +166,7 @@ void LoraRadio::poll(uint32_t now_ms) noexcept {
     if (!ready_) {
         if (static_cast<int32_t>(now_ms - retry_ms_) >= 0) {
             ++stats_.reinit;
-            (void)begin(); // en cas d'échec, markFault() reprogramme la tentative
+            (void)begin(); // échec : markFault() reprogramme ; succès : écoute relancée
         }
         return;
     }
@@ -160,6 +182,9 @@ void LoraRadio::poll(uint32_t now_ms) noexcept {
             paMode(false);
             tx_busy_ = false;
             ++stats_.tx_done;
+            if (listen_when_idle_) {
+                (void)startListening(); // aussitôt en réception continue
+            }
             return;
         }
         // IRQ parasite (pas TX_DONE) : nous attendons la vraie fin ou le délai max.
@@ -167,8 +192,20 @@ void LoraRadio::poll(uint32_t now_ms) noexcept {
     if (static_cast<int32_t>(now_ms - tx_deadline_ms_) >= 0) {
         ++stats_.tx_timeout;
         (void)g_radio.finishTransmit();
-        markFault(now_ms); // pas de TX_DONE : la radio est réinitialisée
+        markTxFault(now_ms); // pas de TX_DONE : la radio est réinitialisée
     }
+}
+
+bool LoraRadio::rxInProgress() noexcept {
+    if (!ready_ || tx_busy_ || !listening_) {
+        return false;
+    }
+    if (g_irq) {
+        return true; // RX_DONE : trame complète pas encore lue par receive()
+    }
+    // HEADER_VALID fait partie des IRQ actives de startReceive() (non routée sur DIO1) ;
+    // elle reste levée jusqu'à readData()/startReceive() qui effacent les drapeaux.
+    return (g_radio.getIrqFlags() & RADIOLIB_SX126X_IRQ_HEADER_VALID) != 0U;
 }
 
 bool LoraRadio::startListening() noexcept {

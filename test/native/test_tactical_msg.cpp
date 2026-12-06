@@ -11,7 +11,10 @@
 namespace {
 
 using bs::core::LoraPayloadKind;
+using bs::core::LoraTurnTaking;
 using bs::core::TacticalCommandParser;
+using bs::core::TacticalDedup;
+using bs::core::TacticalDirection;
 using bs::core::TacticalMsgFrame;
 using bs::core::TacticalMsgStatus;
 using bs::core::TacticalTxQueue;
@@ -30,6 +33,13 @@ TacticalMsgFrame makeMsg(const char* text, uint8_t node = 7U, uint8_t seq = 42U)
     f.msg_seq = seq;
     f.text_len = static_cast<uint8_t>(strlen(text));
     memcpy(f.text.data(), text, f.text_len);
+    return f;
+}
+
+// Sens QG -> Sonde (FE 4E) ; cible 0x00 = toutes les Sondes.
+TacticalMsgFrame makeDown(const char* text, uint8_t node = 0U, uint8_t seq = 42U) noexcept {
+    TacticalMsgFrame f = makeMsg(text, node, seq);
+    f.magic[1] = bs::core::kTacticalDownMagic1;
     return f;
 }
 
@@ -365,6 +375,231 @@ void test_tactical_tx_queue_repeat_capacity_ttl(bs::test::SuiteContext& ctx) {
     BS_TEST_CHECK(ctx, t.due(0x00000090UL, len) != nullptr); // +400 ms
 }
 
+// « Évacuez la zone » : 16 octets UTF-8 (É = C3 89).
+constexpr char kEvacuate[] = "\xC3\x89" "vacuez la zone";
+
+void test_tactical_down_round_trip_and_golden(bs::test::SuiteContext& ctx) {
+    Wire buf{};
+    const size_t len = encode(makeDown(kEvacuate), buf);
+    // Vecteur de référence partagé avec station/test_station.py et app/test (DOWN_GOLDEN).
+    const uint8_t golden[] = {0xFEU, 0x4EU, 0x00U, 0x2AU, 0x10U, 0xC3U, 0x89U, 'v', 'a', 'c',
+                              'u', 'e', 'z', ' ', 'l', 'a', ' ', 'z', 'o', 'n', 'e',
+                              0x4DU, 0x6DU};
+    BS_TEST_CHECK(ctx, len == sizeof(golden) && memcmp(buf.data(), golden, len) == 0);
+    const uint16_t crc = bs::core::crc16CcittFalse(buf.data(), len - 2U);
+    BS_TEST_CHECK(ctx, crc == 0x6D4DU);
+
+    TacticalMsgFrame out{};
+    BS_TEST_CHECK(ctx, bs::core::decodeTacticalMsg(buf.data(), len, out,
+                                                   TacticalDirection::QgToProbe) ==
+                           TacticalMsgStatus::Ok);
+    BS_TEST_CHECK(ctx, out.magic[0] == 0xFEU && out.magic[1] == 0x4EU);
+    BS_TEST_CHECK(ctx, out.node_id == bs::core::kTacticalBroadcastNode);
+    BS_TEST_CHECK(ctx, out.msg_seq == 42U && out.text_len == 16U && out.crc == crc);
+    BS_TEST_CHECK(ctx, memcmp(out.text.data(), kEvacuate, 16U) == 0);
+    // Ré-encodage à l'identique depuis la trame décodée (magic conservé).
+    Wire again{};
+    BS_TEST_CHECK(ctx, encode(out, again) == len && memcmp(again.data(), golden, len) == 0);
+
+    // Sonde ciblée et texte maximal (48 octets -> 55 octets sur l'air).
+    char full[49];
+    memset(full, 'B', 48U);
+    full[48] = '\0';
+    const size_t max_len = encode(makeDown(full, 1U, 255U), buf);
+    BS_TEST_CHECK(ctx, max_len == bs::core::kTacticalMsgMaxSize);
+    BS_TEST_CHECK(ctx, bs::core::decodeTacticalMsg(buf.data(), max_len, out,
+                                                   TacticalDirection::QgToProbe) ==
+                           TacticalMsgStatus::Ok);
+    BS_TEST_CHECK(ctx, out.node_id == 1U && out.msg_seq == 255U && out.text_len == 48U);
+}
+
+void test_tactical_down_invalid_crc_rejected(bs::test::SuiteContext& ctx) {
+    Wire buf{};
+    const size_t len = encode(makeDown("Restez en position"), buf);
+    BS_TEST_CHECK(ctx, len == 25U);
+    TacticalMsgFrame out = makeMsg("intact", 1U, 1U);
+    const size_t corrupt[] = {2U, 3U, 7U, len - 2U, len - 1U};
+    for (size_t index : corrupt) {
+        Wire bad = buf;
+        bad[index] ^= 0x01U;
+        BS_TEST_CHECK(ctx, bs::core::decodeTacticalMsg(bad.data(), len, out,
+                                                       TacticalDirection::QgToProbe) ==
+                               TacticalMsgStatus::BadCrc);
+        BS_TEST_CHECK(ctx, bs::core::classifyLoraPayload(bad.data(), len) == LoraPayloadKind::Invalid);
+    }
+    BS_TEST_CHECK(ctx, out.node_id == 1U && out.msg_seq == 1U && out.text_len == 6U);
+    // Texte invalide malgré un CRC recalculé.
+    Wire bad = buf;
+    bad[6] = 0x07U;
+    reseal(bad, len);
+    BS_TEST_CHECK(ctx, bs::core::decodeTacticalMsg(bad.data(), len, out,
+                                                   TacticalDirection::QgToProbe) ==
+                           TacticalMsgStatus::BadText);
+}
+
+void test_tactical_directions_and_alert_never_confused(bs::test::SuiteContext& ctx) {
+    Wire up{};
+    Wire down{};
+    const size_t lu = encode(makeMsg("Victime"), up);
+    const size_t ld = encode(makeDown("Victime"), down);
+    BS_TEST_CHECK(ctx, lu == ld && up[1] == 0x4DU && down[1] == 0x4EU);
+    TacticalMsgFrame out{};
+    // Chaque décodeur n'accepte que son sens (même texte, même structure).
+    BS_TEST_CHECK(ctx, bs::core::decodeTacticalMsg(up.data(), lu, out) == TacticalMsgStatus::Ok);
+    BS_TEST_CHECK(ctx, bs::core::decodeTacticalMsg(down.data(), ld, out) == TacticalMsgStatus::BadMagic);
+    BS_TEST_CHECK(ctx, bs::core::decodeTacticalMsg(up.data(), lu, out, TacticalDirection::QgToProbe) ==
+                           TacticalMsgStatus::BadMagic);
+    BS_TEST_CHECK(ctx, bs::core::classifyLoraPayload(up.data(), lu) == LoraPayloadKind::TacticalMsg);
+    BS_TEST_CHECK(ctx, bs::core::classifyLoraPayload(down.data(), ld) == LoraPayloadKind::TacticalDown);
+
+    // Une trame FE 4E n'est jamais relayée vers la Station.
+    std::array<uint8_t, bs::core::kTacticalRelayMaxSize> relay{};
+    BS_TEST_CHECK(ctx, bs::core::encodeTacticalRelay(down.data(), ld, -90, 0, relay.data(), relay.size()) == 0U);
+    BS_TEST_CHECK(ctx, bs::core::encodeTacticalRelay(up.data(), lu, -90, 0, relay.data(), relay.size()) == lu + 5U);
+
+    // 17 octets de texte : 24 octets au CRC valide, mais jamais une Trame d'alerte.
+    const size_t l17 = encode(makeDown("Zone securisee 3!"), down);
+    BS_TEST_CHECK(ctx, l17 == bs::core::kAlertFrameSize);
+    BS_TEST_CHECK(ctx, bs::core::verifyAlertFrameCrc(down.data(), l17));
+    bs::core::AlertFrameV2 alert{};
+    BS_TEST_CHECK(ctx, bs::core::decodeAlertFrame(down.data(), l17, alert) ==
+                           bs::core::AlertFrameStatus::BadVersion);
+    BS_TEST_CHECK(ctx, bs::core::classifyLoraPayload(down.data(), l17) == LoraPayloadKind::TacticalDown);
+
+    // Toutes les longueurs FE 4E sont reconnues comme messages descendants.
+    char text[49];
+    for (uint8_t n = 1U; n <= bs::core::kTacticalTextMax; ++n) {
+        memset(text, 'y', n);
+        text[n] = '\0';
+        const size_t l = encode(makeDown(text), down);
+        BS_TEST_CHECK(ctx, bs::core::classifyLoraPayload(down.data(), l) == LoraPayloadKind::TacticalDown);
+    }
+
+    // Autre magic FE xx (même CRC valide sur 24 octets) : rejeté, jamais une alerte.
+    const size_t l24 = encode(makeMsg("Zone securisee 3!"), up);
+    up[1] = 0x4FU;
+    reseal(up, l24);
+    BS_TEST_CHECK(ctx, bs::core::classifyLoraPayload(up.data(), l24) == LoraPayloadKind::Invalid);
+    // Encodeur : magic inconnu refusé.
+    TacticalMsgFrame f = makeMsg("ok");
+    f.magic[1] = 0x52U;
+    size_t n = 0U;
+    BS_TEST_CHECK(ctx, bs::core::encodeTacticalMsg(f, down.data(), down.size(), n) == TacticalMsgStatus::BadMagic);
+    f = makeMsg("ok");
+    f.magic[0] = 0x02U;
+    BS_TEST_CHECK(ctx, bs::core::encodeTacticalMsg(f, down.data(), down.size(), n) == TacticalMsgStatus::BadMagic);
+}
+
+void test_tactical_dedup_window(bs::test::SuiteContext& ctx) {
+    TacticalDedup d(5000U);
+    BS_TEST_CHECK(ctx, d.accept(42U, 1000U));
+    BS_TEST_CHECK(ctx, !d.accept(42U, 1700U));  // répétition LoRa (~700 ms)
+    BS_TEST_CHECK(ctx, !d.accept(42U, 5999U));
+    BS_TEST_CHECK(ctx, d.accept(43U, 2000U));   // message suivant
+    BS_TEST_CHECK(ctx, d.accept(42U, 6000U));   // fenêtre écoulée : nouveau message
+    BS_TEST_CHECK(ctx, !d.accept(42U, 6500U));
+
+    // Table pleine (8) : la plus ancienne entrée cède, aucune autre n'est oubliée.
+    TacticalDedup full(5000U);
+    for (uint8_t seq = 0U; seq < TacticalDedup::kSlots; ++seq) {
+        BS_TEST_CHECK(ctx, full.accept(seq, 100U + seq));
+    }
+    BS_TEST_CHECK(ctx, full.accept(200U, 200U));  // remplace seq 0
+    BS_TEST_CHECK(ctx, !full.accept(7U, 300U));
+    BS_TEST_CHECK(ctx, !full.accept(1U, 300U));
+    BS_TEST_CHECK(ctx, full.accept(0U, 300U));    // seq 0 n'est plus mémorisé
+
+    // Passage de 0xFFFFFFFF ms sans incident.
+    TacticalDedup wrap(5000U);
+    BS_TEST_CHECK(ctx, wrap.accept(9U, 0xFFFFFF00UL));
+    BS_TEST_CHECK(ctx, !wrap.accept(9U, 0x00000100UL));  // +512 ms
+    BS_TEST_CHECK(ctx, wrap.accept(9U, 0x00001400UL));   // +5376 ms
+}
+
+void test_tactical_tx_queue_due_sent(bs::test::SuiteContext& ctx) {
+    Wire a{};
+    const size_t la = encode(makeDown("Re\xC3\xA7u", 0U, 9U), a); // « Reçu »
+    TacticalTxQueue q(700U, 15000U);
+    size_t len = 0U;
+    BS_TEST_CHECK(ctx, q.dueSent() == 0U);
+    BS_TEST_CHECK(ctx, q.push(a.data(), la, 0U));
+    BS_TEST_CHECK(ctx, q.due(0U, len) != nullptr && q.dueSent() == 0U); // envoi initial
+    q.markSent(0U);
+    BS_TEST_CHECK(ctx, q.due(699U, len) == nullptr);
+    BS_TEST_CHECK(ctx, q.due(700U, len) != nullptr && q.dueSent() == 1U); // répétition
+    BS_TEST_CHECK(ctx, memcmp(q.due(700U, len), a.data(), la) == 0);       // même msg_seq
+    q.markSent(700U);
+    BS_TEST_CHECK(ctx, q.empty());
+}
+
+LoraTurnTaking::Config probeTurns() noexcept {
+    LoraTurnTaking::Config c{};
+    c.listen_after_tx_ms = 250U;
+    c.rx_guard_max_ms = 900U;
+    return c;
+}
+
+LoraTurnTaking::Config gatewayTurns() noexcept {
+    LoraTurnTaking::Config c{};
+    c.rx_guard_max_ms = 900U;
+    c.sync_window_ms = 40U;
+    c.sync_max_wait_ms = 2500U;
+    return c;
+}
+
+void test_lora_turn_taking_probe(bs::test::SuiteContext& ctx) {
+    LoraTurnTaking t(probeTurns());
+    // Aucune émission passée : rien n'empêche la première.
+    BS_TEST_CHECK(ctx, t.timingAllows(0U, false));
+    BS_TEST_CHECK(ctx, t.channelAllows(false, 0U));
+    t.noteTxStarted();
+    // Après la fin d'émission : 250 ms d'écoute garantie.
+    t.noteTxDone(1000U);
+    BS_TEST_CHECK(ctx, !t.timingAllows(1000U, false));
+    BS_TEST_CHECK(ctx, !t.timingAllows(1249U, false));
+    BS_TEST_CHECK(ctx, t.timingAllows(1250U, false));
+    // Une trame du QG arrive (en-tête valide) : émission reportée jusqu'à RX_DONE.
+    BS_TEST_CHECK(ctx, !t.channelAllows(true, 1250U));
+    BS_TEST_CHECK(ctx, !t.channelAllows(true, 1700U));
+    BS_TEST_CHECK(ctx, t.channelAllows(false, 1710U));
+    t.noteTxStarted();
+    // Drapeau radio resté levé : report borné à 900 ms.
+    t.noteTxDone(3000U);
+    BS_TEST_CHECK(ctx, t.timingAllows(3300U, false));
+    BS_TEST_CHECK(ctx, !t.channelAllows(true, 3300U));
+    BS_TEST_CHECK(ctx, !t.channelAllows(true, 4199U));
+    BS_TEST_CHECK(ctx, t.channelAllows(true, 4200U));
+    // Sans synchronisation configurée, want_sync est sans effet.
+    BS_TEST_CHECK(ctx, t.timingAllows(4300U, true));
+}
+
+void test_lora_turn_taking_gateway_sync(bs::test::SuiteContext& ctx) {
+    LoraTurnTaking t(gatewayTurns());
+    // Envoi initial : attend une trame de la Sonde (elle écoute juste après).
+    BS_TEST_CHECK(ctx, !t.timingAllows(10000U, true));
+    BS_TEST_CHECK(ctx, !t.timingAllows(11000U, true));
+    t.notePeerHeard(11500U);
+    BS_TEST_CHECK(ctx, t.timingAllows(11510U, true));
+    BS_TEST_CHECK(ctx, t.timingAllows(11540U, true));
+    BS_TEST_CHECK(ctx, !t.timingAllows(11541U, true)); // fenêtre de 40 ms dépassée
+    t.noteTxStarted();
+    t.noteTxDone(11990U); // sans fenêtre d'écoute côté Passerelle
+    // Répétition (want_sync = faux) : seule une réception en cours la retarde.
+    BS_TEST_CHECK(ctx, t.timingAllows(12210U, false));
+    BS_TEST_CHECK(ctx, !t.channelAllows(true, 12210U));
+    BS_TEST_CHECK(ctx, t.channelAllows(false, 12400U));
+    t.noteTxStarted();
+    // Sonde muette : l'envoi initial part quand même après 2,5 s d'attente.
+    BS_TEST_CHECK(ctx, !t.timingAllows(20000U, true));
+    BS_TEST_CHECK(ctx, !t.timingAllows(22499U, true));
+    BS_TEST_CHECK(ctx, t.timingAllows(22500U, true));
+    // idle() oublie l'attente : un nouveau message attend à nouveau la Sonde.
+    t.idle();
+    BS_TEST_CHECK(ctx, !t.timingAllows(30000U, true));
+    t.notePeerHeard(30100U);
+    BS_TEST_CHECK(ctx, t.timingAllows(30100U, true));
+}
+
 } // namespace
 
 int run_tactical_msg_tests() noexcept {
@@ -383,5 +618,16 @@ int run_tactical_msg_tests() noexcept {
     bs::test::runTestCase(ctx, "tactical_command_parser", test_tactical_command_parser);
     bs::test::runTestCase(ctx, "tactical_tx_queue_repeat_capacity_ttl",
                           test_tactical_tx_queue_repeat_capacity_ttl);
+    bs::test::runTestCase(ctx, "tactical_down_round_trip_and_golden",
+                          test_tactical_down_round_trip_and_golden);
+    bs::test::runTestCase(ctx, "tactical_down_invalid_crc_rejected",
+                          test_tactical_down_invalid_crc_rejected);
+    bs::test::runTestCase(ctx, "tactical_directions_and_alert_never_confused",
+                          test_tactical_directions_and_alert_never_confused);
+    bs::test::runTestCase(ctx, "tactical_dedup_window", test_tactical_dedup_window);
+    bs::test::runTestCase(ctx, "tactical_tx_queue_due_sent", test_tactical_tx_queue_due_sent);
+    bs::test::runTestCase(ctx, "lora_turn_taking_probe", test_lora_turn_taking_probe);
+    bs::test::runTestCase(ctx, "lora_turn_taking_gateway_sync",
+                          test_lora_turn_taking_gateway_sync);
     return ctx.failures;
 }

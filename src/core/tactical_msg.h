@@ -11,28 +11,34 @@
 namespace bs::core {
 
 // ============================================================================
-// Messagerie tactique — téléphone (USB-OTG) -> Sonde -> LoRa -> Passerelle -> Station
+// Messagerie tactique bidirectionnelle
+//   montant    : téléphone (USB-OTG) -> Sonde -> LoRa -> Passerelle -> Station  (magic FE 4D)
+//   descendant : Station -> Passerelle -> LoRa -> Sonde -> téléphone (USB-OTG)  (magic FE 4E)
 //
 // Trame dédiée, indépendante de la Trame d'alerte AlertFrameV2 (24 octets, inchangée).
 // Sur l'air, nous n'émettons que les `text_len` octets utiles du texte (longueur
 // variable 8..55 octets) pour réduire le temps d'émission en SF10.
 //
-// TacticalMsgFrame (LoRa, Sonde -> Passerelle)
+// TacticalMsgFrame (LoRa, même structure dans les deux sens)
 //  Off   | Taille | Champ    | Description
 // -------+--------+----------+------------------------------------------------
-//   0    |   2    | magic    | 0xFE 0x4D ; 0xFE n'apparaît jamais en UTF-8 et
-//        |        |          | diffère de la version (2) d'AlertFrameV2
-//   2    |   1    | node_id  | Identifiant de la Sonde (même format qu'AlertFrameV2)
+//   0    |   2    | magic    | 0xFE 0x4D (Sonde -> QG) ou 0xFE 0x4E (QG -> Sonde) ;
+//        |        |          | 0xFE n'apparaît jamais en UTF-8 et diffère de la
+//        |        |          | version (2) d'AlertFrameV2
+//   2    |   1    | node_id  | FE 4D : Sonde émettrice ; FE 4E : Sonde cible (0x00 = toutes)
 //   3    |   1    | msg_seq  | Compteur de messages (wrap 0xFF -> 0), répété à l'identique
 //   4    |   1    | text_len | 1..48 octets
 //   5    |   N    | text     | UTF-8 valide, sans caractère de contrôle (N = text_len)
 //   5+N  |   2    | crc      | CRC-16/CCITT-FALSE (LE) sur les octets 0..4+N
 //
-// TacticalRelay (USB, Passerelle -> Station uniquement)
+// TacticalRelay (USB, Passerelle -> Station uniquement, FE 4D seulement)
 //   0    |   2    | magic    | 0xFE 0x52
 //   2    |   2    | rssi_dbm | int16 LE, RSSI du paquet reçu
 //   4    |   1    | snr_qdb  | int8, SNR en pas de 0,25 dB
 //   5    |   M    | frame    | TacticalMsgFrame recopiée telle quelle (8..55 octets)
+//
+// Sens descendant : la Station écrit « MSG:<texte>\n » sur l'USB de la Passerelle, qui
+// émet une trame FE 4E ; la Sonde recopie cette trame telle quelle sur son USB-OTG.
 //
 // Ambiguïté connue : un texte de 17 octets donne une trame de 24 octets dont le CRC
 // couvre aussi les octets 0..21. Nous testons donc toujours le magic AVANT le CRC
@@ -40,8 +46,10 @@ namespace bs::core {
 // ============================================================================
 
 inline constexpr uint8_t kTacticalMagic0       = 0xFEU;
-inline constexpr uint8_t kTacticalMsgMagic1    = 0x4DU; // 'M'
+inline constexpr uint8_t kTacticalMsgMagic1    = 0x4DU; // 'M' : Sonde -> QG
+inline constexpr uint8_t kTacticalDownMagic1   = 0x4EU; // 'N' : QG -> Sonde
 inline constexpr uint8_t kTacticalRelayMagic1  = 0x52U; // 'R'
+inline constexpr uint8_t kTacticalBroadcastNode = 0x00U; // FE 4E : toutes les Sondes
 inline constexpr size_t  kTacticalTextMax      = 48U;
 inline constexpr size_t  kTacticalMsgHeaderSize = 5U;
 inline constexpr size_t  kTacticalMsgCrcSize   = 2U;
@@ -51,7 +59,14 @@ inline constexpr size_t  kTacticalMsgMaxSize   =
 inline constexpr size_t  kTacticalRelayHeaderSize = 5U;
 inline constexpr size_t  kTacticalRelayMaxSize = kTacticalRelayHeaderSize + kTacticalMsgMaxSize;
 
+/// Sens d'une TacticalMsgFrame, porté par le second octet du magic.
+enum class TacticalDirection : uint8_t {
+    ProbeToQg = kTacticalMsgMagic1,  // FE 4D
+    QgToProbe = kTacticalDownMagic1, // FE 4E
+};
+
 /// Représentation mémoire (le champ `text` n'est émis que sur `text_len` octets).
+/// `magic` vaut FE 4D par défaut ; FE 4E pour le sens QG -> Sonde.
 struct TacticalMsgFrame {
     std::array<uint8_t, 2U> magic{kTacticalMagic0, kTacticalMsgMagic1};
     uint8_t node_id  = 0U;
@@ -87,31 +102,113 @@ size_t copyTacticalText(const uint8_t* in, size_t in_len, uint8_t* out, size_t o
 /// Vrai si `text` est de l'UTF-8 valide sans caractère de contrôle (< 0x20, 0x7F).
 bool isValidTacticalText(const uint8_t* text, size_t len) noexcept;
 
-/// Sérialise `frame` (magic et CRC recalculés). `out_len` = 5 + text_len + 2.
+/// Sérialise `frame` (CRC recalculé). Le magic est repris de `frame.magic` : FE 4D
+/// ou FE 4E, sinon BadMagic. `out_len` = 5 + text_len + 2.
 TacticalMsgStatus encodeTacticalMsg(const TacticalMsgFrame& frame, uint8_t* out,
                                     size_t out_capacity, size_t& out_len) noexcept;
 
-/// Désérialise une trame reçue. `out` n'est modifié qu'en cas de succès.
+/// Désérialise une trame reçue du sens `direction` (FE 4D par défaut) : un magic de
+/// l'autre sens donne BadMagic. `out` n'est modifié qu'en cas de succès.
 /// Ordre des contrôles : buffer, taille minimale, magic, text_len/taille, CRC, texte.
-TacticalMsgStatus decodeTacticalMsg(const uint8_t* data, size_t len,
-                                    TacticalMsgFrame& out) noexcept;
+TacticalMsgStatus decodeTacticalMsg(const uint8_t* data, size_t len, TacticalMsgFrame& out,
+                                    TacticalDirection direction =
+                                        TacticalDirection::ProbeToQg) noexcept;
 
 /// Enveloppe USB de la Passerelle. Retourne la taille écrite (0 si `frame` n'est
-/// pas une TacticalMsgFrame valide ou si `out` est trop petit).
+/// pas une TacticalMsgFrame FE 4D valide ou si `out` est trop petit) : une trame
+/// FE 4E n'est jamais relayée vers la Station.
 size_t encodeTacticalRelay(const uint8_t* frame, size_t frame_len, int16_t rssi_dbm,
                            int8_t snr_qdb, uint8_t* out, size_t out_capacity) noexcept;
 
 enum class LoraPayloadKind : uint8_t {
     Invalid = 0,
     AlertFrame,   // 24 octets, CRC valide (comportement historique de la Passerelle)
-    TacticalMsg,  // magic 0xFE 0x4D et trame entièrement valide
+    TacticalMsg,  // magic 0xFE 0x4D et trame entièrement valide (Sonde -> QG)
+    TacticalDown, // magic 0xFE 0x4E et trame entièrement valide (QG -> Sonde)
 };
 
-/// Aiguillage de la Passerelle : magic tactique d'abord, puis CRC d'AlertFrameV2.
+/// Aiguillage LoRa : magic tactique d'abord, puis CRC d'AlertFrameV2. Un premier
+/// octet 0xFE n'est jamais une Trame d'alerte (sa version vaut 2).
 LoraPayloadKind classifyLoraPayload(const uint8_t* data, size_t len) noexcept;
 
 // ----------------------------------------------------------------------------
-// Sonde : commandes texte reçues sur l'USB (« MSG:<texte>\n »)
+// Sonde : déduplication des messages du QG (FE 4E émis deux fois, même msg_seq)
+// ----------------------------------------------------------------------------
+
+class TacticalDedup {
+public:
+    static constexpr size_t kSlots = 8U;
+
+    explicit TacticalDedup(uint32_t window_ms = bs::hw::kTacticalDedupMs) noexcept
+        : window_ms_(window_ms) {}
+
+    /// Vrai si `msg_seq` n'a pas été vu depuis moins de `window_ms` (il est alors
+    /// mémorisé), faux pour une répétition. Table pleine : la plus ancienne entrée cède.
+    bool accept(uint8_t msg_seq, uint32_t now_ms) noexcept;
+
+private:
+    struct Entry {
+        uint32_t ms = 0U;
+        uint8_t seq = 0U;
+        bool used = false;
+    };
+
+    std::array<Entry, kSlots> entries_{};
+    uint32_t window_ms_;
+};
+
+// ----------------------------------------------------------------------------
+// Tour de parole LoRa (canal semi-duplex partagé, sans accusé de réception)
+//
+// Logique pure : la HAL ne fournit que « réception en cours » (en-tête LoRa valide).
+//  - Sonde     : écoute garantie `listen_after_tx_ms` après chaque émission, puis
+//                émission reportée tant qu'une trame arrive (borné).
+//  - Passerelle: envoi initial d'un message juste après une trame de la Sonde (elle
+//                écoute alors), ou sans attendre si la Sonde reste muette.
+// ----------------------------------------------------------------------------
+
+class LoraTurnTaking {
+public:
+    struct Config {
+        uint32_t listen_after_tx_ms = 0U; // écoute garantie après chaque fin d'émission
+        uint32_t rx_guard_max_ms    = 0U; // report maximal d'une émission par une réception
+        uint32_t sync_window_ms     = 0U; // émission « juste après » une trame du pair
+        uint32_t sync_max_wait_ms   = 0U; // 0 = pas de synchronisation sur le pair
+    };
+
+    explicit LoraTurnTaking(const Config& cfg) noexcept : cfg_(cfg) {}
+
+    /// Fin d'émission (TX_DONE, délai dépassé ou panne).
+    void noteTxDone(uint32_t now_ms) noexcept;
+    /// Trame valide reçue du pair.
+    void notePeerHeard(uint32_t now_ms) noexcept;
+    /// Plus rien à émettre : l'attente en cours est oubliée.
+    void idle() noexcept;
+    /// L'émission vient de démarrer.
+    void noteTxStarted() noexcept { idle(); }
+
+    /// Étape 1, sans accès radio : fenêtre d'écoute écoulée et, si `want_sync`,
+    /// pair entendu depuis moins de `sync_window_ms` (ou attente maximale dépassée).
+    bool timingAllows(uint32_t now_ms, bool want_sync) noexcept;
+    /// Étape 2 : aucune réception en cours ; une réception ne retarde l'émission
+    /// que de `rx_guard_max_ms` au plus (drapeau radio resté levé).
+    bool channelAllows(bool rx_busy, uint32_t now_ms) noexcept;
+
+private:
+    Config cfg_;
+    uint32_t tx_done_ms_ = 0U;
+    uint32_t peer_ms_ = 0U;
+    uint32_t wait_start_ms_ = 0U;
+    uint32_t rx_start_ms_ = 0U;
+    bool has_tx_done_ = false;
+    bool has_peer_ = false;
+    bool waiting_ = false;
+    bool rx_waiting_ = false;
+};
+
+// ----------------------------------------------------------------------------
+// Sonde (téléphone) et Passerelle (Station) : commandes texte reçues sur l'USB
+// (« MSG:<texte>\n »)
 // ----------------------------------------------------------------------------
 
 class TacticalCommandParser {
@@ -144,7 +241,8 @@ private:
 };
 
 // ----------------------------------------------------------------------------
-// Sonde : file d'émission LoRa des messages (2 places, envoi + 1 répétition)
+// Sonde (FE 4D) et Passerelle (FE 4E) : file d'émission LoRa des messages
+// (2 places, envoi + 1 répétition)
 // ----------------------------------------------------------------------------
 
 class TacticalTxQueue {
@@ -166,6 +264,11 @@ public:
 
     /// À appeler quand l'émission de la trame rendue par due() a démarré.
     void markSent(uint32_t now_ms) noexcept;
+
+    /// Émissions déjà faites de la trame rendue par le dernier due() (0 = envoi initial).
+    uint8_t dueSent() const noexcept {
+        return (last_due_ < 0) ? 0U : slots_[static_cast<size_t>(last_due_)].sent;
+    }
 
     size_t size() const noexcept;
     bool empty() const noexcept { return size() == 0U; }

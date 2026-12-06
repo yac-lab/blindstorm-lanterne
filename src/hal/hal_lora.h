@@ -21,24 +21,33 @@ struct LoraStats {
 /// Émission et réception pilotées par DIO1 ; toutes les attentes BUSY sont bornées.
 /// En cas de panne (init, BUSY, timeout TX), la radio est marquée hors service, le
 /// PA coupé (CSD bas) et une ré-initialisation est retentée après kReinitBackoffMs.
+/// En mode « écoute au repos » (Sonde et Passerelle), la radio repasse en réception
+/// continue dès la fin de chaque émission ; une panne côté émission déclenche une
+/// ré-initialisation immédiate (puis le délai habituel si elle échoue).
 class LoraRadio {
 public:
     static constexpr uint32_t kReinitBackoffMs = 5000U;
 
+    /// À appeler avant begin() : réception continue hors émission.
+    void setListenWhenIdle(bool on) noexcept { listen_when_idle_ = on; }
     HalStatus begin() noexcept;
-    /// Démarre une émission asynchrone. Faux si occupée, trop longue ou radio absente.
+    /// Démarre une émission asynchrone (quitte l'écoute si besoin). Faux si occupée,
+    /// trop longue ou radio absente.
     bool send(const uint8_t* data, size_t len, uint32_t now_ms) noexcept;
-    /// À appeler à chaque tour de loop() : termine l'émission (TX_DONE vs timeout)
-    /// et relance l'initialisation de la radio en panne (avec délai entre tentatives).
+    /// À appeler à chaque tour de loop() : termine l'émission (TX_DONE vs timeout),
+    /// repasse en écoute si demandé et relance l'initialisation de la radio en panne.
     void poll(uint32_t now_ms) noexcept;
     bool ready() const noexcept { return ready_; }
     bool txBusy() const noexcept { return tx_busy_; }
+    /// Vrai si une trame est en cours de réception (en-tête LoRa valide) ou reçue et
+    /// pas encore lue : une émission la détruirait. Une lecture SPI (GetIrqStatus).
+    bool rxInProgress() noexcept;
     const LoraStats& stats() const noexcept { return stats_; }
 #if BS_DIAG_TEXT
     /// Code RadioLib de la dernière initialisation (0 = OK, 1 = non lancée).
     int16_t initCode() const noexcept { return init_code_; }
 #endif
-    /// Passerelle : met la radio en écoute continue.
+    /// Met la radio en écoute continue.
     bool startListening() noexcept;
     /// Récupère une trame reçue (faux s'il n'y en a pas). Réarme l'écoute.
     /// `snr_qdb` : SNR du paquet en pas de 0,25 dB.
@@ -49,6 +58,8 @@ private:
     void paMode(bool tx) noexcept;
     void paEnable(bool on) noexcept;
     void markFault(uint32_t now_ms) noexcept;
+    /// Panne côté émission : en écoute au repos, ré-initialisation dès le prochain poll().
+    void markTxFault(uint32_t now_ms) noexcept;
 
     LoraStats stats_{};
     uint32_t tx_deadline_ms_ = 0U;
@@ -57,6 +68,7 @@ private:
     bool ready_ = false;
     bool tx_busy_ = false;
     bool listening_ = false;
+    bool listen_when_idle_ = false;
 };
 
 } // namespace bs::hal

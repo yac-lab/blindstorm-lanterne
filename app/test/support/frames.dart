@@ -1,5 +1,29 @@
+import 'dart:convert';
+
 import 'package:blindstorm/alert_frame.dart';
 import 'package:flutter/foundation.dart';
+
+/// Sens QG → Sonde, copie exacte de `DOWN_GOLDEN` (`station/test_station.py`)
+/// et de `test/native/test_tactical_msg.cpp` : « Évacuez la zone », toutes les
+/// Sondes (0x00), msg_seq 42, CRC 0x6D4D.
+final downlinkGolden = Uint8List.fromList(const [
+  0xfe, 0x4e, 0x00, 0x2a, 0x10, 0xc3, 0x89, 0x76, 0x61, 0x63, 0x75, 0x65, //
+  0x7a, 0x20, 0x6c, 0x61, 0x20, 0x7a, 0x6f, 0x6e, 0x65, 0x4d, 0x6d, //
+]);
+
+/// Trame `FE 4E` telle qu’émise par la Passerelle (CRC recalculé) ; `magic1`
+/// 0x4D simule une trame Sonde → QG.
+Uint8List downlinkBytes(
+  String text, {
+  int node = 0,
+  int seq = 42,
+  int magic1 = 0x4e,
+}) {
+  final textBytes = utf8.encode(text);
+  final body = [0xfe, magic1, node, seq, textBytes.length, ...textBytes];
+  final crc = crc16CcittFalse(body);
+  return Uint8List.fromList([...body, crc & 0xff, crc >> 8]);
+}
 
 /// Copie exacte de `station/test_alert_frame.py` : GOLDEN (CRC 0xB623).
 final golden = Uint8List.fromList(const [
