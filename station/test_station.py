@@ -15,6 +15,7 @@ import serial
 from websockets.asyncio.client import connect
 from websockets.asyncio.server import serve
 
+from analysis import SessionAnalyzer
 from alert_frame import AlertClass, AlertFrameV2, AlertState, decode_alert_frame, encode_alert_frame
 from main import Station, read_serial, serial_data
 from test_alert_frame import FRAME, GOLDEN
@@ -143,6 +144,63 @@ class StationTests(unittest.IsolatedAsyncioTestCase):
                         finally:
                             task.cancel()
                             await asyncio.gather(task, return_exceptions=True)
+
+    async def test_new_client_resumes_last_known_state(self):
+        station = Station("serial", None)
+        station.analyzer = SessionAnalyzer()
+        station.analyzer.observe(FRAME)
+        older = serial_data(replace(FRAME, seq=FRAME.seq - 1))
+        data = serial_data(FRAME)
+        with patch("main.time", wraps=time) as clock:
+            # Télémétrie à t=100, client à t=105 (5 s) ; nouvelle télémétrie à t=106, client à t=113 (7 s).
+            clock.monotonic.side_effect = [100, 100, 105, 106, 113]
+            station.publish("telemetry", older)
+            station.sample(data, alert=True)          # sans client : aucune annonce en file
+            station.publish("voice", {"alert_id": 1, "language": "ht", "source": "text",
+                                      "text": EXPECTED_ALERT_TEXT["structural_knock"]})
+            original_alert = station.recent_alerts[-1]
+            async with serve(station.handle, "127.0.0.1", 0) as server:
+                port = server.sockets[0].getsockname()[1]
+                async with connect(f"ws://127.0.0.1:{port}") as socket, asyncio.timeout(5):
+                    events = [json.loads(await socket.recv()) for _ in range(5)]
+                    self.assertEqual([event["type"] for event in events],
+                                     ["status", "alert", "voice", "telemetry", "assessment"])
+                    status, alert, voice, telemetry, assessment = events
+                    self.assertEqual(status["data"], {"scenario": None, "serial_connected": False})
+                    # L'alerte est rejouée telle quelle, horodatage d'origine compris.
+                    self.assertEqual(alert, json.loads(original_alert))
+                    self.assertEqual(alert["data"]["alert_id"], 1)
+                    self.assertEqual(voice["data"]["alert_id"], 1)
+                    self.assertEqual(telemetry["data"], data)
+                    self.assertEqual(assessment["data"]["node_id"], FRAME.node_id)
+                    self.assertEqual(assessment["data"]["frames"], 1)
+                    # Le client est ensuite abonné au direct, sans doublon.
+                    station.publish("error", {"code": "serial_lost"})
+                    live = json.loads(await socket.recv())
+                    self.assertEqual((live["type"], live["data"]), ("error", {"code": "serial_lost"}))
+
+                # Après la perte de la Passerelle, la télémétrie n'est plus rejouée.
+                async with connect(f"ws://127.0.0.1:{port}") as socket, asyncio.timeout(5):
+                    events = [json.loads(await socket.recv()) for _ in range(4)]
+                    self.assertEqual([event["type"] for event in events],
+                                     ["status", "alert", "voice", "assessment"])
+
+                # Une télémétrie de plus de 6 s n'est plus présentée comme actuelle.
+                station.publish("telemetry", data)        # t=106
+                async with connect(f"ws://127.0.0.1:{port}") as socket, asyncio.timeout(5):
+                    events = [json.loads(await socket.recv()) for _ in range(4)]
+                    self.assertEqual([event["type"] for event in events],
+                                     ["status", "alert", "voice", "assessment"])
+
+    async def test_first_client_without_history_receives_status_only(self):
+        station = Station("serial", None)
+        async with serve(station.handle, "127.0.0.1", 0) as server:
+            port = server.sockets[0].getsockname()[1]
+            async with connect(f"ws://127.0.0.1:{port}") as socket, asyncio.timeout(5):
+                self.assertEqual(json.loads(await socket.recv())["type"], "status")
+                with self.assertRaises(TimeoutError):
+                    async with asyncio.timeout(0.3):
+                        await socket.recv()
 
     def test_serial_unknown_distance_is_null(self):
         for distance, expected in ((0xFFFF, None), (0, 0), (42, 42)):
