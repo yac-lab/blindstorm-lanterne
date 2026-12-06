@@ -29,6 +29,9 @@ volatile uint16_t g_count = 0U;
 class Collector : public BLEAdvertisedDeviceCallbacks {
 public:
     void onResult(BLEAdvertisedDevice device) override {
+        if (device.getRSSI() < BleScanner::kBleRssiMinDbm) {
+            return; // appareil lointain : non compté
+        }
         const uint8_t* a = device.getAddress().getNative();
         const uint16_t n = g_count;
         for (uint16_t i = 0U; i < n; ++i) {
@@ -71,6 +74,17 @@ bool BleScanner::poll(uint32_t now_ms, bool allow_start, uint16_t& count) noexce
     if (!ready_) {
         return false;
     }
+    if (draining_) {
+        // La tâche hôte NimBLE peut encore exécuter un onResult() juste après stop() :
+        // on ne libère les résultats qu'une fois la pile réellement au repos.
+        if (static_cast<int32_t>(now_ms - drain_until_ms_) < 0 || g_scan->isScanning()) {
+            return false;
+        }
+        g_scan->clearResults(); // libère les résultats retenus par la pile BLE
+        memset(g_addr, 0, sizeof(g_addr)); // vie privée : aucune adresse conservée
+        draining_ = false;
+        return false;
+    }
     if (scanning_) {
         if (g_scan->isScanning()) {
             const bool expired = static_cast<int32_t>(now_ms - scan_end_ms_) >= 0;
@@ -81,7 +95,8 @@ bool BleScanner::poll(uint32_t now_ms, bool allow_start, uint16_t& count) noexce
         }
         scanning_ = false;
         count = g_count;
-        g_scan->clearResults(); // libère les résultats retenus par la pile BLE
+        draining_ = true;
+        drain_until_ms_ = now_ms + kBleDrainMs;
         next_scan_ms_ = now_ms + kBleScanPeriodMs;
         return true;
     }

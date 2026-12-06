@@ -106,7 +106,8 @@ static_assert(BS_RADAR_RAW_USB == 0 || BS_FEAT_RADAR_LD2420 == 1,
 #define BS_FEAT_WIFI_SOFTAP_UDP 0
 #endif
 
-// On-demand 1.5 s passive BLE scan only (WIFI_OFF), gated by radio airlock.
+// Passive BLE scan only (WIFI_OFF): 1.5 s every 10 s, RSSI >= -85 dBm, never started
+// while LoRa TX is busy or a frame is pending. See docs/hw/rf-passive-scan.md.
 #ifndef BS_FEAT_RF_PASSIVE_SCAN
 #define BS_FEAT_RF_PASSIVE_SCAN 1
 #endif
