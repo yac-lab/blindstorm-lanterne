@@ -160,7 +160,9 @@ class Station:
         last_announcement = float("-inf")
         while True:
             alert_id, label = await self.voice_jobs.get()
-            if self.mode == "serial" and time.monotonic() - last_announcement < SERIAL_VOICE_INTERVAL:
+            # Une frappe structurelle (choc piézo) n'est jamais retenue par le délai.
+            if (self.mode == "serial" and label != "structural_knock"
+                    and time.monotonic() - last_announcement < SERIAL_VOICE_INTERVAL):
                 continue
             try:
                 message = await asyncio.to_thread(self.voice.prepare, label)
