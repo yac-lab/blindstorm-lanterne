@@ -115,8 +115,9 @@ class _ConsoleState extends State<Console> {
                         const SizedBox(height: 16),
                         _voiceBanner(),
                       ],
-                      // Messagerie tactique LoRa : saisie côté Sonde (USB-OTG),
-                      // réception côté QG (Station en Série). Absente en Démo.
+                      // Messagerie tactique LoRa bidirectionnelle : côté Sonde
+                      // (USB-OTG) saisie et consignes du QG, côté QG (Station en
+                      // Série) fil des deux sens et envoi. Absente en Démo.
                       if (feed.probeSelected) ...[
                         const SizedBox(height: 16),
                         OperatorComposer(feed: feed),
@@ -125,7 +126,7 @@ class _ConsoleState extends State<Console> {
                           (feed.serialMode ||
                               feed.operatorMessages.isNotEmpty)) ...[
                         const SizedBox(height: 16),
-                        FieldMessagesPanel(messages: feed.operatorMessages),
+                        FieldMessagesPanel(feed: feed),
                       ],
                       const SizedBox(height: 16),
                       _advanced(),

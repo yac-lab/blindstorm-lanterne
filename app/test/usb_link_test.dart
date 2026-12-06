@@ -266,7 +266,11 @@ void main() {
         findsOneWidget,
       );
       final error = tester.takeException();
-      expect(error, isNull, reason: error is FlutterError ? error.toStringDeep() : null);
+      expect(
+        error,
+        isNull,
+        reason: error is FlutterError ? error.toStringDeep() : null,
+      );
       await tester.pumpWidget(const SizedBox());
     },
     variant: android,
@@ -302,6 +306,59 @@ void main() {
       expect(find.text('LIVE · en attente'), findsOneWidget);
       await channels.send(golden);
       expect(find.text('MESURE SONDE · USB-OTG'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    },
+    variant: android,
+  );
+
+  testWidgets(
+    'Console Android : message du QG (FE 4E) et Trame d’alerte mêlés sur l’USB-OTG',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(375, 812));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final channels = UsbChannels(tester);
+      final feed = UsbConsoleFeed();
+      addTearDown(feed.dispose);
+      await tester.pumpWidget(host(feed));
+      await tester.pump();
+      expect(
+        find.text(
+          'Aucune consigne du QG · écoute LoRa active.',
+          skipOffstage: false,
+        ),
+        findsOneWidget,
+      );
+
+      // Recopie de la Sonde : message du QG, Trame d’alerte, puis répétition
+      // radio du même message (même msg_seq), découpés au hasard de l’USB.
+      final stream = [...downlinkGolden, ...golden, ...downlinkGolden];
+      await channels.send(stream.sublist(0, 7));
+      await channels.send(stream.sublist(7, 30));
+      await channels.send(stream.sublist(30));
+
+      expect(feed.probeDecoder.validFrames, 1);
+      expect(feed.probeDecoder.discardedBytes, 0);
+      expect(find.text('MESURE SONDE · USB-OTG'), findsOneWidget);
+      expect(
+        feed.operatorMessages,
+        hasLength(1),
+        reason: 'répétition dédupliquée',
+      );
+      expect(feed.operatorMessages.single.fromQg, isTrue);
+      expect(find.text('Évacuez la zone', skipOffstage: false), findsOneWidget);
+      expect(
+        find.text(
+          'Aucune consigne du QG · écoute LoRa active.',
+          skipOffstage: false,
+        ),
+        findsNothing,
+      );
+      final error = tester.takeException();
+      expect(
+        error,
+        isNull,
+        reason: error is FlutterError ? error.toStringDeep() : null,
+      );
       await tester.pumpWidget(const SizedBox());
     },
     variant: android,

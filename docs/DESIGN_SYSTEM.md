@@ -10,7 +10,7 @@ Nous, Équipe Lanterne, fixons ici la spécification de la vue de présentation 
 | Cartes | `#11151E` |
 | Bordures | `#1F2736` |
 | Faisceau radar et accent technique | Cyan glacé `#38BDF8` |
-| Zone calme | Émeraude `#10B981` |
+| Zone calme, consignes du QG (`QG → SONDE`) | Émeraude `#10B981` |
 | Présence suspectée ou radar sans signal (`flags & 0x04`) | Ambre `#F59E0B` |
 | Alerte confirmée uniquement (`confirmed`) | Rouge `#EF4444` |
 | Texte principal / secondaire | `#E2E8F0` / `#94A3B8` |
@@ -34,7 +34,7 @@ Nous conservons cet ordre sur desktop et mobile, dès 375 px :
 1. En-tête compact : logo, titre, badge de source effective Démo/Station (voyant émeraude pulsant à chaque trame et âge de la dernière trame `LIVE · n s` lorsque la Station est connectée, ambre `SILENCE` au-delà de 6 s), repérage RF permanent (« RF · veille » sans mesure, compteur d’appareils BLE sinon), statut IMU compact (ambre « IMU · Sonde en mouvement » maintenu 2 s) et bouton son à deux états « Activer le son » / « Couper le son ». Couper arrête la lecture en cours, vide la file d’annonces et bloque toute lecture automatique jusqu’à la réactivation. La même pastille LIVE/SILENCE sert la Station et la Sonde USB-OTG (`SONDE · USB-OTG`).
 2. Scope radar central, toujours présent, avec état explicite.
 3. Carte « Décision et confiance » et bandeau vocal créole haïtien. À partir de 900 px, ces deux cartes sont côte à côte ; en dessous, elles se suivent.
-4. Messagerie tactique LoRa, en carte pleine largeur : « Message au QG (LoRa) » en Vue Sonde USB-OTG, « Messages terrain (LoRa) » quand une Station en Série est connectée. Aucune des deux en Démo.
+4. Messagerie tactique LoRa bidirectionnelle, en carte pleine largeur : « Message au QG (LoRa) » en Vue Sonde USB-OTG (envoi et consignes reçues du QG), « Messages terrain (LoRa) » quand une Station en Série est connectée (fil des deux sens et envoi vers la Sonde). Aucune des deux en Démo.
 5. Panneau « Télémétrie avancée », fermé par défaut.
 
 Nous limitons la largeur du contenu à 1 180 px et celle du scope à 780 px. Le bouton « Réécouter l’annonce » reste visible ; il est indisponible sans audio et active aussi le son si nécessaire.
@@ -62,7 +62,11 @@ Le bandeau affiche la dernière annonce créole et indique qu’elle est indépe
 
 En Vue Sonde (APK USB-OTG), la carte « Message au QG (LoRa) » propose quatre messages en un geste (`Victime localisée`, `Besoin médical`, `Accès bloqué`, `Zone sécurisée`), un champ court borné à 48 octets UTF-8 (compteur `n/48`) et un bouton `Envoyer`. Un envoi écrit `MSG:<texte>` + LF sur le port USB ouvert, puis bloque les envois 3 s (« Patientez »). Le retour « Transmis à la Sonde » (cyan) signifie seulement que la Sonde a reçu la ligne : elle l’émet deux fois en LoRa, sans accusé de réception radio. Port fermé ou écriture en échec : message ambre, boutons désactivés.
 
-Côté QG, la carte « Messages terrain (LoRa) » liste les messages reçus (`type: "operator_message"`), du plus récent au plus ancien : heure de réception, `Sonde <node_id>`, RSSI/SNR de la Passerelle, texte. Les 5 plus récents sont visibles, « Afficher les n messages » déplie les 20 conservés par la Station (rejoués à la connexion). Le plus récent est une région accessible ; le rouge reste réservé aux alertes confirmées.
+En tête de cette carte, au-dessus des messages en un geste, nous affichons les consignes du QG recopiées par la Sonde (trame `FE 4E` sur l’USB-OTG) : fil compact des 3 plus récentes, badge émeraude `QG`, heure de lecture, texte ; sans consigne, « Aucune consigne du QG · écoute LoRa active. ». Une répétition radio (même `msg_seq` en moins de 5 s) n’apparaît qu’une fois. Le fil tient en 375 × 812 sans débordement.
+
+Côté QG, la carte « Messages terrain (LoRa) » liste les deux sens (`type: "operator_message"`, champ `direction`), du plus récent au plus ancien. Chaque ligne porte une étiquette de sens : cyan `SONDE → QG` (heure de réception, `Sonde <node_id>`, RSSI/SNR de la Passerelle, texte) ou émeraude `QG → SONDE` (heure d’écriture, « Toutes les Sondes », note « Transmis à la Passerelle · sans AR radio »). Le badge `n REÇU(S)` ne compte que les messages venus du terrain. Les 5 plus récents sont visibles, « Afficher les n messages » déplie les 20 conservés par la Station (rejoués à la connexion, dans l’ordre). Le plus récent est une région accessible ; le rouge reste réservé aux alertes confirmées.
+
+En Station Série uniquement (jamais en Démo ni en rejeu de scénario), un bloc d’envoi compact bordé d’émeraude précède le fil : étiquette `QG → SONDE`, quatre consignes en un geste (`Reçu, renforts en route`, `Restez en position`, `Évacuez la zone`, `Confirmez la position`), champ « Consigne courte » borné à 48 octets UTF-8 (compteur `n/48`) et bouton `Envoyer à la Sonde`, puis 3 s de blocage (« Patientez »). L’envoi part en WebSocket (`send_operator_message`) ; la Station écrit `MSG:<texte>` + LF sur le port USB de la Passerelle, qui émet la trame `FE 4E` deux fois (700 ms d’écart). Le retour émeraude « Transmis à la Passerelle · sans AR radio » ne prouve pas la réception par la Sonde. Passerelle non ouverte (« Passerelle déconnectée · envoi impossible. ») ou refus de la Station (« Message non transmis · <raison>. ») : message ambre, boutons désactivés si la Passerelle est absente.
 
 ## Télémétrie avancée
 

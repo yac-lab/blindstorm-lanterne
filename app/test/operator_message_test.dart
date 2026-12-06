@@ -1,5 +1,7 @@
 import 'dart:convert';
+import 'dart:math' as math;
 
+import 'package:blindstorm/alert_frame.dart';
 import 'package:blindstorm/feed.dart';
 import 'package:blindstorm/main.dart';
 import 'package:blindstorm/operator_message.dart';
@@ -11,20 +13,29 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fakes.dart';
+import 'support/frames.dart';
 
 const stationUrl = 'ws://127.0.0.1:8765';
 
 /// Flux réel entouré de doublures ; captures Démo inutiles ici.
 class OperatorFeed extends BlindStormFeed {
-  factory OperatorFeed({FakeProbeLink? probe, bool autoStation = false}) =>
-      OperatorFeed._(
-        probe ?? FakeProbeLink(supported: false),
-        <FakeSocket>[],
-        autoStation,
-      );
+  factory OperatorFeed({
+    FakeProbeLink? probe,
+    bool autoStation = false,
+    DateTime Function()? clock,
+  }) => OperatorFeed._(
+    probe ?? FakeProbeLink(supported: false),
+    <FakeSocket>[],
+    autoStation,
+    clock,
+  );
 
-  OperatorFeed._(this.probe, this.sockets, this.autoStation)
-    : super(
+  OperatorFeed._(
+    this.probe,
+    this.sockets,
+    this.autoStation,
+    DateTime Function()? clock,
+  ) : super(
         player: FakeVoicePlayer(),
         probe: probe,
         connector: (uri) {
@@ -32,6 +43,7 @@ class OperatorFeed extends BlindStormFeed {
           sockets.add(socket);
           return socket;
         },
+        clock: clock,
         stationSupported: !probe.supported,
       );
 
@@ -66,6 +78,29 @@ Map<String, dynamic> operatorData(
   'rssi': rssi,
   'snr': snr,
 };
+
+/// Envoi QG → Sonde diffusé par la Station (`direction: "qg_to_probe"`).
+Map<String, dynamic> qgData(String text, {int timestampMs = 1765030005000}) => {
+  'direction': 'qg_to_probe',
+  'node_id': 0,
+  'msg_seq': null,
+  'text': text,
+  'timestamp_ms': timestampMs,
+  'rssi': null,
+  'snr': null,
+};
+
+/// Événements du flux USB, lisibles dans un `expect`.
+String describe(Object event) => switch (event) {
+  AlertFrameV2(:final seq) => 'alerte $seq',
+  DownlinkFrame(:final msgSeq, :final text) => 'QG $msgSeq $text',
+  _ => '?',
+};
+
+List<Object> feedInChunks(ProbeUsbStream stream, List<int> bytes, int size) => [
+  for (var start = 0; start < bytes.length; start += size)
+    ...stream.feed(bytes.sublist(start, math.min(start + size, bytes.length))),
+];
 
 Widget host(BlindStormFeed feed) => MaterialApp(
   theme: tacticalTheme(),
@@ -325,7 +360,303 @@ void main() {
       await tester.pump();
       expect(find.byType(FieldMessagesPanel), findsNothing);
       expect(find.byType(OperatorComposer), findsNothing);
+      expect(feed.canComposeToProbe, isFalse);
+      expect(feed.sendToProbe('Restez en position'), isFalse);
       await tester.pumpWidget(const SizedBox());
     });
+  });
+
+  group('Sens QG → Sonde · trame FE 4E sur l’USB-OTG', () {
+    test('vecteur de référence partagé avec le firmware et la Station', () {
+      expect(downlinkBytes('Évacuez la zone'), downlinkGolden);
+      final frame = DownlinkFrame.decode(downlinkGolden)!;
+      expect(
+        (frame.nodeId, frame.msgSeq, frame.text),
+        (0, 42, 'Évacuez la zone'),
+      );
+      // CRC, champs ou texte altérés, sens Sonde → QG (FE 4D) : rejet.
+      for (final index in [2, 3, 7, downlinkGolden.length - 1]) {
+        final bad = Uint8List.fromList(downlinkGolden)..[index] ^= 0x01;
+        expect(DownlinkFrame.decode(bad), isNull, reason: 'octet $index');
+      }
+      expect(
+        DownlinkFrame.decode(downlinkBytes('Victime', magic1: 0x4d)),
+        isNull,
+      );
+      expect(DownlinkFrame.decode(downlinkGolden.sublist(0, 22)), isNull);
+      expect(DownlinkFrame.decode(downlinkBytes('a\u0007b')), isNull);
+      expect(DownlinkFrame.decode(downlinkBytes('')), isNull);
+      expect(DownlinkFrame.decode(downlinkBytes('B' * 48))!.text, 'B' * 48);
+      expect(DownlinkFrame.decode(downlinkBytes('B' * 49)), isNull);
+    });
+
+    test(
+      'FE 4E extraites avant le décodage 24 octets, resynchronisation intacte',
+      () {
+        // 17 octets de texte : 24 octets au CRC valide, jamais pris pour une alerte.
+        final seventeen = downlinkBytes('Zone securisee 3!', seq: 43);
+        expect(seventeen, hasLength(alertFrameSize));
+        final corrupted = Uint8List.fromList(
+          downlinkBytes('Restez en position', seq: 44),
+        )..[8] ^= 0x01;
+        final payload = [
+          0x00, 0xfe, ...golden, ...downlinkGolden, ...corrupted, //
+          ...golden, ...seventeen, 0x02, 0x01, ...frameBytes(seq: 7),
+        ];
+        for (final size in [1, 7, payload.length]) {
+          final stream = ProbeUsbStream();
+          final events = feedInChunks(stream, payload, size);
+          expect(events.map(describe), [
+            'alerte 4660',
+            'QG 42 Évacuez la zone',
+            'alerte 4660',
+            'QG 43 Zone securisee 3!',
+            'alerte 7',
+          ], reason: 'fragments de $size octets');
+          expect(stream.downlinkFrames, 2);
+          expect(stream.alerts.validFrames, 3);
+        }
+      },
+    );
+
+    test('un octet FE interne à une Trame d’alerte ne la retarde jamais', () {
+      // FE 4E dans seq, puis un CRC qui se termine par FE (dernier octet du bloc).
+      final inner = frameBytes(seq: 0x4efe, uptime: 0x89100000);
+      final crcEndsFe = Iterable.generate(
+        0x10000,
+        (seq) => frameBytes(seq: seq),
+      ).firstWhere((frame) => frame.last == tacticalMagic0);
+      final stream = ProbeUsbStream();
+      for (final frame in [inner, crcEndsFe]) {
+        final events = stream.feed(frame);
+        expect(events, hasLength(1));
+        expect(events.single, isA<AlertFrameV2>());
+      }
+      expect(stream.downlinkFrames, 0);
+      expect(stream.alerts.bufferedBytes, 0);
+    });
+
+    for (final size in const [Size(375, 812), Size(1440, 900)]) {
+      testWidgets(
+        'Vue Sonde : consigne du QG affichée une fois, badge QG, à ${size.width.toInt()} px',
+        (tester) async {
+          await tester.binding.setSurfaceSize(size);
+          addTearDown(() => tester.binding.setSurfaceSize(null));
+          var now = DateTime(2026, 12, 6, 14, 3, 22); // heure locale affichée
+          final probe = FakeProbeLink(attached: [espressifProbe]);
+          final feed = OperatorFeed(probe: probe, clock: () => now);
+          addTearDown(feed.dispose);
+          await tester.pumpWidget(host(feed));
+          await tester.pump();
+          expect(
+            find.text('Aucune consigne du QG · écoute LoRa active.'),
+            findsOneWidget,
+          );
+
+          // Trame coupée en deux lectures USB, puis Trame d’alerte et doublon.
+          probe
+            ..deliver(downlinkGolden.sublist(0, 9))
+            ..deliver([...downlinkGolden.sublist(9), ...golden])
+            ..deliver(downlinkGolden);
+          await tester.pump();
+          await tester.ensureVisible(find.text('Message au QG (LoRa)'));
+          expect(find.text('Évacuez la zone'), findsOneWidget);
+          expect(find.text('QG'), findsOneWidget);
+          expect(feed.operatorMessages.single.fromQg, isTrue);
+          expect(feed.reading?.seq, 0x1234, reason: 'alerte toujours décodée');
+          expect(feed.probeDecoder.validFrames, 1);
+          expect(feed.probeDecoder.discardedBytes, 0);
+
+          // Nouvelle consigne : en tête du fil ; même msg_seq après 5 s : accepté.
+          now = now.add(const Duration(seconds: 2));
+          probe.deliver(downlinkBytes('Restez en position', seq: 43));
+          now = now.add(BlindStormFeed.downlinkDedupWindow);
+          probe.deliver(downlinkGolden);
+          await tester.pump();
+          expect(feed.operatorMessages.map((m) => m.text), [
+            'Évacuez la zone',
+            'Restez en position',
+            'Évacuez la zone',
+          ]);
+          expect(find.text('QG'), findsNWidgets(3));
+          expect(find.textContaining('14:03:'), findsNWidgets(3));
+          expectNoLayoutError(tester);
+          await tester.pumpWidget(const SizedBox());
+        },
+      );
+    }
+  });
+
+  group('Vue Station (QG) · envoi vers la Sonde', () {
+    for (final size in const [Size(375, 812), Size(1440, 900)]) {
+      testWidgets(
+        'send_operator_message, délai de 3 s et retour honnête à ${size.width.toInt()} px',
+        (tester) async {
+          await tester.binding.setSurfaceSize(size);
+          addTearDown(() => tester.binding.setSurfaceSize(null));
+          final feed = OperatorFeed(autoStation: true);
+          addTearDown(feed.dispose);
+          await tester.pumpWidget(host(feed));
+          await tester.pump();
+          expect(find.text('Envoyer à la Sonde'), findsOneWidget);
+          for (final text in quickStationMessages) {
+            expect(find.widgetWithText(OutlinedButton, text), findsOneWidget);
+          }
+
+          await tester.ensureVisible(find.text('Restez en position'));
+          await tester.tap(find.text('Restez en position'));
+          await tester.pump();
+          expect(feed.socket.sent.map((raw) => jsonDecode(raw as String)), [
+            {'type': 'send_operator_message', 'text': 'Restez en position'},
+          ]);
+          expect(find.text('Envoi à la Station…'), findsOneWidget);
+          expect(find.text('Patientez'), findsOneWidget);
+          expect(feed.sendToProbe('Évacuez la zone'), isFalse, reason: '3 s');
+
+          // Diffusion de la Station : la ligne est écrite sur l’USB de la Passerelle.
+          feed.socket.emit('operator_message', qgData('Restez en position'));
+          await tester.pump();
+          expect(find.text(qgDeliveryNote), findsNWidgets(2)); // retour + fil
+          expect(find.text('QG → SONDE'), findsNWidgets(2)); // bloc + fil
+          expect(find.textContaining('· Toutes les Sondes'), findsOneWidget);
+          expect(
+            find.text('0 REÇU'),
+            findsOneWidget,
+            reason: 'envoi non compté',
+          );
+
+          // Saisie libre, refus de la Station signalé sans bandeau global.
+          await tester.pump(BlindStormFeed.operatorCooldown);
+          await tester.enterText(
+            find.byKey(const ValueKey('station-text')),
+            'Deux équipes en route',
+          );
+          await tester.pump();
+          expect(find.text('22/48'), findsOneWidget);
+          await tester.ensureVisible(find.text('Envoyer à la Sonde'));
+          await tester.tap(find.text('Envoyer à la Sonde'));
+          await tester.pump();
+          expect(jsonDecode(feed.socket.sent.last as String), {
+            'type': 'send_operator_message',
+            'text': 'Deux équipes en route',
+          });
+          expect(find.text('Deux équipes en route'), findsNothing);
+          feed.socket.emit('error', {
+            'code': 'operator_message_failed',
+            'reason': 'Écriture USB impossible',
+          });
+          await tester.pump();
+          expect(
+            find.text('Message non transmis · Écriture USB impossible.'),
+            findsOneWidget,
+          );
+          expect(feed.message, isNull);
+
+          // Passerelle perdue : envoi désactivé et signalé.
+          await tester.pump(BlindStormFeed.operatorCooldown);
+          feed.socket.emit('error', {'code': 'serial_lost'});
+          await tester.pump();
+          expect(
+            find.text('Passerelle déconnectée · envoi impossible.'),
+            findsOneWidget,
+          );
+          final quick = tester.widget<OutlinedButton>(
+            find.widgetWithText(OutlinedButton, 'Évacuez la zone'),
+          );
+          expect(quick.onPressed, isNull);
+          expect(feed.socket.sent, hasLength(2));
+          expectNoLayoutError(tester);
+          await tester.pumpWidget(const SizedBox());
+        },
+      );
+    }
+
+    test(
+      'texte vide, Passerelle absente ou rejeu : rien n’est envoyé',
+      () async {
+        Future<void> delivered() => Future<void>.delayed(Duration.zero);
+        final feed = OperatorFeed();
+        addTearDown(feed.dispose);
+        feed.connect(stationUrl);
+        feed.socket.emit('status', {
+          'scenario': null,
+          'serial_connected': false,
+        });
+        await delivered();
+        expect(feed.canComposeToProbe, isTrue);
+        expect(feed.canSendToProbe, isFalse);
+        expect(feed.sendToProbe('Reçu'), isFalse);
+        expect(
+          feed.operatorStatus,
+          'Passerelle déconnectée · message non transmis.',
+        );
+
+        feed.socket.emit('status', {
+          'scenario': null,
+          'serial_connected': true,
+        });
+        await delivered();
+        expect(feed.sendToProbe(' \n '), isFalse);
+        expect(feed.operatorStatus, 'Message vide · rien n’a été transmis.');
+        expect(feed.socket.sent, isEmpty);
+
+        // Rejeu de la Station : aucune Passerelle, aucun bloc d’envoi.
+        feed.socket.emit('status', {'scenario': 'auto'}, mode: 'replay');
+        await delivered();
+        expect(feed.canComposeToProbe, isFalse);
+        expect(feed.sendToProbe('Reçu'), isFalse);
+        expect(feed.socket.sent, isEmpty);
+        feed.useDemo();
+      },
+    );
+
+    for (final size in const [Size(375, 812), Size(1440, 900)]) {
+      testWidgets(
+        'fil bidirectionnel et reprise d’état à ${size.width.toInt()} px',
+        (tester) async {
+          await tester.binding.setSurfaceSize(size);
+          addTearDown(() => tester.binding.setSurfaceSize(null));
+          final feed = OperatorFeed(autoStation: true);
+          addTearDown(feed.dispose);
+          await tester.pumpWidget(host(feed));
+          feed.socket
+            ..emit('operator_message', operatorData('Victime localisée'))
+            ..emit('operator_message', qgData('Reçu, renforts en route'))
+            ..emit('operator_message', operatorData('Besoin médical', seq: 43));
+          await tester.pump();
+          await tester.ensureVisible(find.text('Messages terrain (LoRa)'));
+          expect(feed.operatorMessages.map((m) => (m.fromQg, m.text)), [
+            (false, 'Besoin médical'),
+            (true, 'Reçu, renforts en route'),
+            (false, 'Victime localisée'),
+          ]);
+          expect(find.text('SONDE → QG'), findsNWidgets(2));
+          expect(find.text('QG → SONDE'), findsNWidgets(2)); // bloc + fil
+          expect(find.text('2 REÇUS'), findsOneWidget);
+          expect(find.text('RSSI −97 dBm · SNR −5,5 dB'), findsNWidgets(2));
+          expect(find.text(qgDeliveryNote), findsOneWidget);
+          expect(feed.operatorMessages[1].msgSeq, isNull);
+          expectNoLayoutError(tester);
+
+          // Station perdue puis reprise : la Station rejoue les deux sens.
+          await feed.socket.sink.close();
+          await tester.pump();
+          expect(feed.operatorMessages, isEmpty);
+          await tester.pump(const Duration(seconds: 3));
+          feed.socket
+            ..emit('status', {'scenario': null, 'serial_connected': true})
+            ..emit('operator_message', qgData('Reçu, renforts en route'));
+          await tester.pump();
+          expect(feed.operatorMessages.single.fromQg, isTrue);
+          expect(
+            feed.operatorStatus,
+            isNull,
+            reason: 'aucun envoi de ce poste',
+          );
+          feed.useDemo();
+          await tester.pumpWidget(const SizedBox());
+        },
+      );
+    }
   });
 }

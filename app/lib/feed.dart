@@ -201,8 +201,11 @@ class BlindStormFeed extends ChangeNotifier {
   /// Messages terrain conservés (même capacité que la reprise d’état Station).
   static const operatorMessagesMax = 20;
 
-  /// Délai anti-rafale entre deux messages envoyés à la Sonde.
+  /// Délai anti-rafale entre deux messages envoyés (Sonde → QG ou QG → Sonde).
   static const operatorCooldown = Duration(seconds: 3);
+
+  /// Même fenêtre que la déduplication de la Sonde (`kTacticalDedupMs`).
+  static const downlinkDedupWindow = Duration(seconds: 5);
 
   final VoicePlayer _player;
   final ProbeLink _probe;
@@ -237,21 +240,31 @@ class BlindStormFeed extends ChangeNotifier {
   int probeRegressions = 0;
   bool probeContinuity = false;
 
-  /// Messages terrain relayés par LoRa (Station en Série), du plus récent au
-  /// plus ancien.
+  /// Fil des messages tactiques LoRa, du plus récent au plus ancien : les deux
+  /// sens côté QG (Station en Série), les messages du QG côté Sonde (USB-OTG).
   final List<OperatorMessage> operatorMessages = [];
 
-  /// Retour de la dernière transmission d’un message vers la Sonde (USB-OTG).
+  /// Retour de la dernière transmission d’un message : vers la Sonde (USB-OTG)
+  /// ou, côté QG, vers la Station puis la Passerelle.
   String? operatorStatus;
   bool operatorFailed = false;
   bool operatorSending = false;
+
+  /// Passerelle ouverte par la Station en Série (`serial_connected`).
+  bool stationSerialConnected = false;
 
   bool get operatorCoolingDown => _operatorCooldown?.isActive ?? false;
   bool get canSendOperatorMessage =>
       probeOpen && !operatorSending && !operatorCoolingDown;
 
+  /// Bloc d’envoi QG → Sonde : Station en Série uniquement (jamais en Démo ni
+  /// en rejeu, où aucune Passerelle n’existe).
+  bool get canComposeToProbe => stationActive && stationScenario == null;
+  bool get canSendToProbe =>
+      canComposeToProbe && stationSerialConnected && !operatorCoolingDown;
+
   bool get probeSupported => _probe.supported;
-  AlertFrameStream get probeDecoder => _decoder;
+  AlertFrameStream get probeDecoder => _usb.alerts;
 
   /// Source réelle en cours : Station connectée ou port USB ouvert.
   bool get liveSource => stationActive || probeOpen;
@@ -297,7 +310,9 @@ class BlindStormFeed extends ChangeNotifier {
   Set<String> _assets = {};
   final Map<int, Assessment> _assessments = {};
   final Map<int, AlertClass> _confirmedClass = {};
-  AlertFrameStream _decoder = AlertFrameStream();
+  final Map<int, DateTime> _downlinkSeen = {};
+  ProbeUsbStream _usb = ProbeUsbStream();
+  bool _stationSendPending = false;
   AlertFrameV2? _lastFrame;
   AlertFrameV2? _baselineFrame;
   DateTime? _lastProbeVoice;
@@ -408,6 +423,7 @@ class BlindStormFeed extends ChangeNotifier {
         stationActive = true;
         connecting = false;
         stationScenario = mode == 'replay' ? selected : null;
+        stationSerialConnected = data['serial_connected'] == true;
         message = data['serial_connected'] == false ? _serialLostMessage : null;
       } else {
         if (!stationActive) return;
@@ -434,12 +450,25 @@ class BlindStormFeed extends ChangeNotifier {
             final assessment = Assessment(data, _clock());
             _assessments[assessment.nodeId] = assessment;
           case 'operator_message':
-            // Message terrain relayé par LoRa (Station en Série) ; la reprise
-            // d’état les rejoue du plus ancien au plus récent.
-            operatorMessages.insert(0, OperatorMessage(data));
-            if (operatorMessages.length > operatorMessagesMax) {
-              operatorMessages.removeLast();
+            // Message tactique LoRa (Station en Série), dans les deux sens ; la
+            // reprise d’état les rejoue du plus ancien au plus récent.
+            final incoming = OperatorMessage(data);
+            _addOperatorMessage(incoming);
+            if (incoming.fromQg && _stationSendPending) {
+              // La Station a écrit la ligne sur l’USB de la Passerelle : rien
+              // ne prouve encore la réception radio par la Sonde.
+              _stationSendPending = false;
+              operatorStatus = 'Transmis à la Passerelle · sans AR radio';
+              operatorFailed = false;
             }
+          case 'error'
+              when data['code'] == 'operator_message_invalid' ||
+                  data['code'] == 'operator_message_failed':
+            final reason = data['reason'];
+            _stationSendPending = false;
+            operatorStatus =
+                'Message non transmis${reason is String ? ' · $reason' : ''}.';
+            operatorFailed = true;
           case 'error':
             message = switch (data['code']) {
               'serial_lost' => _serialLostMessage,
@@ -449,6 +478,7 @@ class BlindStormFeed extends ChangeNotifier {
             };
             if (data['code'] == 'serial_lost') {
               reading = null;
+              stationSerialConnected = false;
               _assessments.clear();
             }
           default:
@@ -579,7 +609,7 @@ class BlindStormFeed extends ChangeNotifier {
       } else {
         // La dernière trame du port précédent sert de référence de continuité.
         _baselineFrame = _lastFrame ?? _baselineFrame;
-        _decoder = AlertFrameStream();
+        _usb = ProbeUsbStream();
         _lastFrame = null;
         probeBytes = 0;
         probeFirstSeq = null;
@@ -633,7 +663,13 @@ class BlindStormFeed extends ChangeNotifier {
   void _receiveProbe(Uint8List bytes) {
     if (_disposed || !probeOpen) return;
     probeBytes += bytes.length;
-    for (final frame in _decoder.feed(bytes)) {
+    // Les messages du QG (FE 4E) sont extraits avant le décodage 24 octets.
+    for (final event in _usb.feed(bytes)) {
+      if (event is DownlinkFrame) {
+        _receiveDownlink(event);
+        continue;
+      }
+      final frame = event as AlertFrameV2;
       final previous = _lastFrame ?? _baselineFrame;
       if (previous != null && previous.nodeId == frame.nodeId) {
         probeContinuity = true;
@@ -656,6 +692,25 @@ class BlindStormFeed extends ChangeNotifier {
       }
     }
     notifyListeners();
+  }
+
+  /// Message du QG recopié par la Sonde : affiché une seule fois même si la
+  /// Sonde le recopiait deux fois (même `msg_seq` en moins de 5 s).
+  void _receiveDownlink(DownlinkFrame frame) {
+    final now = _clock();
+    _downlinkSeen.removeWhere(
+      (_, seen) => now.difference(seen) >= downlinkDedupWindow,
+    );
+    if (_downlinkSeen.containsKey(frame.msgSeq)) return;
+    _downlinkSeen[frame.msgSeq] = now;
+    _addOperatorMessage(OperatorMessage.fromDownlink(frame, now));
+  }
+
+  void _addOperatorMessage(OperatorMessage entry) {
+    operatorMessages.insert(0, entry);
+    if (operatorMessages.length > operatorMessagesMax) {
+      operatorMessages.removeLast();
+    }
   }
 
   void _probeClosed(String reason) {
@@ -711,6 +766,36 @@ class BlindStormFeed extends ChangeNotifier {
     operatorFailed = !sent;
     notifyListeners();
     return sent;
+  }
+
+  /// QG (Station en Série) : demande à la Station d’écrire `MSG:<texte>` sur
+  /// l’USB de la Passerelle, qui l’émet deux fois en LoRa vers la Sonde, sans
+  /// accusé de réception radio. Vrai si la demande est partie ; un délai de 3 s
+  /// évite les rafales.
+  bool sendToProbe(String text) {
+    if (!canComposeToProbe || operatorCoolingDown) return false;
+    final clean = sanitizeOperatorText(text);
+    final socket = _socket;
+    if (clean.isEmpty || !stationSerialConnected || socket == null) {
+      operatorStatus = clean.isEmpty
+          ? 'Message vide · rien n’a été transmis.'
+          : 'Passerelle déconnectée · message non transmis.';
+      operatorFailed = true;
+      notifyListeners();
+      return false;
+    }
+    socket.sink.add(
+      jsonEncode({'type': 'send_operator_message', 'text': clean}),
+    );
+    _stationSendPending = true;
+    operatorStatus = 'Envoi à la Station…';
+    operatorFailed = false;
+    _operatorCooldown?.cancel();
+    _operatorCooldown = Timer(operatorCooldown, () {
+      if (!_disposed) notifyListeners();
+    });
+    notifyListeners();
+    return true;
   }
 
   static String _reason(Object error) => switch (error) {
@@ -923,6 +1008,10 @@ class BlindStormFeed extends ChangeNotifier {
     voice = null;
     alerts.clear();
     operatorMessages.clear();
+    operatorStatus = null;
+    operatorFailed = false;
+    _stationSendPending = false;
+    _downlinkSeen.clear();
     _assessments.clear();
     _confirmedClass.clear();
     _speaking = null;

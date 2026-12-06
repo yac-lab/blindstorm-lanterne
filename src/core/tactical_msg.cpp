@@ -127,6 +127,10 @@ TacticalMsgStatus encodeTacticalMsg(const TacticalMsgFrame& frame, uint8_t* out,
     if (out == nullptr) {
         return TacticalMsgStatus::NullBuffer;
     }
+    if ((frame.magic[0] != kTacticalMagic0) ||
+        ((frame.magic[1] != kTacticalMsgMagic1) && (frame.magic[1] != kTacticalDownMagic1))) {
+        return TacticalMsgStatus::BadMagic;
+    }
     if ((frame.text_len == 0U) || (frame.text_len > kTacticalTextMax)) {
         return TacticalMsgStatus::BadTextLen;
     }
@@ -139,7 +143,7 @@ TacticalMsgStatus encodeTacticalMsg(const TacticalMsgFrame& frame, uint8_t* out,
         return TacticalMsgStatus::BadText;
     }
     out[0] = kTacticalMagic0;
-    out[1] = kTacticalMsgMagic1;
+    out[1] = frame.magic[1];
     out[2] = frame.node_id;
     out[3] = frame.msg_seq;
     out[4] = frame.text_len;
@@ -149,15 +153,16 @@ TacticalMsgStatus encodeTacticalMsg(const TacticalMsgFrame& frame, uint8_t* out,
     return TacticalMsgStatus::Ok;
 }
 
-TacticalMsgStatus decodeTacticalMsg(const uint8_t* data, size_t len,
-                                    TacticalMsgFrame& out) noexcept {
+TacticalMsgStatus decodeTacticalMsg(const uint8_t* data, size_t len, TacticalMsgFrame& out,
+                                    TacticalDirection direction) noexcept {
     if (data == nullptr) {
         return TacticalMsgStatus::NullBuffer;
     }
     if ((len < kTacticalMsgMinSize) || (len > kTacticalMsgMaxSize)) {
         return TacticalMsgStatus::BadLength;
     }
-    if ((data[0] != kTacticalMagic0) || (data[1] != kTacticalMsgMagic1)) {
+    const uint8_t magic1 = static_cast<uint8_t>(direction);
+    if ((data[0] != kTacticalMagic0) || (data[1] != magic1)) {
         return TacticalMsgStatus::BadMagic;
     }
     const uint8_t text_len = data[4];
@@ -176,6 +181,7 @@ TacticalMsgStatus decodeTacticalMsg(const uint8_t* data, size_t len,
         return TacticalMsgStatus::BadText;
     }
     TacticalMsgFrame frame{};
+    frame.magic[1] = magic1;
     frame.node_id = data[2];
     frame.msg_seq = data[3];
     frame.text_len = text_len;
@@ -208,14 +214,99 @@ LoraPayloadKind classifyLoraPayload(const uint8_t* data, size_t len) noexcept {
     if (data == nullptr) {
         return LoraPayloadKind::Invalid;
     }
-    if ((len >= 2U) && (data[0] == kTacticalMagic0) && (data[1] == kTacticalMsgMagic1)) {
+    if ((len >= 1U) && (data[0] == kTacticalMagic0)) {
+        // Jamais une Trame d'alerte (version 2) : un texte de 17 octets donnerait
+        // pourtant 24 octets au CRC valide, d'où ce test avant verifyAlertFrameCrc().
         TacticalMsgFrame frame{};
-        return (decodeTacticalMsg(data, len, frame) == TacticalMsgStatus::Ok)
-                   ? LoraPayloadKind::TacticalMsg
-                   : LoraPayloadKind::Invalid;
+        if (decodeTacticalMsg(data, len, frame, TacticalDirection::ProbeToQg) ==
+            TacticalMsgStatus::Ok) {
+            return LoraPayloadKind::TacticalMsg;
+        }
+        if (decodeTacticalMsg(data, len, frame, TacticalDirection::QgToProbe) ==
+            TacticalMsgStatus::Ok) {
+            return LoraPayloadKind::TacticalDown;
+        }
+        return LoraPayloadKind::Invalid;
     }
     return verifyAlertFrameCrc(data, len) ? LoraPayloadKind::AlertFrame
                                           : LoraPayloadKind::Invalid;
+}
+
+// ----------------------------------------------------------------------------
+// TacticalDedup
+// ----------------------------------------------------------------------------
+
+bool TacticalDedup::accept(uint8_t msg_seq, uint32_t now_ms) noexcept {
+    Entry* target = nullptr;
+    for (Entry& entry : entries_) {
+        if (entry.used && ((now_ms - entry.ms) >= window_ms_)) {
+            entry.used = false; // fenêtre écoulée
+        }
+        if (entry.used && (entry.seq == msg_seq)) {
+            return false; // répétition LoRa du même message
+        }
+    }
+    for (Entry& entry : entries_) {
+        if (!entry.used) {
+            target = &entry;
+            break;
+        }
+        if ((target == nullptr) || ((now_ms - entry.ms) > (now_ms - target->ms))) {
+            target = &entry; // table pleine : la plus ancienne cède
+        }
+    }
+    target->seq = msg_seq;
+    target->ms = now_ms;
+    target->used = true;
+    return true;
+}
+
+// ----------------------------------------------------------------------------
+// LoraTurnTaking
+// ----------------------------------------------------------------------------
+
+void LoraTurnTaking::noteTxDone(uint32_t now_ms) noexcept {
+    tx_done_ms_ = now_ms;
+    has_tx_done_ = true;
+}
+
+void LoraTurnTaking::notePeerHeard(uint32_t now_ms) noexcept {
+    peer_ms_ = now_ms;
+    has_peer_ = true;
+}
+
+void LoraTurnTaking::idle() noexcept {
+    waiting_ = false;
+    rx_waiting_ = false;
+}
+
+bool LoraTurnTaking::timingAllows(uint32_t now_ms, bool want_sync) noexcept {
+    if (!waiting_) {
+        waiting_ = true;
+        wait_start_ms_ = now_ms;
+    }
+    if (has_tx_done_ && ((now_ms - tx_done_ms_) < cfg_.listen_after_tx_ms)) {
+        return false; // fenêtre d'écoute après notre propre émission
+    }
+    if (!want_sync || (cfg_.sync_max_wait_ms == 0U)) {
+        return true;
+    }
+    if (has_peer_ && ((now_ms - peer_ms_) <= cfg_.sync_window_ms)) {
+        return true; // le pair vient d'émettre : il écoute maintenant
+    }
+    return (now_ms - wait_start_ms_) >= cfg_.sync_max_wait_ms;
+}
+
+bool LoraTurnTaking::channelAllows(bool rx_busy, uint32_t now_ms) noexcept {
+    if (!rx_busy) {
+        rx_waiting_ = false;
+        return true;
+    }
+    if (!rx_waiting_) {
+        rx_waiting_ = true;
+        rx_start_ms_ = now_ms;
+    }
+    return (now_ms - rx_start_ms_) >= cfg_.rx_guard_max_ms;
 }
 
 // ----------------------------------------------------------------------------
