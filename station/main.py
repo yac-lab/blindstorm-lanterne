@@ -28,6 +28,10 @@ SERIAL_RETRY_SECONDS = 1
 SERIAL_VOICE_INTERVAL = 4
 ANALYSIS_REPORT_SECONDS = 10
 ASSESSMENT_PUBLISH_SECONDS = 2
+# Reprise d'état d'un nouveau client : au-delà, la dernière télémétrie n'est plus
+# rejouée (même seuil que la liaison muette de l'interface, `LinkMonitor.staleAfter`).
+RESUME_TELEMETRY_MAX_AGE_S = 6
+RESUME_ALERTS = 30            # capacité du journal d'alertes de l'interface
 JOURNAL_DIR = STATION_DIR.parent / "data" / "sessions"
 SERIAL_CLASS = {
     AlertClass.NONE: "absent",
@@ -50,6 +54,11 @@ class Station:
         self.voice_jobs: asyncio.Queue[tuple[int, str]] = asyncio.Queue(maxsize=16)
         self.analyzer: SessionAnalyzer | None = None
         self.journal: SessionJournal | None = None
+        # Derniers messages diffusés, rejoués tels quels (horodatage d'origine compris)
+        # à chaque nouveau client : un rechargement en pleine alerte retrouve son état.
+        self.recent_alerts: deque[str] = deque(maxlen=RESUME_ALERTS)
+        self.last_voice: str | None = None
+        self.last_telemetry: tuple[float, str] | None = None
 
     def enable_analysis(self, journal_dir: Path | None) -> None:
         """Activons l'analyse temporelle, copie isolée du flux Série."""
@@ -110,7 +119,34 @@ class Station:
         }, ensure_ascii=False)
 
     def publish(self, kind: str, data: dict) -> None:
-        broadcast(self.clients, self.message(kind, data))
+        raw = self.message(kind, data)
+        if kind == "telemetry":
+            self.last_telemetry = (time.monotonic(), raw)
+        elif kind == "alert":
+            self.recent_alerts.append(raw)
+        elif kind == "voice":
+            self.last_voice = raw
+        elif kind == "error" and data.get("code") == "serial_lost":
+            self.last_telemetry = None
+        broadcast(self.clients, raw)
+
+    def resume_messages(self) -> list[str]:
+        """Dernier état connu pour un nouveau client, dans l'ordre où l'interface
+        l'attend : alertes (chronologiques), annonce, télémétrie récente, analyse."""
+        messages = list(self.recent_alerts)
+        if self.last_voice is not None:
+            messages.append(self.last_voice)
+        if self.last_telemetry is not None:
+            stamp, raw = self.last_telemetry
+            if time.monotonic() - stamp <= RESUME_TELEMETRY_MAX_AGE_S:
+                messages.append(raw)
+        if self.analyzer is not None:
+            try:
+                messages.extend(self.message("assessment", snapshot)
+                                for snapshot in self.analyzer.snapshot())
+            except Exception as error:  # noqa: BLE001 — l'analyse ne bloque jamais une connexion
+                print(f"Analyse non rejouée — {error!r}", flush=True)
+        return messages
 
     def status(self) -> dict:
         data = {"scenario": self.scenario}
@@ -121,6 +157,10 @@ class Station:
     async def handle(self, socket: ServerConnection) -> None:
         try:
             await socket.send(self.message("status", self.status()))
+            # Reprise d'état puis abonnement sans `await` intermédiaire : aucun
+            # message diffusé entre-temps ne peut être perdu ni doublé.
+            for raw in self.resume_messages():
+                broadcast({socket}, raw)
             self.clients.add(socket)
             async for raw in socket:
                 scenario = None
