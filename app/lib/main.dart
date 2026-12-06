@@ -390,7 +390,7 @@ class _ConsoleState extends State<Console> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const SectionTitle('Décision & probabilité'),
+          const SectionTitle('Décision et confiance'),
           const SizedBox(height: 20),
           Semantics(
             liveRegion: true,

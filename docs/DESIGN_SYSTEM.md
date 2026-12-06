@@ -31,9 +31,9 @@ Nous dessinons deux barres horizontales fines en haut et en bas, silhouette Lant
 
 Nous conservons cet ordre sur desktop et mobile, dès 375 px :
 
-1. En-tête compact : logo, titre, badge de source effective Démo/Station (voyant émeraude pulsant à chaque trame et âge de la dernière trame `LIVE · n s` lorsque la Station est connectée, ambre `SILENCE` au-delà de 6 s), repérage RF permanent (« RF · veille » sans mesure, compteur d’appareils BLE sinon), statut IMU compact (ambre « Mouvement sonde · filtrage IMU » maintenu 2 s) et bouton son à deux états « Activer le son » / « Couper le son ». Couper arrête la lecture en cours, vide la file d’annonces et bloque toute lecture automatique jusqu’à la réactivation. La même pastille LIVE/SILENCE sert la Station et la Sonde USB-OTG (`SONDE · USB-OTG`).
+1. En-tête compact : logo, titre, badge de source effective Démo/Station (voyant émeraude pulsant à chaque trame et âge de la dernière trame `LIVE · n s` lorsque la Station est connectée, ambre `SILENCE` au-delà de 6 s), repérage RF permanent (« RF · veille » sans mesure, compteur d’appareils BLE sinon), statut IMU compact (ambre « IMU · Sonde en mouvement » maintenu 2 s) et bouton son à deux états « Activer le son » / « Couper le son ». Couper arrête la lecture en cours, vide la file d’annonces et bloque toute lecture automatique jusqu’à la réactivation. La même pastille LIVE/SILENCE sert la Station et la Sonde USB-OTG (`SONDE · USB-OTG`).
 2. Scope radar central, toujours présent, avec état explicite.
-3. Carte « Décision & probabilité » et bandeau vocal créole haïtien. À partir de 900 px, ces deux cartes sont côte à côte ; en dessous, elles se suivent.
+3. Carte « Décision et confiance » et bandeau vocal créole haïtien. À partir de 900 px, ces deux cartes sont côte à côte ; en dessous, elles se suivent.
 4. Panneau « Télémétrie avancée », fermé par défaut.
 
 Nous limitons la largeur du contenu à 1 180 px et celle du scope à 780 px. Le bouton « Réécouter l’annonce » reste visible ; il est indisponible sans audio et active aussi le son si nécessaire.

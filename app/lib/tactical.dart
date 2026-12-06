@@ -436,7 +436,7 @@ class _ImuIndicatorState extends State<ImuIndicator> {
     final (text, color, icon) = widget.stale
         ? ('IMU · inconnue (liaison muette)', muted, Icons.sensors_off_outlined)
         : imu == false || _held
-        ? ('Mouvement sonde · filtrage IMU', amber, Icons.vibration)
+        ? ('IMU · Sonde en mouvement', amber, Icons.vibration)
         : imu == true
         ? ('IMU · Sonde immobile', emerald, Icons.check_circle_outline)
         : ('IMU · non fournie', muted, Icons.sensors_off_outlined);
@@ -1216,7 +1216,9 @@ class AssessmentSummary extends StatelessWidget {
             defaultVerticalAlignment: TableCellVerticalAlignment.baseline,
             textBaseline: TextBaseline.alphabetic,
             children: [
-              if (a.bleCount != null && a.blePeak != null)
+              if (a.lastAgeS < LinkMonitor.staleAfter.inSeconds &&
+                  a.bleCount != null &&
+                  a.blePeak != null)
                 row('Appareils BLE', '${a.bleCount} · pic ${a.blePeak}', ink),
               row('Frappes', knock, knockColor),
               row(

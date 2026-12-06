@@ -152,20 +152,20 @@ void main() {
     expect(find.text('IMU · Sonde immobile'), findsOneWidget);
     feed.publish(sample(flags: 0));
     await tester.pump();
-    expect(find.text('Mouvement sonde · filtrage IMU'), findsOneWidget);
+    expect(find.text('IMU · Sonde en mouvement'), findsOneWidget);
     feed.publish(sample());
     await tester.pump(const Duration(seconds: 1));
-    expect(find.text('Mouvement sonde · filtrage IMU'), findsOneWidget);
+    expect(find.text('IMU · Sonde en mouvement'), findsOneWidget);
     await tester.pump(const Duration(milliseconds: 1100));
     expect(find.text('IMU · Sonde immobile'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 
-  for (final width in [375.0, 1280.0]) {
+  for (final size in [const Size(375, 812), const Size(1440, 900)]) {
     testWidgets(
-      'Nous conservons la présentation et les commandes à ${width.toInt()} px',
+      'Nous conservons les commandes à ${size.width.toInt()} × ${size.height.toInt()}',
       (tester) async {
-        await tester.binding.setSurfaceSize(Size(width, 900));
+        await tester.binding.setSurfaceSize(size);
         addTearDown(() => tester.binding.setSurfaceSize(null));
         final feed = FixtureFeed()..reading = sample();
         addTearDown(feed.dispose);
@@ -174,6 +174,7 @@ void main() {
         expect(find.byType(RadarScope), findsOneWidget);
         expect(find.text('Source & connexion'), findsNothing);
         expect(find.text('DÉMO · REJEU LOCAL'), findsOneWidget);
+        expect(find.text('Décision et confiance'), findsOneWidget);
         await tester.tap(find.text('Activer le son'));
         await tester.pump();
         expect(feed.soundRequests, 1);
@@ -368,8 +369,17 @@ void main() {
     await tester.pump();
     expect(find.text('2 épisodes · rythme non établi'), findsOneWidget);
     expect(find.text('Inconnue'), findsOneWidget);
-    feed.assessment = null;
+    feed.assessment = Assessment({
+      ...assessmentData(),
+      'last_age_s': 7.0,
+      'ble_count': 2,
+      'ble_peak': 4,
+    }, DateTime.now());
     feed.publish(sample(state: 'confirmed', seq: 44));
+    await tester.pump();
+    expect(find.text('Appareils BLE'), findsNothing);
+    feed.assessment = null;
+    feed.publish(sample(state: 'confirmed', seq: 45));
     await tester.pump();
     expect(find.textContaining('ANALYSE TEMPORELLE'), findsNothing);
     await tester.pumpWidget(const SizedBox());
@@ -435,6 +445,7 @@ void main() {
       addTearDown(feed.dispose);
       await tester.pumpWidget(host(feed, scale: scale));
       expect(find.text('SONDE · USB-OTG'), findsOneWidget);
+      expect(find.text('Décision et confiance'), findsOneWidget);
       expect(find.text('RF · 2 appareils BLE'), findsOneWidget);
       await tester.ensureVisible(find.text('Télémétrie avancée'));
       await tester.tap(find.text('Télémétrie avancée'));
