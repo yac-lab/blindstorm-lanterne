@@ -199,6 +199,26 @@ class StationTests(unittest.IsolatedAsyncioTestCase):
                 task.cancel()
                 await asyncio.gather(task, return_exceptions=True)
 
+    async def test_serial_structural_knock_bypasses_cooldown(self):
+        station = Station("serial", None)
+        messages = asyncio.Queue()
+        for job in ((1, "dynamic"), (2, "structural_knock")):
+            station.voice_jobs.put_nowait(job)
+        with patch("main.time", wraps=time) as clock,                 patch.object(station.voice, "prepare", side_effect=RuntimeError("MP3 illisible")),                 patch.object(station, "publish", side_effect=lambda kind, data: messages.put_nowait((kind, data))):
+            # Annonce radar à t=0, frappe à t=1 : en plein délai de 4 s.
+            clock.monotonic.side_effect = [0, 0, 1]
+            task = asyncio.create_task(station.announce())
+            try:
+                async with asyncio.timeout(3):
+                    for expected_id, label in ((1, "dynamic"), (2, "structural_knock")):
+                        kind, data = await messages.get()
+                        self.assertEqual(kind, "voice")
+                        self.assertEqual(data["alert_id"], expected_id)
+                        self.assertEqual(data["text"], EXPECTED_ALERT_TEXT[label])
+            finally:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+
 
 class VoiceTests(unittest.TestCase):
     def setUp(self):

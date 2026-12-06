@@ -38,7 +38,11 @@ class WebVoicePlayer extends VoicePlayer {
   }
 
   @override
-  void stop() => _audio.pause();
+  void stop() {
+    // Nous rembobinons pour qu’une réactivation ne reprenne pas en plein milieu.
+    _audio.pause();
+    _audio.currentTime = 0;
+  }
 
   @override
   bool get speaking => !_audio.paused && !_audio.ended;
