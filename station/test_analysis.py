@@ -10,7 +10,7 @@ from unittest.mock import patch
 import serial
 
 from alert_frame import DIST_UNKNOWN, AlertClass, AlertFrameV2, AlertState, encode_alert_frame
-from analysis import SessionAnalyzer, describe, replay_journal
+from analysis import SessionAnalyzer, describe, replay_journal, replay_simulated_csv
 from main import Station, read_serial
 
 
@@ -19,6 +19,9 @@ def frame(seq: int, uptime_ms: int, *, flags: int = 0x01, dist: int = DIST_UNKNO
     return AlertFrameV2(seq=seq, uptime_ms=uptime_ms, dist_cm=dist, flags=flags,
                         tinyml_state=state, node_id=node, ble_count=ble,
                         tinyml_class=AlertClass.PRESENCE if state != AlertState.IDLE else AlertClass.NONE)
+
+
+SIMULATED = Path(__file__).resolve().parents[1] / "data" / "simulated"
 
 
 class AnalyzerTests(unittest.TestCase):
@@ -30,6 +33,33 @@ class AnalyzerTests(unittest.TestCase):
         snapshots = self.analyzer.snapshot()
         self.assertEqual(len(snapshots), 1)
         return snapshots[0]
+
+    def test_simulated_presence_knocks_and_rf(self):
+        snap, = replay_simulated_csv(SIMULATED / "presence_immobile_frappes_rf.csv").snapshot()
+        self.assertEqual(snap["dist_trend"], "stable")
+        self.assertEqual(snap["knock_episodes"], 3)
+        self.assertTrue(snap["knock_regular"])
+        self.assertEqual(snap["knock_period_s"], 3.0)
+        self.assertEqual((snap["ble_count"], snap["ble_peak"]), (2, 4))
+
+    def test_simulated_imu_filter_and_piezo_rest_noise(self):
+        snap, = replay_simulated_csv(SIMULATED / "mouvement_sonde_filtre_imu.csv").snapshot()
+        self.assertGreater(snap["imu_moving_pct"], 0)
+        self.assertEqual(snap["confirmed_pct"], 0)
+        self.assertEqual(snap["knock_episodes"], 0)
+        self.assertFalse(snap["knock_regular"])
+        self.assertEqual((snap["ble_count"], snap["ble_peak"]), (0, 0))
+
+    def test_silence_and_recovery_after_probe_restart(self):
+        self.analyzer.observe(frame(65000, 500_000))
+        self.now += 7
+        self.assertIn("silence 7 s", describe(self.only()))
+
+        # La reprise à 4 ressemble à un bouclage de seq. L’uptime confirme le redémarrage.
+        self.analyzer.observe(frame(4, 50))
+        snap = self.only()
+        self.assertEqual((snap["frames"], snap["reboots"], snap["last_age_s"]), (2, 1, 0))
+        self.assertEqual((snap["missing"], snap["loss_pct"]), (0, 0.0))
 
     def test_sequence_gaps_wrap_duplicates_and_reboot(self):
         for seq, uptime in ((65534, 1000), (65535, 3000), (1, 7000), (1, 7000), (2, 9000)):

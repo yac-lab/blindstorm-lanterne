@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 from collections import deque
+import csv
 from dataclasses import dataclass, field
 from datetime import datetime
 import json
@@ -26,7 +27,9 @@ import sys
 import time
 from typing import IO
 
-from alert_frame import DIST_UNKNOWN, AlertFrameV2, AlertState
+from alert_frame import (
+    DIST_UNKNOWN, AlertClass, AlertFrameType, AlertFrameV2, AlertState, validate_alert_frame,
+)
 
 
 WINDOW_MS = 30_000
@@ -240,13 +243,46 @@ def replay_journal(path: Path) -> SessionAnalyzer:
     return analyzer
 
 
+def replay_simulated_csv(path: Path) -> SessionAnalyzer:
+    """Rejouons des Trames d'alerte simulées, avec leurs instants de réception."""
+    last_ms = 0
+    analyzer = SessionAnalyzer(clock=lambda: last_ms / 1000)
+    with path.open(encoding="utf-8", newline="") as source:
+        rows = csv.DictReader(source, strict=True)
+        for row in rows:
+            try:
+                received_ms = int(row["t_ms"])
+                if received_ms < last_ms:
+                    raise ValueError("t_ms doit être croissant")
+                frame = AlertFrameV2(
+                    type=AlertFrameType[row["type"].upper()],
+                    seq=int(row["seq"]), uptime_ms=int(row["uptime_ms"]),
+                    dist_cm=int(row["dist_cm"]) if row["dist_cm"] else DIST_UNKNOWN,
+                    piezo_shock=int(row["piezo_shock"]),
+                    tinyml_class=AlertClass[row["tinyml_class"].upper()],
+                    tinyml_state=AlertState[row["tinyml_state"].upper()],
+                    confidence_pct=int(row["confidence_pct"]), flags=int(row["flags"], 0),
+                    radar_state=int(row["radar_state"]), ble_count=int(row["ble_count"]),
+                    node_id=int(row["node_id"]),
+                )
+                validate_alert_frame(frame)
+                last_ms = received_ms
+                analyzer.observe(frame)
+            except (ValueError, KeyError, TypeError, AttributeError) as error:
+                raise ValueError(f"{path.name}, ligne {rows.line_num} — {error}") from error
+    return analyzer
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Rapport d'une session Série de la Station")
-    parser.add_argument("journal", type=Path, help="fichier data/sessions/session_*.jsonl")
+    parser.add_argument("source", type=Path, help="journal JSONL ou scénario CSV simulé")
+    parser.add_argument("--simulated-csv", action="store_true",
+                        help="rejoue un scénario logiciel de data/simulated")
     args = parser.parse_args()
+    replay = replay_simulated_csv if args.simulated_csv else replay_journal
     try:
-        analyzer = replay_journal(args.journal)
-    except (OSError, ValueError) as error:
+        analyzer = replay(args.source)
+    except (OSError, ValueError, csv.Error) as error:
         parser.exit(1, f"Analyse — {error}\n")
     snapshots = analyzer.snapshot()
     if not snapshots:

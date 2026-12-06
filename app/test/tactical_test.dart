@@ -55,6 +55,7 @@ Reading sample({
   int? distance = 240,
   int shock = 0,
   int seq = 42,
+  int? ble = 2,
 }) => Reading({
   'classification': state == 'idle' ? 'absent' : 'static',
   'state': state,
@@ -62,7 +63,7 @@ Reading sample({
   'dist_cm': distance,
   'flags': flags,
   'piezo_shock': shock,
-  'ble_count': 2,
+  'ble_count': ble,
   'node_id': 1,
   'seq': seq,
   'gates': List.generate(16, (i) => i * 4096),
@@ -104,6 +105,37 @@ void main() {
       rippleTone(sample(state: 'confirmed')).$3 < rippleTone(sample()).$3,
       isTrue,
     );
+  });
+
+  testWidgets('Le badge RF distingue attente, zéro, singulier et pluriel', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(375, 812));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final feed = FixtureFeed()..reading = sample(ble: null);
+    addTearDown(feed.dispose);
+    await tester.pumpWidget(host(feed));
+    expect(find.text('RF · veille'), findsOneWidget);
+    expect(find.text('Source & connexion'), findsNothing);
+
+    feed.stationActive = true;
+    for (final (count, label) in [
+      (0, 'RF · 0 appareil BLE'),
+      (1, 'RF · 1 appareil BLE'),
+      (2, 'RF · 2 appareils BLE'),
+    ]) {
+      feed.publish(sample(ble: count));
+      await tester.pump();
+      expect(find.text(label), findsOneWidget);
+      expect(find.text('Source & connexion'), findsNothing);
+    }
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  test('Seul le bit piézo déclenche l’ambre en présence du bruit de repos', () {
+    expect(rippleTone(sample(shock: 310)).$2, emerald);
+    expect(rippleTone(sample(shock: 1000)).$2, emerald);
+    expect(rippleTone(sample(shock: 310, flags: 0x09)).$2, amber);
   });
 
   testWidgets('Nous affichons LIVE et maintenons l’ambre IMU 2 s', (
@@ -175,7 +207,7 @@ void main() {
       addTearDown(feed.dispose);
       await tester.pumpWidget(host(feed));
       expect(find.text('STATION · SÉRIE'), findsOneWidget);
-    expect(find.text('RF · 2 appareils BLE'), findsOneWidget);
+      expect(find.text('RF · 2 appareils BLE'), findsOneWidget);
       expect(find.text('Distance reçue · 2,40 m'), findsOneWidget);
       feed.publish(sample(shock: 120));
       await tester.pump();

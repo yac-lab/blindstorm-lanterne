@@ -1,0 +1,15 @@
+t_ms,seq,uptime_ms,type,node_id,dist_cm,piezo_shock,tinyml_class,tinyml_state,confidence_pct,flags,radar_state,ble_count
+0,100,12000,heartbeat,1,240,254,vital_sign,suspect,65,0x03,2,2
+1000,101,13000,alert,1,240,269,vital_sign,confirmed,86,0x03,2,2
+2000,102,14000,heartbeat,1,241,278,vital_sign,confirmed,86,0x03,2,4
+3000,103,15000,alert,1,239,1020,structural_knock,confirmed,94,0x0b,2,4
+3500,104,15500,heartbeat,1,240,881,structural_knock,confirmed,91,0x0b,2,3
+4000,105,16000,heartbeat,1,240,274,vital_sign,confirmed,89,0x03,2,3
+5000,106,17000,heartbeat,1,240,266,vital_sign,confirmed,88,0x03,2,2
+6000,107,18000,alert,1,240,1090,structural_knock,confirmed,95,0x0b,2,2
+6500,108,18500,heartbeat,1,241,901,structural_knock,confirmed,91,0x0b,2,2
+7000,109,19000,heartbeat,1,240,281,vital_sign,confirmed,88,0x03,2,2
+8000,110,20000,heartbeat,1,239,303,vital_sign,confirmed,89,0x03,2,2
+9000,111,21000,alert,1,240,1121,structural_knock,confirmed,95,0x0b,2,2
+9500,112,21500,heartbeat,1,240,903,structural_knock,confirmed,92,0x0b,2,2
+10000,113,22000,heartbeat,1,240,250,vital_sign,confirmed,88,0x03,2,2

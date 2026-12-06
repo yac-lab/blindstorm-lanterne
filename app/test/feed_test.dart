@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:blindstorm/feed.dart';
 import 'package:blindstorm/platform/probe_link.dart';
+import 'package:blindstorm/tactical.dart' show LinkMonitor;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -103,6 +104,36 @@ void main() {
     );
 
     testWidgets(
+      'Une annonce reçue son coupé reste éligible à sa première lecture',
+      (tester) async {
+        final h = Harness();
+        await h.connectSerial(tester);
+        h.alert(1);
+        await tester.pump();
+        expect(h.player.played, isEmpty);
+
+        Future<void> resumeAnnouncement() async {
+          await h.socket.sink.close();
+          await tester.pump();
+          await tester.pump(const Duration(seconds: 3));
+          h.socket.emit('status', {'scenario': null, 'serial_connected': true});
+          h.alert(1);
+          await tester.pump();
+        }
+
+        await h.feed.enableSound(replay: false);
+        await resumeAnnouncement();
+        expect(h.player.played, [stationAudio]);
+        h.feed.disableSound();
+        expect(h.player.speaking, isFalse);
+        await h.feed.enableSound(replay: false);
+        await resumeAnnouncement();
+        expect(h.player.played, [stationAudio]);
+        h.feed.dispose();
+      },
+    );
+
+    testWidgets(
       'Couper le son arrête la lecture, vide la file et bloque la lecture automatique',
       (tester) async {
         final h = Harness();
@@ -191,6 +222,47 @@ void main() {
   });
 
   group('Station', () {
+    testWidgets(
+      'Le silence puis la reconnexion repartent sans pertes fictives',
+      (tester) async {
+        final h = Harness();
+        final link = LinkMonitor(clock: () => h.now);
+        void syncLink() => link.update(h.feed.reading, live: h.feed.liveSource);
+        h.feed.addListener(syncLink);
+        addTearDown(() {
+          h.feed.dispose();
+          link.dispose();
+        });
+        await h.connectSerial(tester);
+        h.socket.emit('telemetry', serialData(seq: 65000));
+        await tester.pump();
+        h.advance(const Duration(seconds: 7));
+        await tester.pump(const Duration(seconds: 1));
+        expect(link.stale, isTrue);
+
+        await h.socket.sink.close();
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 3));
+        h.socket.emit('status', {'scenario': null, 'serial_connected': true});
+        h.alert(1);
+        await tester.pump();
+        expect(
+          link.age,
+          isNull,
+          reason: 'une alerte rejouée n’est pas une mesure',
+        );
+        expect(link.lossPct, isNull);
+
+        for (var seq = 4; seq < 14; seq++) {
+          h.socket.emit('telemetry', serialData(seq: seq));
+          await tester.pump();
+        }
+        expect(link.stale, isFalse);
+        expect(link.lossPct, 0);
+        h.feed.useDemo();
+      },
+    );
+
     testWidgets(
       'Évaluation temporelle : rattachée à la Sonde, périmée après 10 s, effacée à la perte Série',
       (tester) async {

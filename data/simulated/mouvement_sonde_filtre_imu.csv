@@ -1,0 +1,8 @@
+t_ms,seq,uptime_ms,type,node_id,dist_cm,piezo_shock,tinyml_class,tinyml_state,confidence_pct,flags,radar_state,ble_count
+0,30,7000,heartbeat,1,,246,none,idle,0,0x01,0,0
+1000,31,8000,heartbeat,1,150,285,none,idle,0,0x00,1,0
+2000,32,9000,heartbeat,1,132,305,none,idle,0,0x00,1,0
+3000,33,10000,heartbeat,1,118,321,none,idle,0,0x00,1,0
+4000,34,11000,heartbeat,1,105,289,none,idle,0,0x00,1,0
+5000,35,12000,heartbeat,1,,251,none,idle,0,0x01,0,0
+6000,36,13000,heartbeat,1,,248,none,idle,0,0x01,0,0
