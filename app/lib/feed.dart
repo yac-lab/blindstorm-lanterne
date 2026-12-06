@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:js_interop';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
-import 'package:web/web.dart' as web;
 import 'package:web_socket_channel/web_socket_channel.dart';
+
+import 'alert_frame.dart';
+import 'platform/probe_link.dart';
+import 'platform/voice_player.dart';
 
 enum Scenario {
   absent('Absence'),
@@ -40,6 +42,9 @@ class Reading {
       flags = data['flags'] as int?,
       nodeId = data['node_id'] as int?,
       seq = data['seq'] as int?;
+
+  /// Trame d’alerte lue en USB-OTG, au même contrat que la Station en Série.
+  Reading.fromFrame(AlertFrameV2 frame) : this(frame.toSerialData());
 
   final String classification;
   final String state;
@@ -76,16 +81,23 @@ class AlertEntry {
 }
 
 class VoiceAlert {
-  VoiceAlert(Map<String, dynamic> data, {String? assetUrl})
+  VoiceAlert(Map<String, dynamic> data, {this.asset})
     : id = data['alert_id'] as int,
       text = data['text'] as String,
-      audioUrl = assetUrl ?? _embeddedAudioUrl(data);
+      embedded = _embeddedAudio(data);
 
   final int id;
   final String text;
-  final String? audioUrl;
 
-  static String? _embeddedAudioUrl(Map<String, dynamic> data) {
+  /// MP3 créole embarqué (clé d’asset, ex. `assets/audio/static.mp3`).
+  final String? asset;
+
+  /// Audio fourni par la Station (`data:audio/mpeg;base64,…`).
+  final String? embedded;
+
+  bool get hasAudio => asset != null || embedded != null;
+
+  static String? _embeddedAudio(Map<String, dynamic> data) {
     final audio = data['audio_base64'];
     if (data['mime'] != 'audio/mpeg' || audio is! String || audio.isEmpty) {
       return null;
@@ -94,19 +106,79 @@ class VoiceAlert {
   }
 }
 
+/// Évaluation temporelle publiée par la Station en Série (`type: "assessment"`),
+/// calculée sur une fenêtre glissante des Trames d’alerte d’une Sonde
+/// (`station/analysis.py`). Ce sont des indicateurs, jamais une certitude.
+class Assessment {
+  Assessment(Map<String, dynamic> data, this.receivedAt)
+    : nodeId = data['node_id'] as int,
+      frames = data['frames'] as int,
+      lossPct = (data['loss_pct'] as num).toDouble(),
+      lastAgeS = (data['last_age_s'] as num).toDouble(),
+      windowS = data['window_s'] as int,
+      confirmedPct = data['confirmed_pct'] as int,
+      imuMovingPct = data['imu_moving_pct'] as int,
+      distTrend = data['dist_trend'] as String,
+      distSlope = (data['dist_slope_cm_s'] as num?)?.toDouble(),
+      knockEpisodes = data['knock_episodes'] as int,
+      knockRegular = data['knock_regular'] as bool,
+      knockPeriodS = (data['knock_period_s'] as num?)?.toDouble();
+
+  final int nodeId;
+  final int frames;
+  final double lossPct;
+  final double lastAgeS;
+  final int windowS;
+  final int confirmedPct;
+  final int imuMovingPct;
+
+  /// `stable`, `rapprochement`, `éloignement` ou `inconnue`.
+  final String distTrend;
+  final double? distSlope;
+  final int knockEpisodes;
+  final bool knockRegular;
+  final double? knockPeriodS;
+  final DateTime receivedAt;
+}
+
 class BlindStormFeed extends ChangeNotifier {
-  BlindStormFeed() {
-    _audio.defaultPlaybackRate = _playbackRate;
-    _audio.addEventListener('ended', _onAudioEnded);
+  BlindStormFeed({
+    VoicePlayer? player,
+    ProbeLink? probe,
+    WebSocketChannel Function(Uri uri)? connector,
+    DateTime Function()? clock,
+    bool? stationSupported,
+  }) : _player = player ?? createVoicePlayer(),
+       _probe = probe ?? createProbeLink(),
+       _connector = connector ?? WebSocketChannel.connect,
+       _clock = clock ?? DateTime.now,
+       stationSupported = stationSupported ?? kIsWeb {
+    _player.onEnded = _playPending;
+    _probe
+      ..onBytes = _receiveProbe
+      ..onClosed = _probeClosed
+      ..onDeviceEvent = _probeDeviceEvent;
   }
 
   static const defaultUrl = 'ws://127.0.0.1:8765';
   static const _serialLostMessage = 'Passerelle déconnectée, reconnexion…';
   static const _reconnectDelay = Duration(seconds: 3);
-  // Nous accélérons légèrement les annonces créoles sans nuire à leur clarté.
-  static const _playbackRate = 1.1;
-  static const _silence =
-      'data:audio/wav;base64,UklGRiYAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQIAAACAgA==';
+
+  /// Même espacement minimal des annonces que la Station en Série
+  /// (`SERIAL_VOICE_INTERVAL`).
+  static const probeVoiceInterval = Duration(seconds: 4);
+
+  /// Au-delà, une évaluation temporelle n’est plus présentée comme actuelle.
+  static const assessmentMaxAge = Duration(seconds: 10);
+
+  final VoicePlayer _player;
+  final ProbeLink _probe;
+  final WebSocketChannel Function(Uri uri) _connector;
+  final DateTime Function() _clock;
+
+  /// La Station WebSocket n’est proposée que dans le navigateur : l’APK
+  /// Android n’a aucune permission Internet.
+  final bool stationSupported;
 
   final List<AlertEntry> alerts = [];
   Reading? reading;
@@ -118,16 +190,54 @@ class BlindStormFeed extends ChangeNotifier {
   bool connecting = false;
   bool soundEnabled = false;
   String? soundMessage;
-  bool get serialMode => stationActive && stationScenario == null;
+
+  /// Sonde lue directement en USB-OTG (APK Android).
+  bool probeSelected = false;
+  bool probeOpen = false;
+  bool probeBusy = false;
+  List<ProbeDevice> probeDevices = const [];
+
+  /// Diagnostic USB : octets reçus, première `seq` du port et reculs
+  /// seq/uptime (redémarrage ou désordre possible de la Sonde).
+  int probeBytes = 0;
+  int? probeFirstSeq;
+  int probeRegressions = 0;
+  bool probeContinuity = false;
+
+  bool get probeSupported => _probe.supported;
+  AlertFrameStream get probeDecoder => _decoder;
+
+  /// Source réelle en cours : Station connectée ou port USB ouvert.
+  bool get liveSource => stationActive || probeOpen;
+  bool get serialMode =>
+      (stationActive && stationScenario == null) || probeSelected;
   bool get reconnecting => _reconnect?.isActive ?? false;
   bool get stationSelected => _stationUri != null;
-  bool get canSelectScenario => !stationActive || stationScenario != null;
-  Scenario? get scenario => stationActive ? stationScenario : demoScenario;
+  bool get canSelectScenario =>
+      !probeSelected && (!stationActive || stationScenario != null);
+  Scenario? get scenario => probeSelected
+      ? null
+      : stationActive
+      ? stationScenario
+      : demoScenario;
 
-  final _audio = web.HTMLAudioElement();
-  late final JSFunction _onAudioEnded = ((web.Event _) => _playPending()).toJS;
+  /// Dernière évaluation temporelle actuelle de la Station pour la Sonde
+  /// affichée ; `null` hors Station, si elle manque ou si elle est périmée.
+  Assessment? get assessment {
+    if (!stationActive || _assessments.isEmpty) return null;
+    final latest =
+        _assessments[reading?.nodeId] ??
+        _assessments.values.reduce(
+          (a, b) => a.receivedAt.isAfter(b.receivedAt) ? a : b,
+        );
+    return _clock().difference(latest.receivedAt) > assessmentMaxAge
+        ? null
+        : latest;
+  }
+
   VoiceAlert? _speaking;
   VoiceAlert? _pending;
+  int _soundGeneration = 0;
   WebSocketChannel? _socket;
   Uri? _stationUri;
   Timer? _handshake;
@@ -135,13 +245,21 @@ class BlindStormFeed extends ChangeNotifier {
   Timer? _replay;
   Map<String, dynamic>? _captures;
   Set<String> _assets = {};
+  final Map<int, Assessment> _assessments = {};
+  final Map<int, AlertClass> _confirmedClass = {};
+  AlertFrameStream _decoder = AlertFrameStream();
+  AlertFrameV2? _lastFrame;
+  AlertFrameV2? _baselineFrame;
+  DateTime? _lastProbeVoice;
   int _nextId = 0;
   bool _disposed = false;
 
   Future<void> start() async {
-    if (Uri.base.host == 'localhost' || Uri.base.host == '127.0.0.1') {
+    if (stationSupported &&
+        (Uri.base.host == 'localhost' || Uri.base.host == '127.0.0.1')) {
       connect(defaultUrl);
     }
+    if (probeSupported) unawaited(refreshProbes(connect: true));
     try {
       final manifest = await AssetManifest.loadFromAssetBundle(rootBundle);
       _assets = manifest.listAssets().toSet();
@@ -152,10 +270,10 @@ class BlindStormFeed extends ChangeNotifier {
       final asset = await rootBundle.loadString('assets/radar_replay.json');
       if (_disposed) return;
       _captures = jsonDecode(asset) as Map<String, dynamic>;
-      if (!stationActive) _startReplay();
+      if (!stationActive && !probeSelected) _startReplay();
     } on Object {
       if (_disposed) return;
-      if (!stationActive) {
+      if (!stationActive && !probeSelected) {
         message = 'Les captures radar de démonstration sont indisponibles.';
         notifyListeners();
       }
@@ -173,6 +291,7 @@ class BlindStormFeed extends ChangeNotifier {
       return;
     }
 
+    _leaveProbe();
     _stationUri = uri;
     _connectStation(uri);
   }
@@ -188,7 +307,7 @@ class BlindStormFeed extends ChangeNotifier {
     connecting = true;
     message = null;
     try {
-      final socket = WebSocketChannel.connect(uri);
+      final socket = _connector(uri);
       _socket = socket;
       _handshake = Timer(const Duration(seconds: 4), () {
         _stationLost(socket);
@@ -254,6 +373,10 @@ class BlindStormFeed extends ChangeNotifier {
           case 'voice':
             if (data['language'] != 'ht') return;
             _setVoice(VoiceAlert(data));
+          case 'assessment':
+            // Message optionnel (Station en Série) : un client plus ancien l’ignore.
+            final assessment = Assessment(data, _clock());
+            _assessments[assessment.nodeId] = assessment;
           case 'error':
             message = switch (data['code']) {
               'serial_lost' => _serialLostMessage,
@@ -261,7 +384,10 @@ class BlindStormFeed extends ChangeNotifier {
                 'La Station a refusé le changement de scénario.',
               _ => 'La Station a signalé une erreur.',
             };
-            if (data['code'] == 'serial_lost') reading = null;
+            if (data['code'] == 'serial_lost') {
+              reading = null;
+              _assessments.clear();
+            }
           default:
             return;
         }
@@ -275,6 +401,7 @@ class BlindStormFeed extends ChangeNotifier {
   }
 
   void selectScenario(Scenario scenario) {
+    if (probeSelected) return;
     if (stationActive) {
       if (!canSelectScenario) return;
       _socket?.sink.add(
@@ -294,7 +421,9 @@ class BlindStormFeed extends ChangeNotifier {
     _closeSocket();
     connecting = false;
     message = null;
-    if (stationActive) {
+    final live = stationActive || probeSelected;
+    _leaveProbe();
+    if (live) {
       stationActive = false;
       _clearDisplay();
       _startReplay();
@@ -319,6 +448,7 @@ class BlindStormFeed extends ChangeNotifier {
     final uri = _stationUri;
     if (uri == null) return;
     message = 'Station indisponible. Reconnexion automatique…';
+    _reconnect?.cancel();
     _reconnect = Timer(_reconnectDelay, () => _connectStation(uri));
   }
 
@@ -331,10 +461,171 @@ class BlindStormFeed extends ChangeNotifier {
     }
   }
 
+  // ---------------------------------------------------------------------------
+  // Sonde USB-OTG (APK Android)
+  // ---------------------------------------------------------------------------
+
+  /// Recherche les périphériques USB. Avec [connect], ouvre la Sonde si elle
+  /// est la seule candidate (branchement « prêt à l’emploi »).
+  Future<void> refreshProbes({bool connect = false}) async {
+    if (!probeSupported) return;
+    try {
+      final devices = await _probe.devices();
+      if (_disposed) return;
+      probeDevices = devices;
+      final espressif = devices.where((device) => device.espressif).toList();
+      final candidates = espressif.isEmpty ? devices : espressif;
+      if (connect && candidates.length == 1 && !probeOpen && !probeBusy) {
+        await connectProbe(candidates.single);
+        return;
+      }
+    } on Object catch (error) {
+      if (_disposed) return;
+      message = 'Recherche USB impossible : ${_reason(error)}';
+    }
+    notifyListeners();
+  }
+
+  /// Choisit la Sonde USB comme source : ouverture immédiate si elle est
+  /// branchée, sinon dès son branchement.
+  Future<void> selectProbe() async {
+    if (!probeSupported) return;
+    _selectProbe();
+    message = null;
+    notifyListeners();
+    await refreshProbes(connect: true);
+  }
+
+  /// Ouvre la Sonde en USB-OTG : 115200 bauds 8N1, DTR/RTS bas.
+  Future<void> connectProbe(ProbeDevice device) async {
+    if (!probeSupported || probeBusy) return;
+    _selectProbe();
+    probeBusy = true;
+    probeOpen = false;
+    message = 'Ouverture USB… Acceptez l’autorisation Android.';
+    notifyListeners();
+    try {
+      await _probe.open(device);
+      if (_disposed) {
+        unawaited(_probe.close());
+        return;
+      }
+      if (!probeSelected) {
+        // L’opérateur a choisi une autre source pendant l’autorisation.
+        unawaited(_probe.close());
+      } else {
+        // La dernière trame du port précédent sert de référence de continuité.
+        _baselineFrame = _lastFrame ?? _baselineFrame;
+        _decoder = AlertFrameStream();
+        _lastFrame = null;
+        probeBytes = 0;
+        probeFirstSeq = null;
+        probeContinuity = false;
+        probeOpen = true;
+        message = null;
+      }
+    } on Object catch (error) {
+      if (_disposed) return;
+      if (probeSelected) {
+        message = 'Connexion USB impossible : ${_reason(error)}';
+      }
+    } finally {
+      probeBusy = false;
+    }
+    if (!_disposed) notifyListeners();
+  }
+
+  /// Ferme le port sans quitter la source USB (contrôle de réouverture).
+  Future<void> disconnectProbe() async {
+    if (!probeOpen) return;
+    probeOpen = false;
+    reading = null;
+    message = 'Port USB fermé. Rouvrez-le pour reprendre la lecture.';
+    notifyListeners();
+    await _probe.close();
+  }
+
+  void _selectProbe() {
+    if (probeSelected) return;
+    // La Sonde USB remplace la Station et le rejeu : jamais deux sources mêlées.
+    _stationUri = null;
+    _reconnect?.cancel();
+    _closeSocket();
+    _replay?.cancel();
+    connecting = false;
+    stationActive = false;
+    stationScenario = null;
+    probeSelected = true;
+    _clearDisplay();
+  }
+
+  void _leaveProbe() {
+    if (!probeSelected) return;
+    probeSelected = false;
+    probeOpen = false;
+    _clearDisplay();
+    unawaited(_probe.close().catchError((Object _) {}));
+  }
+
+  void _receiveProbe(Uint8List bytes) {
+    if (_disposed || !probeOpen) return;
+    probeBytes += bytes.length;
+    for (final frame in _decoder.feed(bytes)) {
+      final previous = _lastFrame ?? _baselineFrame;
+      if (previous != null && previous.nodeId == frame.nodeId) {
+        probeContinuity = true;
+        if (hasFrameRegression(previous, frame)) probeRegressions++;
+      }
+      _lastFrame = frame;
+      probeFirstSeq ??= frame.seq;
+      final current = Reading.fromFrame(frame);
+      reading = current;
+      // Même règle que la Station en Série : une alerte par classe confirmée,
+      // réarmée au retour au calme.
+      if (frame.state == AlertState.idle) {
+        _confirmedClass.remove(frame.nodeId);
+      } else if (frame.state == AlertState.confirmed &&
+          _confirmedClass[frame.nodeId] != frame.classification) {
+        _confirmedClass[frame.nodeId] = frame.classification;
+        final id = ++_nextId;
+        _addAlert(id, current, _clock());
+        _announce(id, current, throttle: true);
+      }
+    }
+    notifyListeners();
+  }
+
+  void _probeClosed(String reason) {
+    if (_disposed || !probeSelected) return;
+    probeOpen = false;
+    // Nous n’affichons jamais une mesure figée comme actuelle ; alertes et
+    // annonce restent consultables.
+    reading = null;
+    message = '$reason Rebranchez-la : la lecture reprend automatiquement.';
+    notifyListeners();
+    unawaited(refreshProbes());
+  }
+
+  void _probeDeviceEvent(ProbeDevice device, {required bool attached}) {
+    if (_disposed) return;
+    final resume = attached && !probeOpen && !stationActive;
+    unawaited(refreshProbes(connect: resume));
+  }
+
+  static String _reason(Object error) => switch (error) {
+    PlatformException(:final message?) => message,
+    StateError(:final message) => message,
+    _ => '$error',
+  };
+
+  // ---------------------------------------------------------------------------
+  // Rejeu Démo, alertes et annonces
+  // ---------------------------------------------------------------------------
+
   void _startReplay() {
     _replay?.cancel();
     final captures = _captures;
-    if (captures == null) return;
+    if (captures == null || probeSelected) return;
     final sequence = demoScenario == Scenario.auto
         ? [Scenario.absent, Scenario.static, Scenario.dynamic]
         : [demoScenario];
@@ -347,22 +638,10 @@ class BlindStormFeed extends ChangeNotifier {
         final sample = samples[sampleIndex] as Map<String, dynamic>;
         final current = Reading(sample['data'] as Map<String, dynamic>);
         reading = current;
-        final announcement = sample['voice'] as Map<String, dynamic>?;
-        if (announcement != null) {
+        if (sample['voice'] != null) {
           final id = ++_nextId;
-          _addAlert(id, current, DateTime.now());
-          final alertText = captures['alert_text'] as Map<String, dynamic>;
-          final label = alertText.containsKey(current.classification)
-              ? current.classification
-              : 'unknown';
-          final asset = 'assets/audio/$label.mp3';
-          _setVoice(
-            VoiceAlert({
-              ...announcement,
-              'text': alertText[label],
-              'alert_id': id,
-            }, assetUrl: _assets.contains(asset) ? 'assets/$asset' : null),
-          );
+          _addAlert(id, current, _clock());
+          _announce(id, current);
         }
         sampleIndex++;
         var delayMs = 105;
@@ -390,6 +669,31 @@ class BlindStormFeed extends ChangeNotifier {
     if (alerts.length > 30) alerts.removeLast();
   }
 
+  /// Annonce locale d’une alerte (Démo ou Sonde USB) : texte créole des
+  /// captures et MP3 embarqué de la classe.
+  void _announce(int id, Reading current, {bool throttle = false}) {
+    final texts = _captures?['alert_text'];
+    if (texts is! Map<String, dynamic>) return;
+    final now = _clock();
+    final last = _lastProbeVoice;
+    if (throttle && last != null && now.difference(last) < probeVoiceInterval) {
+      return;
+    }
+    final label = texts.containsKey(current.classification)
+        ? current.classification
+        : 'unknown';
+    final text = texts[label];
+    if (text is! String) return;
+    if (throttle) _lastProbeVoice = now;
+    final asset = 'assets/audio/$label.mp3';
+    _setVoice(
+      VoiceAlert({
+        'alert_id': id,
+        'text': text,
+      }, asset: _assets.contains(asset) ? asset : null),
+    );
+  }
+
   void _setVoice(VoiceAlert announcement) {
     voice = announcement;
     for (final entry in alerts) {
@@ -409,7 +713,7 @@ class BlindStormFeed extends ChangeNotifier {
     unawaited(_play(announcement));
   }
 
-  bool get _isSpeaking => _speaking != null && !_audio.paused && !_audio.ended;
+  bool get _isSpeaking => _speaking != null && _player.speaking;
 
   int _severity(VoiceAlert? announcement) {
     if (announcement == null) return -1;
@@ -432,21 +736,37 @@ class BlindStormFeed extends ChangeNotifier {
     if (next != null && !_disposed) unawaited(_play(next));
   }
 
-  Future<void> enableSound() async {
-    // Nous utilisons le même élément audio pour le clic et les annonces.
+  /// Active le son sur un geste de l’utilisateur. Avec [replay], la dernière
+  /// annonce est relue aussitôt ; l’interface ne le demande que si elle reste
+  /// d’actualité.
+  Future<void> enableSound({bool replay = true}) async {
+    final generation = ++_soundGeneration;
     try {
-      _audio.src = _silence;
-      await _audio.play().toDart;
-      if (_disposed) return;
-      soundEnabled = true;
-      soundMessage = null;
-      notifyListeners();
-      await playVoice();
+      await _player.unlock();
     } on Object {
-      if (_disposed) return;
+      if (_disposed || generation != _soundGeneration) return;
       soundMessage = 'Le navigateur a bloqué le son.';
       notifyListeners();
+      return;
     }
+    // Un « Couper le son » arrivé pendant le déverrouillage l’emporte.
+    if (_disposed || generation != _soundGeneration) return;
+    soundEnabled = true;
+    soundMessage = null;
+    notifyListeners();
+    if (replay) await playVoice();
+  }
+
+  /// Coupe le son : la lecture s’arrête, la file d’annonces est vidée et rien
+  /// n’est plus lu automatiquement jusqu’à la réactivation.
+  void disableSound() {
+    ++_soundGeneration;
+    soundEnabled = false;
+    soundMessage = null;
+    _pending = null;
+    _speaking = null;
+    _player.stop();
+    notifyListeners();
   }
 
   /// Lecture demandée (réécoute ou activation du son) : toujours immédiate.
@@ -456,17 +776,17 @@ class BlindStormFeed extends ChangeNotifier {
   }
 
   Future<void> _play(VoiceAlert? announcement) async {
-    final url = announcement?.audioUrl;
-    if (!soundEnabled || url == null) return;
-    _audio.pause();
+    if (!soundEnabled || announcement == null || !announcement.hasAudio) return;
     _speaking = announcement;
     try {
-      _audio.src = url;
-      _audio.playbackRate = _playbackRate;
-      await _audio.play().toDart;
+      await _player.play(
+        asset: announcement.asset,
+        dataUrl: announcement.embedded,
+      );
     } on Object {
       if (identical(_speaking, announcement)) _speaking = null;
-      if (_disposed || voice != announcement) return;
+      // Couper le son interrompt la lecture : ce n’est pas une panne audio.
+      if (_disposed || !soundEnabled || voice != announcement) return;
       soundMessage = 'Annonce audio indisponible.';
       notifyListeners();
       return;
@@ -481,9 +801,11 @@ class BlindStormFeed extends ChangeNotifier {
     reading = null;
     voice = null;
     alerts.clear();
+    _assessments.clear();
+    _confirmedClass.clear();
     _speaking = null;
     _pending = null;
-    _audio.pause();
+    _player.stop();
   }
 
   @override
@@ -493,8 +815,10 @@ class BlindStormFeed extends ChangeNotifier {
     _reconnect?.cancel();
     _replay?.cancel();
     _pending = null;
-    _audio.removeEventListener('ended', _onAudioEnded);
-    _audio.pause();
+    _player
+      ..onEnded = null
+      ..dispose();
+    _probe.dispose();
     super.dispose();
   }
 }

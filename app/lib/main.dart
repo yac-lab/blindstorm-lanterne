@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'feed.dart';
+import 'platform/probe_link.dart';
 import 'tactical.dart';
 
 void main() => runApp(const BlindStorm());
@@ -46,13 +47,26 @@ class _ConsoleState extends State<Console> {
     feed.start();
   }
 
-  void _syncLink() => link.update(feed.reading, live: feed.stationActive);
+  /// Station connectée ou Sonde USB ouverte : même surveillance LIVE/SILENCE.
+  void _syncLink() => link.update(feed.reading, live: feed.liveSource);
 
   /// Liaison active mais muette : l’état reçu n’est plus actuel.
   bool get _stale => link.stale;
 
   /// Lecture affichable comme actuelle (masquée quand la liaison est muette).
   Reading? get _current => _stale ? null : feed.reading;
+
+  /// L’annonce affichée reste d’actualité : la situation est encore en alerte.
+  bool get _voiceActive {
+    final current = _current;
+    return feed.voice != null && current != null && current.state != 'idle';
+  }
+
+  String get _sourceLabel => feed.probeSelected
+      ? 'SONDE · USB-OTG'
+      : feed.stationActive
+      ? (feed.serialMode ? 'STATION · SÉRIE' : 'STATION · REJEU')
+      : 'DÉMO · REJEU LOCAL';
 
   @override
   void dispose() {
@@ -163,38 +177,33 @@ class _ConsoleState extends State<Console> {
         spacing: 12,
         runSpacing: 8,
         children: [
-          LiveBadge(
-            label: feed.stationActive
-                ? (feed.serialMode ? 'STATION · SÉRIE' : 'STATION · REJEU')
-                : 'DÉMO · REJEU LOCAL',
-            reading: feed.reading,
-            link: link,
-          ),
+          LiveBadge(label: _sourceLabel, reading: feed.reading, link: link),
           ImuIndicator(reading: feed.reading, stale: _stale),
-          OutlinedButton.icon(
-            onPressed: feed.soundEnabled && feed.soundMessage == null
-                ? null
-                : feed.enableSound,
-            // Nous rendons l’appel à l’action évident tant que le son est coupé.
-            style: feed.soundEnabled && feed.soundMessage == null
-                ? null
-                : OutlinedButton.styleFrom(side: const BorderSide(color: cyan)),
-            icon: Icon(
-              feed.soundEnabled
-                  ? Icons.volume_up_outlined
-                  : Icons.volume_off_outlined,
-              size: 18,
-            ),
-            label: Text(
-              feed.soundEnabled && feed.soundMessage == null
-                  ? 'Son activé'
-                  : 'Activer le son',
-            ),
-          ),
+          _soundToggle(),
         ],
       ),
     ],
   );
+
+  /// Bascule à deux états. Couper arrête la lecture, vide la file d’annonces
+  /// et bloque toute lecture automatique jusqu’à la réactivation.
+  Widget _soundToggle() {
+    final on = feed.soundEnabled;
+    return OutlinedButton.icon(
+      onPressed: on
+          ? feed.disableSound
+          : () => feed.enableSound(replay: _voiceActive),
+      // Nous rendons l’appel à l’action évident tant que le son est coupé.
+      style: on
+          ? null
+          : OutlinedButton.styleFrom(side: const BorderSide(color: cyan)),
+      icon: Icon(
+        on ? Icons.volume_up_outlined : Icons.volume_off_outlined,
+        size: 18,
+      ),
+      label: Text(on ? 'Couper le son' : 'Activer le son'),
+    );
+  }
 
   Widget _radar() {
     final reading = _current;
@@ -207,6 +216,8 @@ class _ConsoleState extends State<Console> {
         ? 'RADAR SANS SIGNAL'
         : reading == null
         ? 'EN ATTENTE DE TÉLÉMÉTRIE'
+        : feed.probeSelected
+        ? 'MESURE SONDE · USB-OTG'
         : feed.serialMode
         ? 'MESURE SÉRIE'
         : 'CAPTURE REJOUÉE · 16 PORTES';
@@ -240,7 +251,7 @@ class _ConsoleState extends State<Console> {
                         ? 'Distance indisponible'
                         : distance == null
                         ? 'Distance non reçue'
-                        : 'Distance reçue · ${(distance / 100).toStringAsFixed(2)} m${distance > 600 ? ' · hors échelle' : ''}',
+                        : 'Distance reçue · ${decimal(distance / 100, 2)} m${distance > ScopeLayers.rangeCm ? ' · hors échelle' : ''}',
                     style: TextStyle(color: lost || stale ? amber : ink),
                   ),
                   if (reading?.piezoShock case final piezo?)
@@ -253,14 +264,18 @@ class _ConsoleState extends State<Console> {
                     ),
                 ],
               ),
-              Text(
-                feed.serialMode
-                    ? 'Arc d’équidistance · aucune direction mesurée'
-                    : 'Énergie brute · 0–65 535 · aucune direction mesurée',
-                style: const TextStyle(color: muted, fontSize: 12),
+              const Text(
+                'Arc d’équidistance · aucune direction mesurée',
+                style: TextStyle(color: muted, fontSize: 12),
               ),
             ],
           ),
+          // Les Trames d’alerte ne transportent pas les portes : profil en
+          // Démo et en rejeu Station uniquement.
+          if (!feed.serialMode) ...[
+            const SizedBox(height: 14),
+            GateProfile(gates: reading?.gates),
+          ],
           const SizedBox(height: 10),
           _rippleLegend(reading),
           if (_notice() case final notice?) ...[
@@ -289,12 +304,14 @@ class _ConsoleState extends State<Console> {
             size: 12,
           ),
           const SizedBox(width: 6),
-          Text(
-            text,
-            style: TextStyle(
-              color: active ? color : muted,
-              fontSize: 12,
-              fontWeight: active ? FontWeight.w700 : FontWeight.w400,
+          Flexible(
+            child: Text(
+              text,
+              style: TextStyle(
+                color: active ? color : muted,
+                fontSize: 12,
+                fontWeight: active ? FontWeight.w700 : FontWeight.w400,
+              ),
             ),
           ),
         ],
@@ -389,7 +406,7 @@ class _ConsoleState extends State<Console> {
           const SizedBox(height: 8),
           Text(
             stale
-                ? 'Aucune trame depuis ${link.age!.inSeconds} s${previous == null ? '' : ' · dernier état reçu : ${detection(previous).$1.toLowerCase()}'}. Vérifier la Passerelle, l’antenne et l’alimentation de la Sonde.'
+                ? 'Aucune trame depuis ${link.age!.inSeconds} s${previous == null ? '' : ' · dernier état reçu : ${detection(previous).$1.toLowerCase()}'}. Vérifier ${feed.probeSelected ? 'le câble USB-OTG' : 'la Passerelle, l’antenne'} et l’alimentation de la Sonde.'
                 : reading == null
                 ? 'En attente des mesures de la Sonde.'
                 : reading.radarLost && reading.state == 'idle'
@@ -411,6 +428,11 @@ class _ConsoleState extends State<Console> {
               minHeight: 3,
             ),
           ),
+          // Analyse temporelle de la Station (Série), masquée si périmée.
+          if (stale ? null : feed.assessment case final assessment?) ...[
+            const SizedBox(height: 16),
+            AssessmentSummary(assessment: assessment),
+          ],
           const SizedBox(height: 14),
           const Text(
             'Score du modèle, pas une probabilité calibrée de présence ni une certitude. Une confirmation reste à vérifier sur le terrain.',
@@ -427,13 +449,13 @@ class _ConsoleState extends State<Console> {
       (entry) => entry.id == voice?.id && entry.reading.state == 'confirmed',
     );
     // Nous ne colorons l’annonce que si la situation reste en alerte.
-    final current = _current;
-    final active = voice != null && current != null && current.state != 'idle';
+    final active = _voiceActive;
     final color = !active
         ? muted
         : confirmed
         ? alertRed
         : amber;
+    final sound = feed.soundEnabled;
     return Surface(
       edge: active ? color : null,
       child: Column(
@@ -471,17 +493,27 @@ class _ConsoleState extends State<Console> {
           Align(
             alignment: Alignment.centerLeft,
             child: TextButton.icon(
-              onPressed: voice?.audioUrl == null
+              // Réécouter son coupé est un geste explicite : il réactive le son.
+              onPressed: voice?.hasAudio != true
                   ? null
-                  : feed.soundEnabled
+                  : sound
                   ? feed.playVoice
                   : feed.enableSound,
               icon: const Icon(Icons.play_circle_outline, size: 18),
-              label: const Text('Réécouter l’annonce'),
+              label: Text(
+                sound ? 'Réécouter l’annonce' : 'Réactiver le son et réécouter',
+              ),
             ),
           ),
-          if (feed.soundMessage case final message?)
+          if (!sound)
+            const Text(
+              'Son coupé · aucune lecture automatique',
+              style: TextStyle(color: muted, fontSize: 12),
+            ),
+          if (feed.soundMessage case final message?) ...[
+            const SizedBox(height: 4),
             Text(message, style: const TextStyle(color: amber)),
+          ],
         ],
       ),
     );
@@ -500,6 +532,10 @@ class _ConsoleState extends State<Console> {
       ),
       children: [
         _connection(),
+        if (feed.probeSelected) ...[
+          const Divider(height: 32, color: border),
+          _usbDiagnostics(),
+        ],
         const Divider(height: 32, color: border),
         _sensors(),
         const Divider(height: 32, color: border),
@@ -519,32 +555,42 @@ class _ConsoleState extends State<Console> {
         children: [
           ChoiceChip(
             label: const Text('Démo autonome'),
-            selected: !feed.stationSelected,
+            selected: !feed.stationSelected && !feed.probeSelected,
             onSelected: (_) => feed.useDemo(),
           ),
-          ChoiceChip(
-            label: const Text('Station locale'),
-            selected: feed.stationSelected,
-            onSelected: (_) => feed.connect(url.text),
-          ),
+          if (feed.stationSupported)
+            ChoiceChip(
+              label: const Text('Station locale'),
+              selected: feed.stationSelected,
+              onSelected: (_) => feed.connect(url.text),
+            ),
+          if (feed.probeSupported)
+            ChoiceChip(
+              label: const Text('Sonde USB-OTG'),
+              selected: feed.probeSelected,
+              onSelected: (_) => feed.selectProbe(),
+            ),
         ],
       ),
-      const SizedBox(height: 16),
-      TextField(
-        controller: url,
-        keyboardType: TextInputType.url,
-        textInputAction: TextInputAction.go,
-        autocorrect: false,
-        onSubmitted: feed.connect,
-        decoration: InputDecoration(
-          labelText: 'URL de la Station',
-          suffixIcon: IconButton(
-            tooltip: 'Connecter la Station',
-            onPressed: () => feed.connect(url.text),
-            icon: const Icon(Icons.link),
+      if (feed.stationSupported && !feed.probeSelected) ...[
+        const SizedBox(height: 16),
+        TextField(
+          controller: url,
+          keyboardType: TextInputType.url,
+          textInputAction: TextInputAction.go,
+          autocorrect: false,
+          onSubmitted: feed.connect,
+          decoration: InputDecoration(
+            labelText: 'URL de la Station',
+            suffixIcon: IconButton(
+              tooltip: 'Connecter la Station',
+              onPressed: () => feed.connect(url.text),
+              icon: const Icon(Icons.link),
+            ),
           ),
         ),
-      ),
+      ],
+      if (feed.probeSelected) ...[const SizedBox(height: 16), _probeControls()],
       const SizedBox(height: 16),
       InputDecorator(
         decoration: const InputDecoration(labelText: 'Scénario'),
@@ -553,7 +599,9 @@ class _ConsoleState extends State<Console> {
             isExpanded: true,
             isDense: true,
             value: feed.scenario,
-            disabledHint: const Text('Passerelle · Série'),
+            disabledHint: Text(
+              feed.probeSelected ? 'Sonde · USB-OTG' : 'Passerelle · Série',
+            ),
             items: [
               for (final scenario in Scenario.values)
                 DropdownMenuItem(value: scenario, child: Text(scenario.label)),
@@ -567,18 +615,109 @@ class _ConsoleState extends State<Console> {
         ),
       ),
       const SizedBox(height: 12),
-      Text(
-        feed.connecting
-            ? 'WebSocket · connexion en cours…'
-            : feed.stationActive
-            ? 'WebSocket · Station connectée'
-            : feed.reconnecting
-            ? 'WebSocket · reconnexion automatique · rejeu local actif'
-            : 'WebSocket · déconnecté · Démo autonome',
-        style: const TextStyle(color: muted),
-      ),
+      Text(_connectionStatus(), style: const TextStyle(color: muted)),
     ],
   );
+
+  String _connectionStatus() {
+    if (feed.probeSelected) {
+      return feed.probeBusy
+          ? 'USB-OTG · ouverture en cours…'
+          : feed.probeOpen
+          ? 'USB-OTG · port ouvert · ${ProbeLink.baudRate} bauds 8N1 · DTR/RTS bas'
+          : feed.probeDevices.isEmpty
+          ? 'USB-OTG · aucune Sonde branchée'
+          : 'USB-OTG · port fermé';
+    }
+    if (!feed.stationSupported) return 'Démo autonome · rejeu local';
+    return feed.connecting
+        ? 'WebSocket · connexion en cours…'
+        : feed.stationActive
+        ? 'WebSocket · Station connectée'
+        : feed.reconnecting
+        ? 'WebSocket · reconnexion automatique · rejeu local actif'
+        : 'WebSocket · déconnecté · Démo autonome';
+  }
+
+  /// Recherche, ouverture et fermeture du port de la Sonde (APK Android).
+  Widget _probeControls() => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          OutlinedButton.icon(
+            onPressed: feed.probeBusy
+                ? null
+                : () => feed.refreshProbes(connect: true),
+            icon: const Icon(Icons.usb, size: 18),
+            label: const Text('Rechercher USB'),
+          ),
+          if (feed.probeOpen)
+            OutlinedButton.icon(
+              onPressed: feed.disconnectProbe,
+              icon: const Icon(Icons.usb_off, size: 18),
+              label: const Text('Fermer le port'),
+            ),
+        ],
+      ),
+      if (!feed.probeOpen)
+        for (final device in feed.probeDevices) ...[
+          const SizedBox(height: 8),
+          OutlinedButton(
+            onPressed: feed.probeBusy ? null : () => feed.connectProbe(device),
+            child: Text(
+              'Ouvrir ${device.name} · USB ${device.usbId}'
+              '${device.espressif ? ' · ESP32-S3' : ''}',
+              textAlign: TextAlign.center,
+            ),
+          ),
+        ],
+    ],
+  );
+
+  /// Diagnostic du décodeur 24 octets côté téléphone.
+  Widget _usbDiagnostics() {
+    final decoder = feed.probeDecoder;
+    final regressions = feed.probeRegressions;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SectionTitle('Diagnostic USB-OTG'),
+        const SizedBox(height: 16),
+        Wrap(
+          spacing: 28,
+          runSpacing: 20,
+          children: [
+            Metric('Trames valides', '${decoder.validFrames}'),
+            Metric(
+              'Octets reçus · écartés',
+              '${feed.probeBytes} · ${decoder.discardedBytes}',
+            ),
+            Metric('Candidats invalides', '${decoder.invalidCandidates}'),
+            Metric(
+              'Première seq du port',
+              feed.probeFirstSeq?.toString() ?? '—',
+            ),
+            Metric('Reculs seq / uptime', '$regressions'),
+          ],
+        ),
+        const SizedBox(height: 12),
+        Text(
+          regressions > 0
+              ? 'Recul de seq ou d’uptime : redémarrage possible de la Sonde.'
+              : feed.probeContinuity
+              ? 'Continuité seq / uptime vérifiée pour cette Sonde.'
+              : 'Continuité : en attente de deux trames de la même Sonde.',
+          style: TextStyle(
+            color: regressions > 0 ? amber : muted,
+            fontSize: 12,
+          ),
+        ),
+      ],
+    );
+  }
 
   Widget _sensors() {
     final reading = feed.reading;
@@ -619,9 +758,7 @@ class _ConsoleState extends State<Console> {
             ),
             Metric(
               'Trames manquantes · seq',
-              link.lossPct == null
-                  ? '—'
-                  : '${link.lossPct!.toStringAsFixed(1)} %',
+              link.lossPct == null ? '—' : '${decimal(link.lossPct!, 1)} %',
             ),
           ],
         ),

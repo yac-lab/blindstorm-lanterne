@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 
 import 'feed.dart';
@@ -110,6 +111,43 @@ ThemeData tacticalTheme() {
     );
   }
   return ('Veille', emerald, const Duration(milliseconds: 3200), 1.2);
+}
+
+/// Nombre décimal à la française (virgule), affiché en chiffres tabulaires.
+String decimal(num value, int digits) =>
+    value.toStringAsFixed(digits).replaceAll('.', ',');
+
+/// Couches du scope pour une lecture. Le LD2420 ne mesure qu’une distance
+/// radiale : aucune couche ne place une cible à gauche ou à droite.
+@immutable
+class ScopeLayers {
+  const ScopeLayers._({
+    required this.ripples,
+    required this.sweep,
+    required this.arc,
+  });
+
+  factory ScopeLayers.of(Reading? reading) {
+    final signal = reading != null && !reading.radarLost;
+    final distance = signal ? reading.distance : null;
+    return ScopeLayers._(
+      ripples: signal,
+      sweep: distance != null,
+      arc: distance != null && distance >= 0 && distance <= rangeCm,
+    );
+  }
+
+  /// Échelle du scope : 0–6 m.
+  static const rangeCm = 600;
+
+  /// Ondes concentriques de gravité, émises depuis la Sonde (Démo et Série).
+  final bool ripples;
+
+  /// Faisceau de lecture : uniquement avec une distance reçue.
+  final bool sweep;
+
+  /// Arc d’équidistance complet : distance reçue dans l’échelle 0–6 m.
+  final bool arc;
 }
 
 /// Surveillance de la liaison Série, calculée côté interface sans toucher au
@@ -282,24 +320,28 @@ class _LiveBadgeState extends State<LiveBadge>
               ),
             ),
             const SizedBox(width: 8),
-            Text(
-              widget.label,
-              style: const TextStyle(
-                color: cyan,
-                fontSize: 10,
-                fontWeight: FontWeight.w600,
-                letterSpacing: .6,
+            Flexible(
+              child: Text(
+                widget.label,
+                style: const TextStyle(
+                  color: cyan,
+                  fontSize: 10,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: .6,
+                ),
               ),
             ),
             if (status != null) ...[
               const SizedBox(width: 8),
-              Text(
-                status,
-                style: TextStyle(
-                  color: stale ? amber : emerald,
-                  fontSize: 10,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: .6,
+              Flexible(
+                child: Text(
+                  status,
+                  style: TextStyle(
+                    color: stale ? amber : emerald,
+                    fontSize: 10,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: .6,
+                  ),
                 ),
               ),
             ],
@@ -403,13 +445,15 @@ class _ImuIndicatorState extends State<ImuIndicator> {
           children: [
             Icon(icon, color: color, size: 14),
             const SizedBox(width: 6),
-            Text(
-              text,
-              style: TextStyle(
-                color: color,
-                fontSize: 10,
-                fontWeight: FontWeight.w600,
-                letterSpacing: .6,
+            Flexible(
+              child: Text(
+                text,
+                style: TextStyle(
+                  color: color,
+                  fontSize: 10,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: .6,
+                ),
               ),
             ),
           ],
@@ -588,21 +632,27 @@ class _RadarScopeState extends State<RadarScope> with TickerProviderStateMixin {
   }
 
   void _animate() {
-    if (MediaQuery.disableAnimationsOf(context) ||
-        widget.reading == null ||
-        widget.reading!.radarLost) {
+    final still = MediaQuery.disableAnimationsOf(context);
+    final layers = ScopeLayers.of(widget.reading);
+    // Distance inconnue : le faisceau s’arrête, rien n’est mesuré.
+    if (still || !layers.sweep) {
       sweep.stop();
-      shock.stop();
+    } else if (!sweep.isAnimating) {
+      sweep.repeat();
+    }
+    if (still || !layers.ripples) {
       ripple.stop();
-      return;
+    } else {
+      // Nous accélérons les ondes avec la gravité sans réinitialiser leur phase.
+      final period = rippleTone(widget.reading).$3;
+      if (ripple.duration != period || !ripple.isAnimating) {
+        ripple.duration = period;
+        ripple.repeat();
+      }
     }
-    if (!sweep.isAnimating) sweep.repeat();
-    // Nous accélérons les ondes avec la gravité sans réinitialiser leur phase.
-    final period = rippleTone(widget.reading).$3;
-    if (ripple.duration != period || !ripple.isAnimating) {
-      ripple.duration = period;
-      ripple.repeat();
-    }
+    // Le piézo est un capteur distinct : son onde de choc survit à la perte
+    // du radar, sauf animations réduites.
+    if (still) shock.stop();
   }
 
   @override
@@ -616,14 +666,19 @@ class _RadarScopeState extends State<RadarScope> with TickerProviderStateMixin {
   @override
   Widget build(BuildContext context) {
     final reading = widget.reading;
-    final gates = reading?.gates;
-    final label = reading == null
-        ? 'Radar en attente de télémétrie'
-        : reading.radarLost
-        ? 'Radar sans signal'
-        : widget.serialMode
-        ? 'Distance radar : ${reading.distance == null ? 'indisponible' : '${reading.distance} centimètres'}. Choc piézo : ${reading.piezoShock ?? 'indisponible'}.'
-        : 'Énergie radar par porte : ${List.generate(16, (i) => '$i : ${gates != null && i < gates.length ? gates[i] : 'indisponible'}').join(', ')}';
+    final distance = reading?.distance;
+    final label = [
+      if (reading == null)
+        'Radar en attente de télémétrie'
+      else if (reading.radarLost)
+        'Radar sans signal'
+      else if (distance == null)
+        'Distance radar indisponible'
+      else
+        'Distance radar : $distance centimètres, aucune direction mesurée',
+      if (widget.serialMode && reading != null)
+        'Choc piézo : ${reading.piezoShock ?? 'indisponible'}',
+    ].join('. ');
     return Semantics(
       label: label,
       image: true,
@@ -727,9 +782,13 @@ class RadarPainter extends CustomPainter {
         Paint()..color = ink.withValues(alpha: .045),
       );
     }
-    final available = reading != null && !reading!.radarLost;
-    final angle = math.pi + sweep.value * math.pi;
-    if (available) {
+    final layers = ScopeLayers.of(reading);
+    final distance = reading?.distance;
+    // Le faisceau signale une mesure en cours, jamais une direction : il ne
+    // tourne qu’avec une distance reçue et disparaît en animations réduites
+    // (un faisceau figé pointerait vers la gauche).
+    if (animated && layers.sweep) {
+      final angle = math.pi + sweep.value * math.pi;
       final beam = Path()
         ..moveTo(origin.dx, origin.dy)
         ..arcTo(
@@ -761,9 +820,9 @@ class RadarPainter extends CustomPainter {
       canvas.drawLine(origin, polar(math.pi + math.pi * i / 6, radius), line);
     }
     final (_, tone, _, weight) = rippleTone(reading);
-    if (available) {
-      // Ondes concentriques (« goutte d’eau ») émises depuis la Sonde : purement
-      // radiales, elles ne suggèrent aucune direction.
+    if (layers.ripples) {
+      // Ondes concentriques (« goutte d’eau ») émises depuis la Sonde, en Démo
+      // comme en Série : purement radiales, elles ne suggèrent aucune direction.
       const waves = 3;
       for (var k = 0; k < waves; k++) {
         final phase = animated
@@ -808,35 +867,12 @@ class RadarPainter extends CustomPainter {
         Offset(origin.dx + radius * i / 6, origin.dy + 14),
       );
     }
-    if (!serialMode) {
-      final gates = available ? reading?.gates : null;
-      final compact = radius < 170;
-      for (var i = 0; i < 16; i++) {
-        final gateAngle = math.pi + (i + .5) * math.pi / 16;
-        final energy = gates != null && i < gates.length ? gates[i] : null;
-        final fraction = (energy ?? 0).clamp(0, 65535) / 65535;
-        canvas.drawCircle(
-          polar(gateAngle, radius * .84),
-          (compact ? 2.5 : 3) + fraction * (compact ? 4 : 6),
-          Paint()
-            ..color = energy == null
-                ? border
-                : cyan.withValues(alpha: .22 + fraction * .78),
-        );
-        _label(
-          canvas,
-          '$i',
-          polar(gateAngle, radius * .84 - (compact ? 14 : 19)),
-          size: compact ? 9 : 10,
-        );
-      }
-    } else if (available &&
-        reading?.distance != null &&
-        reading!.distance! >= 0 &&
-        reading!.distance! <= 600) {
+    // Les 16 portes du LD2420 sont des tranches de distance, pas des angles :
+    // leur énergie est tracée hors du scope, sur un axe radial (GateProfile).
+    if (layers.arc && distance != null) {
       // Le LD2420 ne fournit qu’une distance radiale : nous traçons l’arc
       // d’équidistance complet, jamais un point orienté.
-      final reach = radius * reading!.distance! / 600;
+      final reach = radius * distance / ScopeLayers.rangeCm;
       final phase = animated ? ripple.value * .96 + .04 : 1.0;
       final impact = math.max(0.0, 1 - (phase * radius - reach).abs() / 28);
       canvas.drawArc(
@@ -869,21 +905,19 @@ class RadarPainter extends CustomPainter {
       );
       _label(
         canvas,
-        '${(reading!.distance! / 100).toStringAsFixed(2)} m',
+        '${decimal(distance / 100, 2)} m',
         tag,
         color: tone,
         size: 12,
       );
     }
     canvas.drawCircle(origin, 3, Paint()..color = cyan);
-    if (!available ||
-        (serialMode && reading?.distance == null) ||
-        (reading?.distance ?? 0) > 600) {
+    if (!layers.arc) {
       final text = reading == null
           ? 'EN ATTENTE'
           : reading!.radarLost
           ? 'RADAR SANS SIGNAL'
-          : (reading?.distance ?? 0) > 600
+          : distance != null && distance > ScopeLayers.rangeCm
           ? 'DISTANCE > 6 m'
           : 'DISTANCE INDISPONIBLE';
       final center = Offset(origin.dx, origin.dy - radius * .45);
@@ -913,4 +947,198 @@ class RadarPainter extends CustomPainter {
       shock != oldDelegate.shock ||
       ripple != oldDelegate.ripple ||
       animated != oldDelegate.animated;
+}
+
+/// Profil d’énergie brute du LD2420 par porte de distance, de la plus proche
+/// (0) à la plus lointaine (15). Les barres suivent l’axe radial de la Sonde :
+/// aucune direction n’est représentée.
+class GateProfile extends StatelessWidget {
+  const GateProfile({required this.gates, super.key});
+
+  /// Énergies 0–65 535, ou `null` en attente de télémétrie.
+  final List<int>? gates;
+
+  static const count = 16;
+  static const maxEnergy = 65535;
+
+  @override
+  Widget build(BuildContext context) {
+    final source = gates;
+    final values = [
+      for (var i = 0; i < count; i++)
+        source != null && i < source.length
+            ? source[i].clamp(0, maxEnergy)
+            : null,
+    ];
+    const caption = TextStyle(color: muted, fontSize: 10, letterSpacing: .4);
+    return Semantics(
+      label:
+          'Énergie radar par porte, de la plus proche à la plus lointaine : '
+          '${[for (var i = 0; i < count; i++) '$i : ${values[i] ?? 'indisponible'}'].join(', ')}',
+      excludeSemantics: true,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text('ÉNERGIE BRUTE PAR PORTE · 0–65 535', style: caption),
+          const SizedBox(height: 8),
+          SizedBox(
+            height: 40,
+            child: CustomPaint(painter: _GatePainter(values)),
+          ),
+          const SizedBox(height: 6),
+          const Row(
+            children: [
+              Flexible(child: Text('0 · proche', style: caption)),
+              Spacer(),
+              Flexible(
+                child: Text(
+                  '15 · lointaine',
+                  style: caption,
+                  textAlign: TextAlign.end,
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _GatePainter extends CustomPainter {
+  const _GatePainter(this.values);
+  final List<int?> values;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const gap = 3.0;
+    final width = (size.width - gap * (values.length - 1)) / values.length;
+    if (width <= 0) return;
+    for (var i = 0; i < values.length; i++) {
+      final energy = values[i];
+      final fraction = (energy ?? 0) / GateProfile.maxEnergy;
+      final height = math.max(2.0, fraction * size.height);
+      final left = i * (width + gap);
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(left, size.height - height, width, height),
+          const Radius.circular(2),
+        ),
+        Paint()
+          ..color = energy == null
+              ? border
+              : cyan.withValues(alpha: .3 + fraction * .7),
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_GatePainter oldDelegate) =>
+      !listEquals(values, oldDelegate.values);
+}
+
+/// Analyse temporelle de la Station en Série (`type: "assessment"`) : rythme
+/// des frappes, tendance de distance et part de présence confirmée sur la
+/// fenêtre glissante. Des indicateurs à vérifier sur le terrain, jamais une
+/// certitude.
+class AssessmentSummary extends StatelessWidget {
+  const AssessmentSummary({required this.assessment, super.key});
+  final Assessment assessment;
+
+  /// Pente signée, avec le vrai signe moins typographique (U+2212).
+  static String _signed(double value) {
+    final sign = value > 0 ? '+' : (value < 0 ? '−' : '');
+    return '$sign${decimal(value.abs(), 1)}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final a = assessment;
+    final episodes = a.knockEpisodes;
+    final period = a.knockPeriodS;
+    final (knock, knockColor) = a.knockRegular && period != null
+        ? ('Régulières · ~${decimal(period, 1)} s', amber)
+        : episodes == 0
+        ? ('Aucune', muted)
+        : (
+            '$episodes épisode${episodes > 1 ? 's' : ''} · '
+                'rythme ${episodes < 3 ? 'non établi' : 'irrégulier'}',
+            ink,
+          );
+    final slope = a.distSlope;
+    final trend = switch (a.distTrend) {
+      'rapprochement' => 'Rapprochement',
+      'éloignement' => 'Éloignement',
+      'stable' => 'Stable',
+      _ => null,
+    };
+    final distance = trend == null || slope == null
+        ? 'Inconnue'
+        : '$trend · ${_signed(slope)} cm/s';
+    const label = TextStyle(color: muted, fontSize: 12);
+    TableRow row(String name, String value, Color color) => TableRow(
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(right: 12, bottom: 6),
+          child: Text(name, style: label),
+        ),
+        Padding(
+          padding: const EdgeInsets.only(bottom: 6),
+          child: Text(
+            value,
+            style: TextStyle(
+              color: color,
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+      ],
+    );
+
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        border: Border.all(color: border),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'ANALYSE TEMPORELLE · ${a.windowS} S · STATION',
+            style: const TextStyle(
+              color: muted,
+              fontSize: 10,
+              fontWeight: FontWeight.w600,
+              letterSpacing: .6,
+            ),
+          ),
+          const SizedBox(height: 10),
+          Table(
+            columnWidths: const {
+              0: IntrinsicColumnWidth(),
+              1: FlexColumnWidth(),
+            },
+            defaultVerticalAlignment: TableCellVerticalAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              row('Frappes', knock, knockColor),
+              row(
+                'Tendance distance',
+                distance,
+                trend == null || slope == null ? muted : ink,
+              ),
+              row('Présence confirmée', '${a.confirmedPct} % du temps', ink),
+            ],
+          ),
+          Text(
+            'Sonde en mouvement ${a.imuMovingPct} % · trames manquantes '
+            '${decimal(a.lossPct, 1)} %',
+            style: const TextStyle(color: muted, fontSize: 11),
+          ),
+        ],
+      ),
+    );
+  }
 }

@@ -31,7 +31,7 @@ Nous dessinons deux barres horizontales fines en haut et en bas, silhouette Lant
 
 Nous conservons cet ordre sur desktop et mobile, dès 375 px :
 
-1. En-tête compact : logo, titre, badge de source effective Démo/Station (voyant émeraude pulsant à chaque trame et âge de la dernière trame `LIVE · n s` lorsque la Station est connectée, ambre `SILENCE` au-delà de 6 s), statut IMU compact (ambre « Mouvement sonde · filtrage IMU » maintenu 2 s) et bouton « Activer le son ».
+1. En-tête compact : logo, titre, badge de source effective Démo/Station (voyant émeraude pulsant à chaque trame et âge de la dernière trame `LIVE · n s` lorsque la Station est connectée, ambre `SILENCE` au-delà de 6 s), statut IMU compact (ambre « Mouvement sonde · filtrage IMU » maintenu 2 s) et bouton son à deux états « Activer le son » / « Couper le son ». Couper arrête la lecture en cours, vide la file d’annonces et bloque toute lecture automatique jusqu’à la réactivation. La même pastille LIVE/SILENCE sert la Station et la Sonde USB-OTG (`SONDE · USB-OTG`).
 2. Scope radar central, toujours présent, avec état explicite.
 3. Carte « Décision & probabilité » et bandeau vocal créole haïtien. À partir de 900 px, ces deux cartes sont côte à côte ; en dessous, elles se suivent.
 4. Panneau « Télémétrie avancée », fermé par défaut.
@@ -40,43 +40,41 @@ Nous limitons la largeur du contenu à 1 180 px et celle du scope à 780 px. Le 
 
 ## Scope radar
 
-Nous dessinons un demi-cercle gradué de 0 à 6 m, des repères fins, un grain de poussière très léger et déterministe, traversé par un faisceau cyan. Le faisceau est une animation de lecture, pas une mesure d’orientation.
+Nous dessinons un demi-cercle gradué de 0 à 6 m, des repères fins, un grain de poussière très léger et déterministe, traversé par un faisceau cyan. Le faisceau est une animation de lecture, pas une mesure d’orientation : il ne tourne qu’avec une distance reçue (`dist_cm` non nul) et disparaît en animations réduites. Le LD2420 ne mesure qu’une distance radiale : aucune couche ne place une cible à gauche ou à droite.
 
-- **Démo / Rejeu** : nous affichons les 16 portes numérotées de 0 à 15 le long de l’arc. Leur intensité et leur taille suivent l’énergie brute, bornée à 0–65 535. Une porte sans mesure reste neutre. La disposition est schématique et ne représente aucun azimut.
+- **Profil des portes (Démo / Rejeu)** : les 16 portes sont des tranches de distance, pas des angles. Nous les traçons sous le scope en barres alignées de 0 (proche) à 15 (lointaine), hauteur proportionnelle à l’énergie brute 0–65 535 ; une porte sans mesure reste neutre. Les Trames d’alerte ne transportant pas les portes, le profil est absent en Série et en USB-OTG.
 - **Ondes concentriques** (Démo et Série) : des ondes « goutte d’eau » partent de la Sonde, purement radiales. Leur couleur et leur cadence suivent la gravité : émeraude lente en veille, ambre pour une présence suspectée ou un choc piézo au-dessus du seuil (`flags & 0x08`), rouge rapide et épaisse uniquement pour une alerte `confirmed`. Une légende sous le scope souligne la gravité courante.
-- **Série** : nous traçons l’arc d’équidistance complet à la distance reçue (le LD2420 ne mesure aucun angle), étiqueté en mètres, ainsi qu’une onde marquée à réception d’un choc piézo positif ; la valeur piézo s’affiche sous le scope. Nous ne fabriquons pas de portes absentes du flux Série.
+- **Arc d’équidistance** (Démo, Série et USB-OTG) : nous traçons l’arc complet à la distance reçue, étiqueté en mètres avec virgule décimale (« 2,40 m »), ainsi qu’une onde marquée à réception d’un choc piézo positif ; la valeur piézo s’affiche sous le scope. Nous ne fabriquons pas de portes absentes du flux Série.
 - **Radar sans signal** : dès `flags & 0x04`, nous masquons la distance et le réticule, arrêtons le balayage et affichons « RADAR SANS SIGNAL » en ambre.
 - **Attente / distance absente** : nous conservons la grille et affichons un libellé explicite ; jamais de panneau vide.
 - **Distance supérieure à 6 m** : nous conservons la valeur reçue dans le texte, signalons le dépassement et ne plaçons pas de faux réticule à 6 m.
 
 ## Décision honnête et annonces
 
-Nous présentons `confidence_pct` comme une **confiance du classifieur**, pas comme une probabilité calibrée de présence. Une alerte confirmée reste une décision du système à vérifier sur le terrain. Une absence de signal ne signifie jamais une zone calme.
+Nous présentons `confidence_pct` comme une **confiance du classifieur**, pas comme une probabilité calibrée de présence. Une alerte confirmée reste une décision du système à vérifier sur le terrain.
 
-Le bandeau affiche la dernière annonce créole et indique qu’elle est indépendante de l’état courant. Sa couleur rouge dépend de l’alerte `confirmed` associée à son identifiant, jamais de sa seule existence. Nous conservons les quatre MP3 locaux : `static.mp3`, `dynamic.mp3`, `structural_knock.mp3`, `unknown.mp3`.
+En Série, la carte de décision accueille discrètement l’**analyse temporelle** publiée par la Station (`type: "assessment"`, toutes les 2 s, fenêtre 30 s) : frappes régulières (~3 s, en ambre), tendance de distance (cm/s, signe moins typographique) et part du temps en présence confirmée. Le bloc disparaît si la liaison est muette ou si l’évaluation date de plus de 10 s. Ce sont des indicateurs, jamais une certitude. Une absence de signal ne signifie jamais une zone calme.
+
+Le bandeau affiche la dernière annonce créole et indique qu’elle est indépendante de l’état courant. Sa couleur rouge dépend de l’alerte `confirmed` associée à son identifiant, jamais de sa seule existence ; une annonce dépassée (retour au calme, liaison muette) passe en gris. Son coupé, le bandeau l’indique (« Son coupé · aucune lecture automatique ») et « Réactiver le son et réécouter » reste un geste explicite. Nous conservons les quatre MP3 locaux : `static.mp3`, `dynamic.mp3`, `structural_knock.mp3`, `unknown.mp3`.
 
 ## Télémétrie avancée
 
-Nous regroupons la sélection Démo/Station, l’URL WebSocket, les scénarios, le statut de connexion/reconnexion, la carte Capteurs Sonde (`piezo_shock`, `ble_count`, IMU, `node_id`, `seq`, `flags`) et le journal. L’IMU non validée n’est pas présentée comme une preuve de mouvement.
+Nous regroupons la sélection Démo/Station/Sonde USB-OTG (selon la plateforme), le diagnostic USB (trames valides, octets reçus/écartés, première `seq` du port, reculs seq/uptime), l’URL WebSocket, les scénarios, le statut de connexion/reconnexion, la carte Capteurs Sonde (`piezo_shock`, `ble_count`, IMU, `node_id`, `seq`, `flags`) et le journal. L’IMU non validée n’est pas présentée comme une preuve de mouvement.
 
 Nous affichons toutes les alertes conservées par le flux existant, avec date, heure à la seconde, état, confiance, classification et annonce associée. Ce flux conserve au maximum 30 alertes ; nous n’inventons ni historique persistant ni événements absents du contrat.
 
 ## Invariants de fonctionnement
 
-Nous ne modifions pas `app/lib/feed.dart` : WebSocket, reconnexion, Mode Démo Autonome, scénarios et lecture audio restent inchangés. Lors du repli local, le badge indique Démo et un message visible signale que les données affichées sont rejouées. Les ressources CanvasKit, la police et les annonces restent locales.
+`app/lib/feed.dart` reste la seule source d’état : WebSocket, reconnexion, Mode Démo Autonome, scénarios et annonces. Les accès de plateforme passent par `app/lib/platform/` en imports conditionnels : `package:web` et `<audio>` dans le navigateur (`*_web.dart`), `usb_serial` 0.6.0 (DTR/RTS bas, 115200 8N1) et `MediaPlayer` natif dans l’APK Android. Le même `app/` compile pour la Station Web (zéro CDN, zéro `dart:io`) et pour l’APK release `armeabi-v7a` sans permission Internet. Lors du repli local, le badge indique Démo et un message visible signale que les données affichées sont rejouées. Les ressources CanvasKit, la police et les annonces restent locales.
 
 ## Vérification locale (PowerShell)
 
-Depuis la racine de la branche `feat/ui-pro-bento` :
+Depuis la racine du dépôt :
 
 ```powershell
-Set-Location app
-flutter pub get
-dart format --output=none --set-exit-if-changed lib/main.dart lib/tactical.dart test/tactical_test.dart
-flutter analyze
-flutter test --platform chrome
-flutter build web --release --no-web-resources-cdn
-python -m http.server 8080 --directory build/web
+.\scripts\verify.ps1 -Scope app -BuildWeb            # analyze, audit d'isolation, tests VM, build Web zéro CDN
+.\scripts\verify.ps1 -Scope app -BuildApk            # + APK release armeabi-v7a, audit permissions/ABI/MP3
+python -m http.server 8080 --directory app/build/web
 ```
 
-Nous ouvrons ensuite `http://localhost:8080` : contrôler la vue à 375 px puis sur desktop, les scénarios, l’activation du son et la réécoute. Avec une Station locale déjà démarrée, sélectionner Station dans le panneau avancé et vérifier distance, perte radar, choc piézo et repli Démo après déconnexion. Pour le contrôle hors ligne, nous servons toujours les fichiers locaux et coupons seulement l’accès Internet ; le fonctionnement après fermeture de la page sans service HTTP local n’est pas promis.
+Les tests Dart tournent sur la VM (`flutter test`) grâce aux doublures de `app/test/support/` : décodeur 24 octets, bascule du son, analyse temporelle, Démo ↔ Station, USB-OTG (canaux Android simulés) et absence de débordement à 375 × 812.

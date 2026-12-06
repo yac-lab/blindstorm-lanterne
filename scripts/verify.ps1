@@ -1,7 +1,8 @@
 ﻿param(
     [ValidateSet("all", "firmware", "station", "app")]
     [string]$Scope = "all",
-    [switch]$BuildWeb
+    [switch]$BuildWeb,
+    [switch]$BuildApk
 )
 
 $ErrorActionPreference = "Stop"
@@ -55,6 +56,20 @@ try {
         try {
             Run-Step "Flutter analyze" { flutter analyze }
 
+            Write-Host "`n=== Audit d'isolation Web / Android ===" -ForegroundColor Cyan
+            $libFiles = Get-ChildItem -Path "lib" -Filter "*.dart" -Recurse
+            $isolation = @(
+                $libFiles | Select-String -Pattern "import 'dart:io'" -SimpleMatch
+                $libFiles | Where-Object { $_.Name -ne "probe_link_usb.dart" } | Select-String -Pattern "^import 'package:usb_serial"
+                $libFiles | Where-Object { $_.Name -notlike "*_web.dart" } | Select-String -Pattern "^import '(package:web/|dart:js_interop)"
+            )
+            if ($isolation) {
+                $isolation | ForEach-Object { Write-Host "$($_.Path):$($_.LineNumber) $($_.Line)" -ForegroundColor Red }
+                Write-Error "Import de plateforme hors de son module (dart:io, usb_serial, package:web)."
+                exit 1
+            }
+            Write-Host "OK : zero dart:io, usb_serial confine a probe_link_usb.dart, package:web aux *_web.dart." -ForegroundColor Green
+
             $dartTests = Get-ChildItem -Path "test" -Filter "*_test.dart" -Recurse -ErrorAction SilentlyContinue
             if ($dartTests) {
                 $browserTests = $dartTests | Where-Object { Select-String -Path $_.FullName -Pattern "@TestOn\('browser'\)" -Quiet }
@@ -86,6 +101,26 @@ try {
                     exit 1
                 }
                 Write-Host "OK : zero CDN dans pubspec/index/bootstrap et CanvasKit embarque localement." -ForegroundColor Green
+            }
+
+            if ($BuildApk) {
+                Run-Step "Flutter build apk (release, armeabi-v7a)" {
+                    flutter build apk --release --target-platform android-arm
+                }
+                Write-Host "`n=== Audit APK (permissions, ABI, MP3) ===" -ForegroundColor Cyan
+                $apk = "build\app\outputs\flutter-apk\app-release.apk"
+                $sdk = @($env:ANDROID_HOME, $env:ANDROID_SDK_ROOT, (Join-Path $env:LOCALAPPDATA "Android\Sdk")) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+                $aapt = Get-ChildItem -Path (Join-Path $sdk "build-tools") -Filter "aapt.exe" -Recurse -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1
+                if (-not $aapt) { Write-Error "aapt.exe introuvable dans le SDK Android."; exit 1 }
+                $badging = & $aapt.FullName dump badging $apk
+                $listing = & $aapt.FullName list -v $apk
+                if ($badging -match "android.permission.INTERNET") { Write-Error "Permission INTERNET presente dans l'APK."; exit 1 }
+                $abis = ($badging | Select-String "native-code:").Line
+                if ($abis -notmatch "'armeabi-v7a'" -or $abis -match "arm64|x86") { Write-Error "ABI inattendue : $abis"; exit 1 }
+                $mp3 = $listing | Select-String "assets/flutter_assets/assets/audio/.*\.mp3"
+                if ($mp3.Count -ne 4 -or ($mp3 | Where-Object { $_.Line -match "Deflate" })) { Write-Error "Les 4 MP3 creoles doivent etre stockes non compresses."; exit 1 }
+                Write-Host "OK : aucune permission INTERNET, ABI armeabi-v7a seule, 4 MP3 stockes." -ForegroundColor Green
+                Write-Host "APK : $((Resolve-Path $apk).Path)" -ForegroundColor Green
             }
         } finally {
             Pop-Location

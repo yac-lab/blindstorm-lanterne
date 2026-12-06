@@ -108,14 +108,14 @@ Nous avons généré les quatre annonces créoles avec la voix `man3`, puis conv
 
 ## Feuille de route
 
-Prototype validé hors branche principale : un APK Android `armeabi-v7a` lit en USB-OTG (115200 bauds) les Trames d’alerte de la Sonde sur un Motorola Moto G Pure. Il vit sur la branche `codex/apk-probe-usb` et n’est pas encore intégré.
+APK Android `armeabi-v7a` USB-OTG (prototype `codex/apk-probe-usb`, validé sur Motorola Moto G Pure) intégré à l’application principale sur la branche `feat/unified-polish` : le même `app/` compile pour la Station Web et pour l’APK (même thème, badge LIVE/SILENCE, statut IMU, carte de décision, scope 1D, annonces créoles locales). La Station publie aussi en Série une analyse temporelle optionnelle (`type: "assessment"`). L’APK unifié reste à essayer sur le téléphone.
 
 Pipeline de collecte terrain prêt hors branche principale : l’environnement firmware `probe_rawradar` (branche `feat/probe-rawradar`) recopie sur l’USB de la Sonde les trames brutes du `HLK-LD2420` en mode énergie, à environ 9,5 Hz, pour `station/tools/collect_field.py`. Ces captures serviront à corriger le biais de champ proche du corpus de banc : l’absence n’y a été enregistrée qu’entre 105 et 157 cm, contre 47 à 114 cm pour les présences.
 
 Les éléments suivants ne sont pas encore implémentés.
 
 - Synthèse tactique avec `Qwen2.5-0.5B-Instruct` via Ollama.
-- Intégration de l’APK USB-OTG dans l’application principale.
+- Essai terrain de l’APK unifié sur le Moto G Pure.
 - Flux télémétrique à 10 Hz de la Sonde vers le téléphone en USB-OTG.
 - Publication de l’analyse temporelle vers l’application par WebSocket.
 - Synthèse vocale par le système d’exploitation en dernier repli.

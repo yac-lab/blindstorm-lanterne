@@ -145,3 +145,57 @@ class StationAnalysisTests(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AssessmentPublishTests(unittest.IsolatedAsyncioTestCase):
+    async def test_assessment_is_published_often_and_reported_less_often(self):
+        station = Station("serial", None)
+        with patch("builtins.print") as printed:
+            station.enable_analysis(None)
+        station.observe(frame(1, 500, dist=250, state=AlertState.CONFIRMED), {})
+        published = []
+        with patch.object(station, "publish", side_effect=lambda kind, data: published.append((kind, data))), \
+                patch("main.ASSESSMENT_PUBLISH_SECONDS", 0.01), \
+                patch("main.ANALYSIS_REPORT_SECONDS", 0.02), \
+                patch("builtins.print") as printed:
+            task = asyncio.create_task(station.report_analysis())
+            try:
+                async with asyncio.timeout(3):
+                    while len(published) < 4:
+                        await asyncio.sleep(0.005)
+            finally:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+        self.assertEqual({kind for kind, _ in published}, {"assessment"})
+        snapshot = published[0][1]
+        self.assertEqual(snapshot["node_id"], frame(1, 500).node_id)
+        for key in ("confirmed_pct", "dist_trend", "dist_slope_cm_s", "knock_episodes",
+                    "knock_regular", "knock_period_s", "loss_pct", "window_s"):
+            self.assertIn(key, snapshot)
+        # Console : une synthèse toutes les deux publications.
+        self.assertLessEqual(printed.call_count, len(published) // 2 + 1)
+        self.assertGreaterEqual(printed.call_count, 1)
+
+    async def test_websocket_client_receives_assessment_message(self):
+        from websockets.asyncio.client import connect
+        from websockets.asyncio.server import serve
+        station = Station("serial", None)
+        with patch("builtins.print"):
+            station.enable_analysis(None)
+        station.observe(frame(1, 500, dist=250, state=AlertState.CONFIRMED), {})
+        async with serve(station.handle, "127.0.0.1", 0) as server:
+            port = server.sockets[0].getsockname()[1]
+            async with connect(f"ws://127.0.0.1:{port}") as client:
+                status = json.loads(await client.recv())
+                self.assertEqual(status["type"], "status")
+                with patch("main.ASSESSMENT_PUBLISH_SECONDS", 0.01), patch("builtins.print"):
+                    task = asyncio.create_task(station.report_analysis())
+                    try:
+                        async with asyncio.timeout(3):
+                            message = json.loads(await client.recv())
+                    finally:
+                        task.cancel()
+                        await asyncio.gather(task, return_exceptions=True)
+        self.assertEqual((message["version"], message["type"], message["mode"]), (1, "assessment", "serial"))
+        self.assertEqual(message["data"]["frames"], 1)
+        self.assertEqual(message["data"]["confirmed_pct"], 100)

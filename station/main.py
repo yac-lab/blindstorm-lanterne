@@ -27,6 +27,7 @@ WINDOW_MS = 3000
 SERIAL_RETRY_SECONDS = 1
 SERIAL_VOICE_INTERVAL = 4
 ANALYSIS_REPORT_SECONDS = 10
+ASSESSMENT_PUBLISH_SECONDS = 2
 JOURNAL_DIR = STATION_DIR.parent / "data" / "sessions"
 SERIAL_CLASS = {
     AlertClass.NONE: "absent",
@@ -79,16 +80,24 @@ class Station:
             self.journal = None
 
     async def report_analysis(self) -> None:
-        """Affichons une synthèse périodique dans la console et le journal."""
+        """Publions l'évaluation temporelle aux clients (message optionnel
+        `assessment`, ignoré par un client plus ancien) et résumons-la
+        périodiquement dans la console et le journal."""
+        report_every = max(1, round(ANALYSIS_REPORT_SECONDS / ASSESSMENT_PUBLISH_SECONDS))
+        tick = 0
         while True:
-            await asyncio.sleep(ANALYSIS_REPORT_SECONDS)
+            await asyncio.sleep(ASSESSMENT_PUBLISH_SECONDS)
             if self.analyzer is None:
                 continue
+            tick += 1
+            report = tick % report_every == 0
             try:
                 for snapshot in self.analyzer.snapshot():
-                    print(describe(snapshot), flush=True)
-                    if self.journal is not None:
-                        self.journal.write("assessment", snapshot)
+                    self.publish("assessment", snapshot)
+                    if report:
+                        print(describe(snapshot), flush=True)
+                        if self.journal is not None:
+                            self.journal.write("assessment", snapshot)
             except Exception as error:  # noqa: BLE001
                 print(f"Analyse désactivée — {error!r}", flush=True)
                 self.analyzer = None

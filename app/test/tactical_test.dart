@@ -1,6 +1,3 @@
-@TestOn('browser')
-library;
-
 import 'package:blindstorm/feed.dart';
 import 'package:blindstorm/main.dart';
 import 'package:blindstorm/tactical.dart';
@@ -8,7 +5,25 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/fakes.dart';
+
 class FixtureFeed extends BlindStormFeed {
+  FixtureFeed({FakeProbeLink? probe})
+    : this._(FakeVoicePlayer(), probe ?? FakeProbeLink(supported: false));
+  FixtureFeed._(this.player, FakeProbeLink probe)
+    : super(
+        player: player,
+        probe: probe,
+        stationSupported: true,
+        connector: (_) => FakeSocket(),
+      );
+
+  final FakeVoicePlayer player;
+  bool? lastReplay;
+
+  @override
+  Assessment? assessment;
+
   int soundRequests = 0;
   int replayRequests = 0;
 
@@ -16,8 +31,9 @@ class FixtureFeed extends BlindStormFeed {
   Future<void> start() async {}
 
   @override
-  Future<void> enableSound() async {
+  Future<void> enableSound({bool replay = true}) async {
     soundRequests++;
+    lastReplay = replay;
     soundEnabled = true;
     notifyListeners();
   }
@@ -129,6 +145,13 @@ void main() {
         await tester.tap(find.text('Activer le son'));
         await tester.pump();
         expect(feed.soundRequests, 1);
+        expect(feed.lastReplay, isFalse);
+        await tester.tap(find.text('Couper le son'));
+        await tester.pump();
+        expect(feed.soundEnabled, isFalse);
+        expect(feed.player.stops, greaterThan(0));
+        expect(find.text('Activer le son'), findsOneWidget);
+        expect(find.byType(GateProfile), findsOneWidget);
         await tester.ensureVisible(find.text('Télémétrie avancée'));
         await tester.tap(find.text('Télémétrie avancée'));
         await tester.pumpAndSettle();
@@ -152,18 +175,18 @@ void main() {
       addTearDown(feed.dispose);
       await tester.pumpWidget(host(feed));
       expect(find.text('STATION · SÉRIE'), findsOneWidget);
-      expect(find.text('Distance reçue · 2.40 m'), findsOneWidget);
+      expect(find.text('Distance reçue · 2,40 m'), findsOneWidget);
       feed.publish(sample(shock: 120));
       await tester.pump();
       feed.publish(sample(flags: 4));
       await tester.pump();
       expect(find.text('RADAR SANS SIGNAL'), findsOneWidget);
-      expect(find.text('Distance reçue · 2.40 m'), findsNothing);
+      expect(find.text('Distance reçue · 2,40 m'), findsNothing);
       expect(find.text('Zone calme'), findsNothing);
       feed.publish(sample(distance: 800));
       await tester.pump();
       expect(
-        find.text('Distance reçue · 8.00 m · hors échelle'),
+        find.text('Distance reçue · 8,00 m · hors échelle'),
         findsOneWidget,
       );
       feed.publish(null);
@@ -177,7 +200,7 @@ void main() {
       feed.voice = VoiceAlert({
         'alert_id': 7,
         'text': 'Prezans konfime.',
-      }, assetUrl: 'assets/assets/audio/static.mp3');
+      }, asset: 'assets/audio/static.mp3');
       feed.soundEnabled = true;
       feed.publish(confirmed);
       await tester.pump();
@@ -261,4 +284,125 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     link.dispose();
   });
+
+  test('Scope 1D : faisceau et arc uniquement avec une distance reçue', () {
+    (bool, bool, bool) of(Reading? r) {
+      final l = ScopeLayers.of(r);
+      return (l.ripples, l.sweep, l.arc);
+    }
+
+    expect(of(sample()), (true, true, true));
+    expect(of(sample(distance: null)), (true, false, false));
+    expect(of(sample(distance: 800)), (true, true, false));
+    expect(of(sample(flags: 4)), (false, false, false));
+    expect(of(null), (false, false, false));
+    expect(decimal(2.4, 2), '2,40');
+  });
+
+  testWidgets('Nous affichons l’analyse temporelle de la Station en Série', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(375, 812));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final feed = FixtureFeed()
+      ..stationActive = true
+      ..reading = sample(state: 'confirmed')
+      ..assessment = Assessment(assessmentData(), DateTime.now());
+    addTearDown(feed.dispose);
+    await tester.pumpWidget(host(feed));
+    expect(find.text('ANALYSE TEMPORELLE · 30 S · STATION'), findsOneWidget);
+    expect(find.text('Régulières · ~3,0 s'), findsOneWidget);
+    expect(find.text('Rapprochement · −12,0 cm/s'), findsOneWidget);
+    expect(find.text('64 % du temps'), findsOneWidget);
+    expect(find.byType(GateProfile), findsNothing);
+    feed.assessment = Assessment(
+      assessmentData(
+        regular: false,
+        episodes: 2,
+        period: null,
+        trend: 'inconnue',
+        slope: null,
+      ),
+      DateTime.now(),
+    );
+    feed.publish(sample(state: 'confirmed', seq: 43));
+    await tester.pump();
+    expect(find.text('2 épisodes · rythme non établi'), findsOneWidget);
+    expect(find.text('Inconnue'), findsOneWidget);
+    feed.assessment = null;
+    feed.publish(sample(state: 'confirmed', seq: 44));
+    await tester.pump();
+    expect(find.textContaining('ANALYSE TEMPORELLE'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('Nous basculons le son et grisons l’annonce dépassée', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(375, 812));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final confirmed = sample(state: 'confirmed');
+    final feed = FixtureFeed()
+      ..stationActive = true
+      ..reading = confirmed;
+    feed.alerts.add(AlertEntry(5, confirmed, DateTime(2026, 12, 6, 9)));
+    feed.voice = VoiceAlert({
+      'alert_id': 5,
+      'text': 'Prezans konfime.',
+    }, asset: 'assets/audio/static.mp3');
+    addTearDown(feed.dispose);
+    await tester.pumpWidget(host(feed));
+    expect(find.text('Son coupé · aucune lecture automatique'), findsOneWidget);
+    expect(find.text('Réactiver le son et réécouter'), findsOneWidget);
+    await tester.tap(find.text('Activer le son'));
+    await tester.pump();
+    expect(feed.lastReplay, isTrue);
+    expect(find.text('Son coupé · aucune lecture automatique'), findsNothing);
+    await tester.tap(find.text('Couper le son'));
+    await tester.pump();
+    expect(feed.soundEnabled, isFalse);
+    feed.publish(sample(seq: 43));
+    await tester.pump();
+    expect(
+      tester.widget<Text>(find.text('Prezans konfime.')).style!.color,
+      ink.withValues(alpha: .7),
+    );
+    expect(
+      find.text(
+        'Annonce précédente · la situation actuelle n’est plus en alerte',
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Activer le son'));
+    await tester.pump();
+    expect(feed.lastReplay, isFalse);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  for (final scale in [1.0, 1.3]) {
+    testWidgets('Aucun débordement à 375 × 812 en USB-OTG (texte × $scale)', (
+      tester,
+    ) async {
+      await tester.binding.setSurfaceSize(const Size(375, 812));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final feed = FixtureFeed(
+        probe: FakeProbeLink(attached: [espressifProbe]),
+      );
+      feed
+        ..probeSelected = true
+        ..probeDevices = [espressifProbe]
+        ..reading = sample(state: 'confirmed', shock: 300, flags: 0x09)
+        ..assessment = Assessment(assessmentData(), DateTime.now());
+      addTearDown(feed.dispose);
+      await tester.pumpWidget(host(feed, scale: scale));
+      expect(find.text('SONDE · USB-OTG'), findsOneWidget);
+      await tester.ensureVisible(find.text('Télémétrie avancée'));
+      await tester.tap(find.text('Télémétrie avancée'));
+      await tester.pumpAndSettle();
+      expect(find.text('Diagnostic USB-OTG'), findsOneWidget);
+      expect(find.textContaining('Ouvrir Sonde'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
 }
