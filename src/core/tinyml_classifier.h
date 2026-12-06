@@ -10,7 +10,7 @@
 namespace bs::core {
 
 // ============================================================================
-// Classifieur TinyML radar — arbre de décision figé (profondeur 3, 11 nœuds,
+// Classifieur TinyML radar par défaut — arbre de décision figé (profondeur 3, 11 nœuds,
 // 6 feuilles) issu de station/train_model.py (DecisionTreeClassifier,
 // random_state=42) sur les 571 trames de data/radar_bench/.
 // Exactitude : 93,17 % en validation croisée (5 blocs), 94,75 % en
@@ -36,11 +36,11 @@ enum class RadarClass : uint8_t {
 
 struct TinyMlResult {
     RadarClass cls = RadarClass::Absent;
-    uint8_t confidence_pct = 0U; // Pureté de la feuille sur le jeu d'entraînement
+    uint8_t confidence_pct = 0U; // Pureté de feuille, ou 0 pour le rejet énergétique v2
     bool valid = false;          // Faux si les énergies des portes sont indisponibles
 };
 
-/// Classe une trame radar à partir de la distance (cm) et des 16 énergies de portes.
+/// Le modèle par défaut utilise la distance (cm). BLINDSTORM_ML_V2 utilise les portes seules.
 TinyMlResult classifyRadarFeatures(uint16_t dist_cm,
                                    const std::array<uint16_t, kLd2420GateCount>& gates) noexcept;
 
