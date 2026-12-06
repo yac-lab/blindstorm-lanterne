@@ -26,6 +26,9 @@ SCENARIOS = (*CLASSES, "auto")
 WINDOW_MS = 3000
 SERIAL_RETRY_SECONDS = 1
 SERIAL_VOICE_INTERVAL = 4
+# Délai minimal entre deux alertes de la famille présence (`static` ↔ `dynamic`)
+# d'une même Sonde tant que la présence confirmée reste active.
+PRESENCE_ALERT_INTERVAL = 15
 ANALYSIS_REPORT_SECONDS = 10
 ASSESSMENT_PUBLISH_SECONDS = 2
 # Reprise d'état d'un nouveau client : au-delà, la dernière télémétrie n'est plus
@@ -40,6 +43,7 @@ SERIAL_CLASS = {
     AlertClass.STRUCTURAL_KNOCK: "structural_knock",
     AlertClass.UNKNOWN: "unknown",
 }
+PRESENCE_FAMILY = frozenset({AlertClass.PRESENCE, AlertClass.VITAL_SIGN})
 
 
 class Station:
@@ -226,8 +230,41 @@ def serial_data(frame: AlertFrameV2) -> dict:
     }
 
 
+class SerialAlertGate:
+    """Une alerte par classe confirmée, réarmée au retour au calme.
+
+    Anti-rafale : tant qu'une présence confirmée est active pour une Sonde, une
+    bascule `static` ↔ `dynamic` met à jour la classe courante sans nouvelle
+    alerte avant `PRESENCE_ALERT_INTERVAL` secondes. Une frappe structurelle
+    reste toujours prioritaire et immédiate."""
+
+    def __init__(self) -> None:
+        self.confirmed: dict[int, AlertClass] = {}
+        self.last_presence_alert: dict[int, float] = {}
+
+    def update(self, frame: AlertFrameV2, now: float) -> bool:
+        node = frame.node_id
+        if frame.tinyml_state == AlertState.IDLE:
+            self.confirmed.pop(node, None)
+            return False
+        if frame.tinyml_state != AlertState.CONFIRMED:
+            return False
+        previous = self.confirmed.get(node)
+        current = frame.tinyml_class
+        self.confirmed[node] = current
+        if previous == current:
+            return False
+        if current in PRESENCE_FAMILY:
+            if (previous in PRESENCE_FAMILY
+                    and now - self.last_presence_alert.get(node, float("-inf"))
+                    < PRESENCE_ALERT_INTERVAL):
+                return False
+            self.last_presence_alert[node] = now
+        return True
+
+
 async def read_serial(station: Station, port: str, baud: int) -> None:
-    confirmed_classes: dict[int, AlertClass] = {}
+    gate = SerialAlertGate()
     while True:
         try:
             with serial.Serial(port, baudrate=baud, timeout=0.2) as connection:
@@ -238,12 +275,7 @@ async def read_serial(station: Station, port: str, baud: int) -> None:
                     size = min(connection.in_waiting or 1, 4096)
                     chunk = await asyncio.to_thread(connection.read, size)
                     for frame in stream.feed(chunk):
-                        alert = False
-                        if frame.tinyml_state == AlertState.IDLE:
-                            confirmed_classes.pop(frame.node_id, None)
-                        elif frame.tinyml_state == AlertState.CONFIRMED:
-                            alert = confirmed_classes.get(frame.node_id) != frame.tinyml_class
-                            confirmed_classes[frame.node_id] = frame.tinyml_class
+                        alert = gate.update(frame, time.monotonic())
                         data = serial_data(frame)
                         station.sample(data, alert=alert)
                         station.observe(frame, data)

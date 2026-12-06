@@ -209,18 +209,20 @@ void main() {
       await tester.pumpWidget(host(feed));
       expect(find.text('STATION · SÉRIE'), findsOneWidget);
       expect(find.text('RF · 2 appareils BLE'), findsOneWidget);
-      expect(find.text('Distance reçue · 2,40 m'), findsOneWidget);
+      expect(find.text('Écho brut · non confirmé · 2,40 m'), findsOneWidget);
+      expect(find.text('En attente d’une alerte confirmée'), findsOneWidget);
+      expect(find.byIcon(Icons.play_circle_outline), findsNothing);
       feed.publish(sample(shock: 120));
       await tester.pump();
       feed.publish(sample(flags: 4));
       await tester.pump();
       expect(find.text('RADAR SANS SIGNAL'), findsOneWidget);
-      expect(find.text('Distance reçue · 2,40 m'), findsNothing);
+      expect(find.text('Écho brut · non confirmé · 2,40 m'), findsNothing);
       expect(find.text('Zone calme'), findsNothing);
       feed.publish(sample(distance: 800));
       await tester.pump();
       expect(
-        find.text('Distance reçue · 8,00 m · hors échelle'),
+        find.text('Écho brut · non confirmé · 8,00 m · hors échelle'),
         findsOneWidget,
       );
       feed.publish(null);
@@ -330,6 +332,9 @@ void main() {
     expect(of(sample(distance: null)), (true, false, false));
     expect(of(sample(distance: 800)), (true, true, false));
     expect(of(sample(flags: 4)), (false, false, false));
+    expect(of(sample(distance: 0)), (true, false, false), reason: 'artefact');
+    expect(ScopeLayers.of(sample()).rawEcho, isTrue, reason: 'zone calme');
+    expect(ScopeLayers.of(sample(state: 'confirmed')).rawEcho, isFalse);
     expect(of(null), (false, false, false));
     expect(decimal(2.4, 2), '2,40');
   });
@@ -353,7 +358,7 @@ void main() {
     expect(find.text('ANALYSE TEMPORELLE · 30 S · STATION'), findsOneWidget);
     expect(find.text('Régulières · ~3,0 s'), findsOneWidget);
     expect(find.text('Rapprochement · −12,0 cm/s'), findsOneWidget);
-    expect(find.text('64 % du temps'), findsOneWidget);
+    expect(find.text('64 % du temps'), findsOneWidget);
     expect(find.byType(GateProfile), findsNothing);
     feed.assessment = Assessment(
       assessmentData(

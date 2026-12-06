@@ -104,6 +104,50 @@ void main() {
     );
 
     testWidgets(
+      'Station coupée, son actif : le repli Démo ne lit aucune alerte fictive',
+      (tester) async {
+        final h = Harness();
+        await tester.runAsync(h.feed.start);
+        await h.connectSerial(tester);
+        await h.feed.enableSound(replay: false);
+
+        // Coupure Station : repli visuel sur le rejeu Démo (absent → statique).
+        unawaited(h.socket.incoming.close());
+        await tester.pump();
+        expect(h.feed.stationActive, isFalse);
+        expect(h.feed.stationSelected, isTrue);
+        for (var i = 0; i < 25; i++) {
+          await tester.pump(const Duration(seconds: 1));
+          // Reconnexions successives sans réponse de la Station.
+          for (final socket in h.sockets) {
+            if (!socket.closed) unawaited(socket.incoming.close());
+          }
+        }
+        expect(h.feed.voice, isNotNull, reason: 'annonce Démo affichée');
+        expect(h.feed.alerts, isNotEmpty);
+        expect(h.player.played, isEmpty, reason: 'aucun play() automatique');
+
+        // Activer le son pendant le repli ne relit pas l’alerte fictive.
+        h.feed.disableSound();
+        await h.feed.enableSound();
+        expect(h.player.played, isEmpty);
+
+        // Seule la réécoute manuelle peut la jouer.
+        await h.feed.playVoice();
+        expect(h.player.played, hasLength(1));
+
+        // Passage volontaire en Démo : lecture automatique rétablie.
+        h.feed.useDemo();
+        h.player.finish();
+        for (var i = 0; i < 25 && h.player.played.length < 2; i++) {
+          await tester.pump(const Duration(seconds: 1));
+        }
+        expect(h.player.played, hasLength(2));
+        h.feed.dispose();
+      },
+    );
+
+    testWidgets(
       'Une annonce reçue son coupé reste éligible à sa première lecture',
       (tester) async {
         final h = Harness();

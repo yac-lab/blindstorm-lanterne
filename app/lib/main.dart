@@ -257,10 +257,16 @@ class _ConsoleState extends State<Console> {
                         ? 'Distance périmée · aucune trame depuis ${link.age!.inSeconds} s'
                         : lost
                         ? 'Distance indisponible'
-                        : distance == null
-                        ? 'Distance non reçue'
-                        : 'Distance reçue · ${decimal(distance / 100, 2)} m${distance > ScopeLayers.rangeCm ? ' · hors échelle' : ''}',
-                    style: TextStyle(color: lost || stale ? amber : ink),
+                        : distance == null || distance == 0
+                        ? 'Aucune cible radar · distance non mesurée'
+                        : '${reading?.state == 'idle' ? 'Écho brut · non confirmé' : 'Distance reçue'} · ${decimal(distance / 100, 2)} m${distance > ScopeLayers.rangeCm ? ' · hors échelle' : ''}',
+                    style: TextStyle(
+                      color: lost || stale
+                          ? amber
+                          : distance != null && reading?.state == 'idle'
+                          ? muted
+                          : ink,
+                    ),
                   ),
                   if (reading?.piezoShock case final piezo?)
                     Text(
@@ -333,7 +339,7 @@ class _ConsoleState extends State<Console> {
       children: [
         const Text('Ondes', style: TextStyle(color: muted, fontSize: 12)),
         item('Veille · vibration faible', emerald),
-        item('Suspect · vibration forte', amber),
+        item('Suspect · présence ou vibration forte', amber),
         item('Alerte confirmée', alertRed),
       ],
     );
@@ -425,7 +431,7 @@ class _ConsoleState extends State<Console> {
           const SizedBox(height: 20),
           Metric(
             'Confiance du classifieur',
-            reading == null ? '—' : '${reading.confidence} %',
+            reading == null ? '—' : '${reading.confidence} %',
           ),
           const SizedBox(height: 10),
           ExcludeSemantics(
@@ -480,7 +486,7 @@ class _ConsoleState extends State<Console> {
           Semantics(
             liveRegion: true,
             child: Text(
-              voice?.text ?? 'Aucune annonce reçue.',
+              voice?.text ?? 'En attente d’une alerte confirmée',
               style: TextStyle(
                 color: voice == null || active
                     ? color
@@ -490,29 +496,37 @@ class _ConsoleState extends State<Console> {
               ),
             ),
           ),
-          const SizedBox(height: 12),
-          Text(
-            voice == null || active
-                ? 'Dernière annonce reçue · indépendante de l’état courant'
-                : 'Annonce précédente · la situation actuelle n’est plus en alerte',
-            style: const TextStyle(color: muted, fontSize: 12),
-          ),
-          const SizedBox(height: 12),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton.icon(
-              // Réécouter son coupé est un geste explicite : il réactive le son.
-              onPressed: voice?.hasAudio != true
-                  ? null
-                  : sound
-                  ? feed.playVoice
-                  : feed.enableSound,
-              icon: const Icon(Icons.play_circle_outline, size: 18),
-              label: Text(
-                sound ? 'Réécouter l’annonce' : 'Réactiver le son et réécouter',
+          if (voice != null) ...[
+            const SizedBox(height: 12),
+            Text(
+              active
+                  ? 'Dernière annonce reçue · indépendante de l’état courant'
+                  : 'Annonce précédente · la situation actuelle n’est plus en alerte',
+              style: const TextStyle(color: muted, fontSize: 12),
+            ),
+            const SizedBox(height: 12),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                // Réécouter son coupé est un geste explicite : il réactive le
+                // son puis relit l’annonce, même en repli Démo.
+                onPressed: !voice.hasAudio
+                    ? null
+                    : sound
+                    ? feed.playVoice
+                    : () async {
+                        await feed.enableSound(replay: false);
+                        await feed.playVoice();
+                      },
+                icon: const Icon(Icons.play_circle_outline, size: 18),
+                label: Text(
+                  sound
+                      ? 'Réécouter l’annonce'
+                      : 'Réactiver le son et réécouter',
+                ),
               ),
             ),
-          ),
+          ],
           if (!sound)
             const Text(
               'Son coupé · aucune lecture automatique',
@@ -762,7 +776,7 @@ class _ConsoleState extends State<Console> {
             ),
             Metric(
               'Trames manquantes · seq',
-              link.lossPct == null ? '—' : '${decimal(link.lossPct!, 1)} %',
+              link.lossPct == null ? '—' : '${decimal(link.lossPct!, 1)} %',
             ),
           ],
         ),
@@ -792,7 +806,7 @@ class _ConsoleState extends State<Console> {
           alignment: WrapAlignment.spaceBetween,
           children: [
             Text(
-              '${detection(entry.reading).$1} · ${entry.reading.confidence} %',
+              '${detection(entry.reading).$1} · ${entry.reading.confidence} %',
               style: TextStyle(color: detection(entry.reading).$2),
             ),
             Text(

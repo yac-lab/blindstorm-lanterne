@@ -17,7 +17,7 @@ from websockets.asyncio.server import serve
 
 from analysis import SessionAnalyzer
 from alert_frame import AlertClass, AlertFrameV2, AlertState, decode_alert_frame, encode_alert_frame
-from main import Station, read_serial, serial_data
+from main import SerialAlertGate, Station, read_serial, serial_data
 from test_alert_frame import FRAME, GOLDEN
 from train_model import STATION_DIR
 from voice_service import VoiceService
@@ -233,6 +233,30 @@ class StationTests(unittest.IsolatedAsyncioTestCase):
             finally:
                 task.cancel()
                 await asyncio.gather(task, return_exceptions=True)
+
+    def test_serial_presence_flapping_does_not_burst_alerts(self):
+        gate = SerialAlertGate()
+        static = replace(FRAME, tinyml_state=AlertState.CONFIRMED, tinyml_class=AlertClass.VITAL_SIGN)
+        dynamic = replace(static, tinyml_class=AlertClass.PRESENCE)
+        knock = replace(static, tinyml_class=AlertClass.STRUCTURAL_KNOCK)
+        idle = replace(static, tinyml_state=AlertState.IDLE)
+        other = replace(dynamic, node_id=static.node_id + 1)
+        # 4 min d'oscillation static ↔ dynamic toutes les 2 s, sans état calme.
+        alerts = [gate.update(static if i % 2 == 0 else dynamic, i * 2.0) for i in range(120)]
+        self.assertEqual(sum(alerts), 15, "première alerte puis au plus une par 15 s")
+        times = [i * 2.0 for i, alert in enumerate(alerts) if alert]
+        self.assertTrue(all(b - a >= 15 for a, b in zip(times, times[1:])))
+        self.assertEqual(gate.confirmed[static.node_id], AlertClass.PRESENCE,
+                         "classe courante tenue à jour sans alerte")
+        # Frappe piézo : toujours immédiate, même en plein délai de présence.
+        self.assertTrue(gate.update(knock, 241.0))
+        # Une autre Sonde n'est pas retenue par le délai de la première.
+        self.assertTrue(gate.update(other, 241.5))
+        # Retour au calme : la présence suivante est réarmée aussitôt.
+        gate.update(idle, 242.0)
+        self.assertTrue(gate.update(static, 243.0))
+        self.assertFalse(gate.update(dynamic, 244.0))
+        self.assertTrue(gate.update(static, 259.0))
 
     async def test_serial_voice_cooldown_and_exception_fallback(self):
         station = Station("serial", None)

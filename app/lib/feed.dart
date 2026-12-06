@@ -676,7 +676,9 @@ class BlindStormFeed extends ChangeNotifier {
         if (sample['voice'] != null) {
           final id = ++_nextId;
           _addAlert(id, current, _clock());
-          _announce(id, current);
+          // Repli visuel d’une Station perdue : alertes fictives jamais lues
+          // automatiquement (seul « Réécouter » peut les jouer).
+          _announce(id, current, autoplay: !stationSelected);
         }
         sampleIndex++;
         var delayMs = 105;
@@ -706,7 +708,12 @@ class BlindStormFeed extends ChangeNotifier {
 
   /// Annonce locale d’une alerte (Démo ou Sonde USB) : texte créole des
   /// captures et MP3 embarqué de la classe.
-  void _announce(int id, Reading current, {bool throttle = false}) {
+  void _announce(
+    int id,
+    Reading current, {
+    bool throttle = false,
+    bool autoplay = true,
+  }) {
     final texts = _captures?['alert_text'];
     if (texts is! Map<String, dynamic>) return;
     final now = _clock();
@@ -726,10 +733,14 @@ class BlindStormFeed extends ChangeNotifier {
         'alert_id': id,
         'text': text,
       }, asset: _assets.contains(asset) ? asset : null),
+      autoplay: autoplay,
     );
   }
 
-  void _setVoice(VoiceAlert announcement) {
+  /// Station choisie mais injoignable : le rejeu Démo n’est qu’un repli visuel.
+  bool get _demoFallback => stationSelected && !stationActive;
+
+  void _setVoice(VoiceAlert announcement, {bool autoplay = true}) {
     voice = announcement;
     for (final entry in alerts) {
       if (entry.id == announcement.id) {
@@ -737,7 +748,7 @@ class BlindStormFeed extends ChangeNotifier {
         break;
       }
     }
-    if (!soundEnabled) return;
+    if (!soundEnabled || !autoplay) return;
     final signature = announcement._stationSignature(_stationUri);
     // La Station rejoue l’enveloppe originale, avec son horodatage inchangé.
     if (signature != null && signature == _lastPlayedStationVoice) return;
@@ -792,7 +803,7 @@ class BlindStormFeed extends ChangeNotifier {
     soundEnabled = true;
     soundMessage = null;
     notifyListeners();
-    if (replay) await playVoice();
+    if (replay && !_demoFallback) await playVoice();
   }
 
   /// Coupe le son : la lecture s’arrête, la file d’annonces est vidée et rien

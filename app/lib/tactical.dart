@@ -126,15 +126,19 @@ class ScopeLayers {
     required this.ripples,
     required this.sweep,
     required this.arc,
+    required this.rawEcho,
   });
 
   factory ScopeLayers.of(Reading? reading) {
     final signal = reading != null && !reading.radarLost;
     final distance = signal ? reading.distance : null;
+    // 0 cm : artefact de démarrage du LD2420, jamais tracé comme une cible.
+    final arc = distance != null && distance > 0 && distance <= rangeCm;
     return ScopeLayers._(
       ripples: signal,
-      sweep: distance != null,
-      arc: distance != null && distance >= 0 && distance <= rangeCm,
+      sweep: distance != null && distance > 0,
+      arc: arc,
+      rawEcho: arc && reading!.state == 'idle',
     );
   }
 
@@ -149,6 +153,9 @@ class ScopeLayers {
 
   /// Arc d’équidistance complet : distance reçue dans l’échelle 0–6 m.
   final bool arc;
+
+  /// Zone calme avec distance brute : arc atténué, écho non confirmé.
+  final bool rawEcho;
 }
 
 /// Surveillance de la liaison Série, calculée côté interface sans toucher au
@@ -293,7 +300,7 @@ class _LiveBadgeState extends State<LiveBadge>
     final dot = !live ? muted : (stale ? amber : emerald);
     final lossText = loss == null
         ? ''
-        : ' · pertes ${loss.toStringAsFixed(0)} %';
+        : ' · pertes ${loss.toStringAsFixed(0)} %';
     final status = !live
         ? null
         : age == null
@@ -303,7 +310,7 @@ class _LiveBadgeState extends State<LiveBadge>
       label: status == null
           ? widget.label
           : '${widget.label}, ${stale ? 'aucune trame récente' : 'connectée'}, dernière trame il y a ${age?.inSeconds ?? '—'} secondes'
-                '${loss == null ? '' : ', ${loss.toStringAsFixed(0)} % de trames manquantes'}',
+                '${loss == null ? '' : ', ${loss.toStringAsFixed(0)} % de trames manquantes'}',
       excludeSemantics: true,
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
@@ -977,23 +984,28 @@ class _RadarPainter extends CustomPainter {
       final ring = Rect.fromCircle(center: origin, radius: reach);
       final phase = animated ? ripple.value * .96 + .04 : 1.0;
       final impact = math.max(0.0, 1 - (phase * radius - reach).abs() / 28);
+      // Écho brut en zone calme : arc atténué, sans halo d’impact.
+      final dim = layers.rawEcho;
+      final arcTone = dim ? muted : tone;
+      if (!dim) {
+        canvas.drawArc(
+          ring,
+          math.pi,
+          math.pi,
+          false,
+          stroke
+            ..color = tone.withValues(alpha: .25 + impact * .2)
+            ..strokeWidth = 7 + impact * 5,
+        );
+      }
       canvas.drawArc(
         ring,
         math.pi,
         math.pi,
         false,
         stroke
-          ..color = tone.withValues(alpha: .25 + impact * .2)
-          ..strokeWidth = 7 + impact * 5,
-      );
-      canvas.drawArc(
-        ring,
-        math.pi,
-        math.pi,
-        false,
-        stroke
-          ..color = tone
-          ..strokeWidth = 2,
+          ..color = arcTone.withValues(alpha: dim ? .45 : 1)
+          ..strokeWidth = dim ? 1.5 : 2,
       );
       final tag = Offset(origin.dx, origin.dy - reach - 14);
       canvas.drawRRect(
@@ -1003,7 +1015,7 @@ class _RadarPainter extends CustomPainter {
         ),
         fill..color = panel,
       );
-      resources.label(canvas, distanceLabel!, tag, tone, 12);
+      resources.label(canvas, distanceLabel!, tag, arcTone, 12);
     }
     canvas.drawCircle(origin, 3, fill..color = cyan);
     if (!layers.arc) {
@@ -1034,6 +1046,7 @@ class _RadarPainter extends CustomPainter {
   @override
   bool shouldRepaint(_RadarPainter oldDelegate) =>
       distance != oldDelegate.distance ||
+      layers.rawEcho != oldDelegate.layers.rawEcho ||
       lost != oldDelegate.lost ||
       waiting != oldDelegate.waiting ||
       tone != oldDelegate.tone ||
@@ -1226,12 +1239,12 @@ class AssessmentSummary extends StatelessWidget {
                 distance,
                 trend == null || slope == null ? muted : ink,
               ),
-              row('Présence confirmée', '${a.confirmedPct} % du temps', ink),
+              row('Présence confirmée', '${a.confirmedPct} % du temps', ink),
             ],
           ),
           Text(
-            'Sonde en mouvement ${a.imuMovingPct} % · trames manquantes '
-            '${decimal(a.lossPct, 1)} %',
+            'Sonde en mouvement ${a.imuMovingPct} % · trames manquantes '
+            '${decimal(a.lossPct, 1)} %',
             style: const TextStyle(color: muted, fontSize: 11),
           ),
         ],
