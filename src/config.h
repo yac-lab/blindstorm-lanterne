@@ -24,6 +24,16 @@ static_assert((BS_NODE_ROLE == BS_ROLE_PROBE) || (BS_NODE_ROLE == BS_ROLE_GATEWA
 static_assert(BS_DIAG_TEXT == 0 || (BS_DIAG_TEXT == 1 && BS_NODE_ROLE == BS_ROLE_PROBE),
               "BS_DIAG_TEXT=1 requires the probe role");
 
+// Nous recopions les octets bruts du LD2420 sur l'USB avec l'environnement probe_rawradar.
+#ifndef BS_RADAR_RAW_USB
+#define BS_RADAR_RAW_USB 0
+#endif
+
+static_assert(BS_RADAR_RAW_USB == 0 || (BS_RADAR_RAW_USB == 1 && BS_NODE_ROLE == BS_ROLE_PROBE),
+              "BS_RADAR_RAW_USB=1 requires the probe role");
+static_assert(!(BS_RADAR_RAW_USB && BS_DIAG_TEXT),
+              "BS_RADAR_RAW_USB and BS_DIAG_TEXT both claim the USB port");
+
 // ============================================================================
 // 2. Hardware feature flags (0 = disabled, 1 = enabled)
 // ============================================================================
@@ -75,6 +85,9 @@ static_assert(BS_DIAG_TEXT == 0 || (BS_DIAG_TEXT == 1 && BS_NODE_ROLE == BS_ROLE
 #define BS_FEAT_VBAT_ADC 0
 #endif
 #endif
+
+static_assert(BS_RADAR_RAW_USB == 0 || BS_FEAT_RADAR_LD2420 == 1,
+              "BS_RADAR_RAW_USB=1 requires BS_FEAT_RADAR_LD2420=1");
 
 // Post-hackathon roadmap (v2): disabled.
 #ifndef BS_FEAT_TOF_VL53L1X

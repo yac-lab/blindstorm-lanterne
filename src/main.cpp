@@ -21,12 +21,16 @@
 // Flux USB Serial : uniquement des Trames d'alerte binaires de 24 octets
 // (aucun log texte, pour ne pas corrompre station/main.py --mode serial).
 // Exception : env `probe_diag` (-DBS_DIAG_TEXT=1) = lignes texte de diagnostic, sans binaire.
+// Exception : env `probe_rawradar` (-DBS_RADAR_RAW_USB=1) = octets bruts du LD2420, sans
+// Trame d'alerte (collecte terrain via station/tools/collect_field.py).
 
 namespace {
 
 bs::hal::LoraRadio g_lora;
 #if BS_DIAG_TEXT
 bs::diag::DiagText g_diag;
+#elif BS_RADAR_RAW_USB
+uint32_t g_raw_usb_dropped = 0U; // octets radar jetés (tampon USB plein ou hôte absent)
 #else
 uint32_t g_usb_skipped = 0U; // trames USB non écrites en entier (hôte lent ou absent)
 #endif
@@ -34,6 +38,8 @@ uint32_t g_usb_skipped = 0U; // trames USB non écrites en entier (hôte lent ou
 void mirrorToUsb(const uint8_t* frame) {
 #if BS_DIAG_TEXT
     (void)frame; // flux binaire coupé : la ligne texte occupe le port série
+#elif BS_RADAR_RAW_USB
+    (void)frame; // flux AlertFrame coupé : les octets bruts du LD2420 occupent le port série
 #else
     constexpr size_t kLen = bs::core::kAlertFrameSize;
     if (Serial.availableForWrite() < static_cast<int>(kLen) || Serial.write(frame, kLen) < kLen) {
@@ -57,6 +63,21 @@ uint8_t g_pending[bs::core::kAlertFrameSize];
 uint32_t g_pending_ms = 0U;
 uint32_t g_lora_expired = 0U;
 bool g_has_pending = false;
+
+#if BS_RADAR_RAW_USB
+// Recopie telle quelle d'un bloc lu sur Serial1, sans jamais bloquer : si le tampon
+// USB n'a pas la place, le bloc entier est jeté et compté (le décodeur hôte se resynchronise).
+void mirrorRadarRawToUsb(const uint8_t* data, size_t len) {
+    if (Serial.availableForWrite() < static_cast<int>(len)) {
+        g_raw_usb_dropped += static_cast<uint32_t>(len);
+        return;
+    }
+    const size_t written = Serial.write(data, len);
+    if (written < len) {
+        g_raw_usb_dropped += static_cast<uint32_t>(len - written);
+    }
+}
+#endif
 
 void serviceLora(uint32_t now_ms) {
     if (!g_has_pending) {
@@ -88,6 +109,9 @@ void probeLoop(uint32_t now_ms) {
     uint8_t rx[64];
     const size_t n = g_radar.read(rx, sizeof(rx));
     if (n > 0U) {
+#if BS_RADAR_RAW_USB
+        mirrorRadarRawToUsb(rx, n); // avant le parseur : octets strictement inchangés
+#endif
         (void)g_engine.feedRadarBytes(rx, n, now_ms);
 #if BS_DIAG_TEXT
         g_diag.noteRadarBytes(n);
