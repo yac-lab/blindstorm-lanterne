@@ -34,4 +34,5 @@
 - Synthèse tactique asynchrone hors ligne via `Qwen2.5-0.5B` (`Ollama` local).
 - **Flux télémétrique** `USB-OTG` à `10 Hz` de la **Sonde** vers le téléphone, et intégration de l'APK `armeabi-v7a` (`Vue Sonde`) dans l'application principale.
 - Synthèse vocale par le système d'exploitation en dernier repli.
+- Corpus terrain via l'environnement firmware `probe_rawradar` (branche `feat/probe-rawradar`, prêt, non intégré) : trames brutes `LD2420` en mode énergie (`~9,5 Hz`) recopiées sur l'USB de la **Sonde** pour corriger le biais de champ proche du corpus de banc (absence capturée seulement entre `105` et `157 cm`), puis ré-entraînement.
 - **Relevé spatial** 3D manuel via `VL53L1X` (`BS_FEAT_TOF_VL53L1X = 0`), préamplification analogique active via `LMC6482AIN` (`BS_FEAT_OPAMP_LMC6482 = 0`), et batterie `LiPo 3000 mAh` (`BS_FEAT_VBAT_ADC = 0`) en boîtier IP65.

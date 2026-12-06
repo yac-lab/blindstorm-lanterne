@@ -1,4 +1,4 @@
-param(
+﻿param(
     [ValidateSet("all", "firmware", "station", "app")]
     [string]$Scope = "all",
     [switch]$BuildWeb
