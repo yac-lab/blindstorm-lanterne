@@ -101,6 +101,19 @@ class FakeProbeLink extends ProbeLink {
     isOpen = false;
   }
 
+  /// Octets écrits vers la Sonde (commandes `MSG:`), un élément par écriture.
+  final written = <Uint8List>[];
+
+  /// Erreur levée à l’écriture (câble arraché pendant l’envoi…).
+  Object? writeError;
+
+  @override
+  Future<void> write(Uint8List bytes) async {
+    if (!isOpen) throw StateError('Port USB fermé');
+    if (writeError case final error?) throw error;
+    written.add(bytes);
+  }
+
   void deliver(List<int> bytes) => onBytes?.call(Uint8List.fromList(bytes));
 
   /// Débranchement : fermeture subie puis événement Android.

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'feed.dart';
+import 'operator_panel.dart';
 import 'platform/probe_link.dart';
 import 'tactical.dart';
 
@@ -113,6 +114,18 @@ class _ConsoleState extends State<Console> {
                         _decision(),
                         const SizedBox(height: 16),
                         _voiceBanner(),
+                      ],
+                      // Messagerie tactique LoRa : saisie côté Sonde (USB-OTG),
+                      // réception côté QG (Station en Série). Absente en Démo.
+                      if (feed.probeSelected) ...[
+                        const SizedBox(height: 16),
+                        OperatorComposer(feed: feed),
+                      ],
+                      if (feed.stationActive &&
+                          (feed.serialMode ||
+                              feed.operatorMessages.isNotEmpty)) ...[
+                        const SizedBox(height: 16),
+                        FieldMessagesPanel(messages: feed.operatorMessages),
                       ],
                       const SizedBox(height: 16),
                       _advanced(),

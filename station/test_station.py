@@ -17,7 +17,11 @@ from websockets.asyncio.server import serve
 
 from analysis import SessionAnalyzer
 from alert_frame import AlertClass, AlertFrameV2, AlertState, decode_alert_frame, encode_alert_frame
-from main import SerialAlertGate, Station, read_serial, serial_data
+from main import RESUME_OPERATOR_MESSAGES, SerialAlertGate, Station, read_serial, serial_data
+from tactical_msg import (
+    GatewayStream, MessageDeduplicator, TacticalMessage, decode_tactical_msg,
+    decode_tactical_relay, encode_tactical_msg, encode_tactical_relay,
+)
 from test_alert_frame import FRAME, GOLDEN
 from train_model import STATION_DIR
 from voice_service import VoiceService
@@ -29,6 +33,72 @@ EXPECTED_ALERT_TEXT = {
     "structural_knock": "Alèt! Siyal plizyè frap detekte nan estrikti a. Verifye zòn nan touswit.",
     "unknown": "Atansyon! Nou resevwa yon siyal alèt sou stasyon an. Verifye ekran w.",
 }
+
+
+# Vecteur de référence partagé avec test/native/test_tactical_msg.cpp :
+# « Victime localisée », Sonde 7, msg_seq 42.
+TACTICAL_GOLDEN = bytes.fromhex(
+    "fe4d072a12" + "Victime localisée".encode().hex() + "298b")
+
+
+def relay(text: str, *, node: int = 7, seq: int = 42, rssi: int = -97, snr_qdb: int = -22) -> bytes:
+    return encode_tactical_relay(encode_tactical_msg(node, seq, text.encode()), rssi, snr_qdb)
+
+
+class TacticalMessageTests(unittest.TestCase):
+    def test_golden_frame_matches_firmware(self):
+        self.assertEqual(encode_tactical_msg(7, 42, "Victime localisée".encode()), TACTICAL_GOLDEN)
+        message = decode_tactical_msg(TACTICAL_GOLDEN)
+        self.assertEqual(message, TacticalMessage(7, 42, "Victime localisée"))
+        self.assertEqual(len(TACTICAL_GOLDEN), 25)
+
+    def test_relay_carries_rssi_and_snr(self):
+        raw = relay("Besoin médical")
+        self.assertEqual(raw[:5], bytes.fromhex("fe529fffea"))
+        self.assertEqual(decode_tactical_relay(raw),
+                         TacticalMessage(7, 42, "Besoin médical", rssi_dbm=-97, snr_db=-5.5))
+
+    def test_invalid_crc_magic_and_text_are_rejected(self):
+        for index in (3, 6, len(TACTICAL_GOLDEN) - 1):
+            with self.subTest(index=index):
+                corrupted = bytearray(TACTICAL_GOLDEN)
+                corrupted[index] ^= 0x01
+                with self.assertRaises(ValueError):
+                    decode_tactical_msg(corrupted)
+        with self.assertRaises(ValueError):
+            decode_tactical_relay(b"\xfe\x4d" + relay("Zone sécurisée")[2:])
+        for text in (b"", b"x" * 49, b"\xfe", b"a\nb", b"\xc3"):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                encode_tactical_msg(7, 1, text)
+
+    def test_gateway_stream_mixes_alert_frames_and_messages(self):
+        alert = encode_alert_frame(FRAME)
+        # 17 octets de texte : trame LoRa de 24 octets, comme une Trame d'alerte.
+        seventeen = relay("Accès bloqué N2", seq=43)
+        self.assertEqual(len(seventeen) - 5, 24)
+        corrupted = bytearray(relay("Zone sécurisée", seq=44))
+        corrupted[-3] ^= 0x01
+        payload = (b"\x00\xfe" + alert + relay("Victime localisée") + bytes(corrupted)
+                   + alert + seventeen + b"\x02\x01" + alert)
+        expected = [FRAME, TacticalMessage(7, 42, "Victime localisée", -97, -5.5), FRAME,
+                    TacticalMessage(7, 43, "Accès bloqué N2", -97, -5.5), FRAME]
+        for size in (1, 7, len(payload)):
+            with self.subTest(chunk=size):
+                stream = GatewayStream()
+                items = []
+                for start in range(0, len(payload), size):
+                    items.extend(stream.feed(payload[start:start + size]))
+                self.assertEqual(items, expected)
+
+    def test_deduplicates_lora_repetition_within_five_seconds(self):
+        dedup = MessageDeduplicator(5)
+        message = TacticalMessage(7, 42, "Victime localisée")
+        self.assertTrue(dedup.accept(message, 100.0))
+        self.assertFalse(dedup.accept(message, 100.4))      # répétition LoRa
+        self.assertFalse(dedup.accept(message, 104.9))
+        self.assertTrue(dedup.accept(TacticalMessage(7, 43, "Besoin médical"), 101.0))
+        self.assertTrue(dedup.accept(TacticalMessage(8, 42, "Victime localisée"), 101.0))
+        self.assertTrue(dedup.accept(message, 105.0))       # fenêtre écoulée
 
 
 class StationTests(unittest.IsolatedAsyncioTestCase):
@@ -191,6 +261,53 @@ class StationTests(unittest.IsolatedAsyncioTestCase):
                     events = [json.loads(await socket.recv()) for _ in range(4)]
                     self.assertEqual([event["type"] for event in events],
                                      ["status", "alert", "voice", "assessment"])
+
+    async def test_serial_operator_message_deduplicated_and_broadcast(self):
+        station = Station("serial", None)
+        alert = encode_alert_frame(replace(FRAME, tinyml_state=AlertState.IDLE))
+        payload = alert + relay("Victime localisée") + relay("Victime localisée") + alert
+        events = asyncio.Queue()
+        with serial.serial_for_url("loop://", timeout=0.2) as connection, \
+                patch("main.serial.Serial", return_value=connection), \
+                patch.object(station, "publish", side_effect=lambda kind, data: events.put_nowait((kind, data))):
+            connection.write(payload)
+            task = asyncio.create_task(read_serial(station, "COM5", 115200))
+            try:
+                async with asyncio.timeout(3):
+                    received = [await events.get() for _ in range(4)]
+                self.assertEqual([kind for kind, _ in received],
+                                 ["status", "telemetry", "operator_message", "telemetry"])
+                data = received[2][1]
+                self.assertEqual({key: data[key] for key in ("node_id", "msg_seq", "text", "rssi", "snr")},
+                                 {"node_id": 7, "msg_seq": 42, "text": "Victime localisée",
+                                  "rssi": -97, "snr": -5.5})
+                self.assertIsInstance(data["timestamp_ms"], int)
+                with self.assertRaises(TimeoutError):
+                    async with asyncio.timeout(0.3):
+                        await events.get()
+            finally:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+
+    async def test_new_client_resumes_last_operator_messages(self):
+        station = Station("serial", None)
+        for seq in range(RESUME_OPERATOR_MESSAGES + 5):
+            self.assertTrue(station.operator_message(TacticalMessage(7, seq, f"Message {seq}", -90, 6.25),
+                                                     now=float(seq)))
+        self.assertFalse(station.operator_message(TacticalMessage(7, 24, "Message 24"), now=24.5))
+        async with serve(station.handle, "127.0.0.1", 0) as server:
+            port = server.sockets[0].getsockname()[1]
+            async with connect(f"ws://127.0.0.1:{port}") as socket, asyncio.timeout(5):
+                events = [json.loads(await socket.recv()) for _ in range(1 + RESUME_OPERATOR_MESSAGES)]
+                self.assertEqual(events[0]["type"], "status")
+                self.assertEqual({event["type"] for event in events[1:]}, {"operator_message"})
+                self.assertEqual([event["data"]["msg_seq"] for event in events[1:]], list(range(5, 25)))
+                self.assertEqual(events[-1]["data"]["text"], "Message 24")
+                self.assertEqual((events[-1]["data"]["rssi"], events[-1]["data"]["snr"]), (-90, 6.25))
+                # Abonné au direct ensuite, sans doublon.
+                station.operator_message(TacticalMessage(7, 99, "Zone sécurisée"), now=40.0)
+                live = json.loads(await socket.recv())
+                self.assertEqual((live["type"], live["data"]["text"]), ("operator_message", "Zone sécurisée"))
 
     async def test_first_client_without_history_receives_status_only(self):
         station = Station("serial", None)

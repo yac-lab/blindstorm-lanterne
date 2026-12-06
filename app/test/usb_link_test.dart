@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:blindstorm/feed.dart';
 import 'package:blindstorm/main.dart';
+import 'package:blindstorm/operator_message.dart';
 import 'package:blindstorm/platform/probe_link_usb.dart';
 import 'package:blindstorm/tactical.dart';
 import 'package:flutter/material.dart';
@@ -160,6 +162,33 @@ void main() {
       // L’annulation d’un EventChannel se termine hors du temps simulé.
       await tester.runAsync(link.close);
       expect(channels.methods.last, 'close');
+    },
+    variant: android,
+  );
+
+  testWidgets(
+    'UsbProbeLink : écriture MSG: sur le canal natif, refusée port fermé',
+    (tester) async {
+      final channels = UsbChannels(tester);
+      final link = UsbProbeLink();
+      addTearDown(link.dispose);
+      await expectLater(
+        link.write(operatorCommand('Victime localisée')),
+        throwsStateError,
+      );
+      await link.open((await link.devices()).single);
+      await link.write(operatorCommand('Victime localisée'));
+      final write = channels.calls.last;
+      expect(write.method, 'write');
+      final data = (write.arguments as Map)['data'] as Uint8List;
+      expect(utf8.decode(data), 'MSG:Victime localisée\n');
+      expect(data.last, 0x0a);
+      await tester.runAsync(link.close);
+      await expectLater(
+        link.write(operatorCommand('Zone sécurisée')),
+        throwsStateError,
+      );
+      expect(channels.methods.where((m) => m == 'write'), hasLength(1));
     },
     variant: android,
   );

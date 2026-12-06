@@ -121,6 +121,13 @@ class UsbProbeLink extends ProbeLink {
   Future<void> close() => _release();
 
   @override
+  Future<void> write(Uint8List bytes) async {
+    final port = _port;
+    if (port == null) throw StateError('Port USB fermé');
+    await port.write(bytes);
+  }
+
+  @override
   void dispose() {
     onBytes = null;
     onClosed = null;

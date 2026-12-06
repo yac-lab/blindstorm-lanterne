@@ -116,7 +116,8 @@ HalStatus LoraRadio::begin() noexcept {
 }
 
 bool LoraRadio::send(const uint8_t* data, size_t len, uint32_t now_ms) noexcept {
-    if (!ready_ || tx_busy_ || data == nullptr || len == 0U || len > bs::hw::kLoraMaxPayloadBytes) {
+    if (!ready_ || tx_busy_ || data == nullptr || len == 0U ||
+        len > bs::hw::kLoraRadioMaxPayloadBytes) {
         return false;
     }
     if (!waitBusyLow()) {
@@ -185,7 +186,8 @@ bool LoraRadio::startListening() noexcept {
     return listening_;
 }
 
-bool LoraRadio::receive(uint8_t* out, size_t cap, size_t& len, int16_t& rssi_dbm) noexcept {
+bool LoraRadio::receive(uint8_t* out, size_t cap, size_t& len, int16_t& rssi_dbm,
+                        int8_t& snr_qdb) noexcept {
     if (!ready_ || tx_busy_) {
         return false;
     }
@@ -203,6 +205,11 @@ bool LoraRadio::receive(uint8_t* out, size_t cap, size_t& len, int16_t& rssi_dbm
         ok = g_radio.readData(out, n) == RADIOLIB_ERR_NONE;
         len = n;
         rssi_dbm = static_cast<int16_t>(g_radio.getRSSI());
+        // SNR en quarts de dB (résolution native du SX1262), arrondi et saturé sur int8.
+        float snr_q = g_radio.getSNR() * 4.0F;
+        snr_q += (snr_q >= 0.0F) ? 0.5F : -0.5F;
+        snr_q = (snr_q > 127.0F) ? 127.0F : ((snr_q < -128.0F) ? -128.0F : snr_q);
+        snr_qdb = static_cast<int8_t>(snr_q);
     }
     listening_ = false; // réarmement au prochain appel
     (void)startListening();

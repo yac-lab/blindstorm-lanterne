@@ -207,6 +207,15 @@ inline constexpr uint32_t kLoraHeartbeatMs      = 2000U;
 inline constexpr uint32_t kLoraAlertCooldownMs  = 500U;
 inline constexpr uint32_t kLoraTxTimeoutMs      = 1500U;
 inline constexpr uint32_t kLoraPendingTtlMs     = 1500U; // trame LoRa en attente expirée au-delà
+// Tampon radio (émission/réception) : Trame d'alerte (24 o) ou message tactique (<= 55 o,
+// ~660 ms d'émission en SF10/125 kHz, sous kLoraTxTimeoutMs).
+inline constexpr uint8_t  kLoraRadioMaxPayloadBytes = 64U;
+
+// Messagerie tactique (téléphone USB-OTG -> Sonde -> LoRa -> Passerelle -> Station)
+inline constexpr uint32_t kTacticalRepeatMs     = 400U;   // répétition après le départ TX initial
+inline constexpr uint32_t kTacticalTtlMs        = 15000U; // message jamais émis au-delà
+inline constexpr uint32_t kTacticalLineIdleMs   = 1000U;  // ligne USB incomplète abandonnée
+inline constexpr uint8_t  kSerialCmdRxBudget    = 64U;    // octets USB lus au plus par tour de loop()
 
 // Wi-Fi SoftAP UDP (100% offline local telemetry stream)
 inline constexpr char     kWifiApSsid[]         = "BlindStorm-Probe";
@@ -220,6 +229,10 @@ static_assert((bs::hw::kPiezoWindowSamples & (bs::hw::kPiezoWindowSamples - 1U))
               "kPiezoWindowSamples must be a power of 2");
 static_assert(bs::hw::kLoraMaxPayloadBytes <= 32U,
               "LoRa alert payload must remain <= 32 bytes");
+static_assert(bs::hw::kLoraRadioMaxPayloadBytes >= bs::hw::kLoraMaxPayloadBytes,
+              "LoRa radio buffer must hold an alert payload");
+static_assert(bs::hw::kTacticalRepeatMs < bs::hw::kTacticalTtlMs,
+              "Tactical repeat must happen before the message expires");
 static_assert((bs::hw::kLoraTxDbmDefault >= -9) && (bs::hw::kLoraTxDbmDefault <= 28),
               "LoRa TX power out of valid bounds");
 static_assert(bs::hw::kRadarSignalTimeoutMs > 0U,

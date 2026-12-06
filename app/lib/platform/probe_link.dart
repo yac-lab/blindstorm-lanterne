@@ -53,5 +53,10 @@ abstract class ProbeLink {
 
   Future<void> close();
 
+  /// Écrit des octets vers la Sonde (ligne `MSG:<texte>` + LF). Échoue si
+  /// le port est fermé ou si la plateforme n’a pas d’USB-OTG.
+  Future<void> write(Uint8List bytes) =>
+      Future.error(UnsupportedError('Écriture USB indisponible'));
+
   void dispose();
 }

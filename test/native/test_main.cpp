@@ -6,6 +6,7 @@ int run_alert_frame_tests() noexcept;
 int run_tinyml_classifier_tests() noexcept;
 int run_probe_engine_tests() noexcept;
 int run_robustness_tests() noexcept;
+int run_tactical_msg_tests() noexcept;
 
 int main() {
     int failures = 0;
@@ -15,5 +16,6 @@ int main() {
     failures += run_tinyml_classifier_tests();
     failures += run_probe_engine_tests();
     failures += run_robustness_tests();
+    failures += run_tactical_msg_tests();
     return (failures == 0) ? 0 : 1;
 }

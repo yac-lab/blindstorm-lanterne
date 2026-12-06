@@ -1,10 +1,12 @@
 #include <Arduino.h>
+#include <esp_random.h>
 #include <string.h>
 
 #include "config.h"
 #include "core/alert_frame.h"
 #include "core/ld2420_bootstrap.h"
 #include "core/probe_engine.h"
+#include "core/tactical_msg.h"
 #include "hal/hal_board.h"
 #include "hal/hal_lora.h"
 #if BS_DIAG_TEXT
@@ -20,6 +22,8 @@
 
 // Flux USB Serial : uniquement des Trames d'alerte binaires de 24 octets
 // (aucun log texte, pour ne pas corrompre station/main.py --mode serial).
+// Passerelle : s'y ajoutent les messages tactiques relayés (enveloppe 0xFE 0x52,
+// voir core/tactical_msg.h). Sonde : lit en entrée les lignes « MSG:<texte> » + LF.
 // Exception : env `probe_diag` (-DBS_DIAG_TEXT=1) = lignes texte de diagnostic, sans binaire.
 // Exception : env `probe_rawradar` (-DBS_RADAR_RAW_USB=1) = octets bruts du LD2420, sans
 // Trame d'alerte (collecte terrain via station/tools/collect_field.py).
@@ -50,7 +54,9 @@ void mirrorToUsb(const uint8_t* frame) {
 
 #if BS_NODE_ROLE == BS_ROLE_PROBE
 
-bs::core::ProbeEngine g_engine(1U);
+constexpr uint8_t kProbeNodeId = 1U;
+
+bs::core::ProbeEngine g_engine(kProbeNodeId);
 bs::core::Ld2420Bootstrap g_radar_boot;
 bs::hal::RadarUart g_radar;
 bs::hal::ImuMpu6050 g_imu;
@@ -63,6 +69,39 @@ uint8_t g_pending[bs::core::kAlertFrameSize];
 uint32_t g_pending_ms = 0U;
 uint32_t g_lora_expired = 0U;
 bool g_has_pending = false;
+
+// Messagerie tactique : lignes « MSG:<texte> » du téléphone (USB-OTG), file LoRa de
+// 2 places, chaque message émis 2 fois (même msg_seq) sans ACK radio.
+bs::core::TacticalCommandParser g_cmd;
+bs::core::TacticalTxQueue g_msg_tx;
+uint8_t g_msg_seq = 0U;
+
+// Lecture USB bornée (kSerialCmdRxBudget octets par tour) : jamais d'attente.
+void serviceCommands(uint32_t now_ms) {
+    for (uint8_t budget = bs::hw::kSerialCmdRxBudget; budget > 0U; --budget) {
+        if (Serial.available() <= 0) {
+            return;
+        }
+        const int c = Serial.read();
+        if (c < 0) {
+            return;
+        }
+        if (!g_cmd.feed(static_cast<uint8_t>(c), now_ms)) {
+            continue;
+        }
+        bs::core::TacticalMsgFrame msg{};
+        msg.node_id = kProbeNodeId;
+        msg.msg_seq = g_msg_seq++;
+        msg.text_len = g_cmd.textLen();
+        memcpy(msg.text.data(), g_cmd.text(), msg.text_len);
+        uint8_t encoded[bs::core::kTacticalMsgMaxSize];
+        size_t len = 0U;
+        if (bs::core::encodeTacticalMsg(msg, encoded, sizeof(encoded), len) ==
+            bs::core::TacticalMsgStatus::Ok) {
+            (void)g_msg_tx.push(encoded, len, now_ms); // refus compté par la file
+        }
+    }
+}
 
 #if BS_RADAR_RAW_USB
 // Recopie telle quelle d'un bloc lu sur Serial1, sans jamais bloquer : si le tampon
@@ -80,17 +119,23 @@ void mirrorRadarRawToUsb(const uint8_t* data, size_t len) {
 #endif
 
 void serviceLora(uint32_t now_ms) {
-    if (!g_has_pending) {
-        return;
+    if (g_has_pending) {
+        if ((now_ms - g_pending_ms) > bs::hw::kLoraPendingTtlMs) {
+            g_has_pending = false; // radio en panne ou occupée trop longtemps
+            ++g_lora_expired;
+            return;
+        }
+        if (g_lora.send(g_pending, sizeof(g_pending), now_ms)) {
+            g_has_pending = false;
+            g_engine.notifyTxStarted(now_ms); // cooldown mesuré depuis le départ TX réel
+        }
+        return; // la Trame d'alerte passe toujours avant un message
     }
-    if ((now_ms - g_pending_ms) > bs::hw::kLoraPendingTtlMs) {
-        g_has_pending = false; // radio en panne ou occupée trop longtemps
-        ++g_lora_expired;
-        return;
-    }
-    if (g_lora.send(g_pending, sizeof(g_pending), now_ms)) {
-        g_has_pending = false;
-        g_engine.notifyTxStarted(now_ms); // cooldown mesuré depuis le départ TX réel
+    // Message tactique : seulement quand aucune Trame d'alerte n'attend la radio.
+    size_t len = 0U;
+    const uint8_t* msg = g_msg_tx.due(now_ms, len);
+    if ((msg != nullptr) && g_lora.send(msg, len, now_ms)) {
+        g_msg_tx.markSent(now_ms);
     }
 }
 
@@ -134,8 +179,10 @@ void probeLoop(uint32_t now_ms) {
         g_engine.feedPiezoWindow(peak, clipped, now_ms);
     }
 
+    serviceCommands(now_ms);
+
     uint16_t ble = 0U;
-    const bool ble_allowed = !g_lora.txBusy() && !g_has_pending;
+    const bool ble_allowed = !g_lora.txBusy() && !g_has_pending && g_msg_tx.empty();
     if (g_ble.poll(now_ms, ble_allowed, ble)) {
         g_engine.feedBleCount(ble, now_ms);
 #if BS_DIAG_TEXT
@@ -160,13 +207,36 @@ void probeLoop(uint32_t now_ms) {
 
 #else // BS_ROLE_GATEWAY
 
+uint32_t g_msg_usb_skipped = 0U; // messages relayés non écrits (hôte lent ou absent)
+
+// Enveloppe USB d'un message tactique (RSSI/SNR de la Passerelle), écrite en entier ou pas du tout.
+void relayTacticalToUsb(const uint8_t* frame, size_t len, int16_t rssi_dbm, int8_t snr_qdb) {
+    uint8_t relay[bs::core::kTacticalRelayMaxSize];
+    const size_t n = bs::core::encodeTacticalRelay(frame, len, rssi_dbm, snr_qdb, relay, sizeof(relay));
+    if (n == 0U || Serial.availableForWrite() < static_cast<int>(n) || Serial.write(relay, n) < n) {
+        ++g_msg_usb_skipped;
+    }
+}
+
 void gatewayLoop(uint32_t now_ms) {
     g_lora.poll(now_ms); // ré-init périodique si la radio est en panne
-    uint8_t buf[bs::hw::kLoraMaxPayloadBytes];
+    uint8_t buf[bs::hw::kLoraRadioMaxPayloadBytes];
     size_t len = 0U;
     int16_t rssi = 0;
-    if (g_lora.receive(buf, sizeof(buf), len, rssi) && bs::core::verifyAlertFrameCrc(buf, len)) {
-        mirrorToUsb(buf);
+    int8_t snr_qdb = 0;
+    if (!g_lora.receive(buf, sizeof(buf), len, rssi, snr_qdb)) {
+        return;
+    }
+    // Magic tactique testé avant le CRC : une Trame d'alerte garde son chemin historique.
+    switch (bs::core::classifyLoraPayload(buf, len)) {
+        case bs::core::LoraPayloadKind::AlertFrame:
+            mirrorToUsb(buf);
+            break;
+        case bs::core::LoraPayloadKind::TacticalMsg:
+            relayTacticalToUsb(buf, len, rssi, snr_qdb);
+            break;
+        case bs::core::LoraPayloadKind::Invalid:
+            break;
     }
 }
 
@@ -186,6 +256,9 @@ void setup() {
     (void)g_imu.begin();
     (void)g_piezo.begin();
     (void)g_ble.begin();
+    // msg_seq de départ aléatoire : après un redémarrage rapide, la Station (dédup
+    // (node_id, msg_seq) sur 5 s) ne confond pas un nouveau message avec l'ancien.
+    g_msg_seq = static_cast<uint8_t>(esp_random() & 0xFFU);
     g_engine.reset(millis());
     g_radar_boot.start(millis());
     g_engine.setRadarLink(g_radar_boot.link());

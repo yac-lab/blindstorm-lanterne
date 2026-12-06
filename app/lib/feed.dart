@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 import 'alert_frame.dart';
+import 'operator_message.dart';
 import 'platform/probe_link.dart';
 import 'platform/voice_player.dart';
 
@@ -197,6 +198,12 @@ class BlindStormFeed extends ChangeNotifier {
   /// Au-delà, une évaluation temporelle n’est plus présentée comme actuelle.
   static const assessmentMaxAge = Duration(seconds: 10);
 
+  /// Messages terrain conservés (même capacité que la reprise d’état Station).
+  static const operatorMessagesMax = 20;
+
+  /// Délai anti-rafale entre deux messages envoyés à la Sonde.
+  static const operatorCooldown = Duration(seconds: 3);
+
   final VoicePlayer _player;
   final ProbeLink _probe;
   final WebSocketChannel Function(Uri uri) _connector;
@@ -229,6 +236,19 @@ class BlindStormFeed extends ChangeNotifier {
   int? probeFirstSeq;
   int probeRegressions = 0;
   bool probeContinuity = false;
+
+  /// Messages terrain relayés par LoRa (Station en Série), du plus récent au
+  /// plus ancien.
+  final List<OperatorMessage> operatorMessages = [];
+
+  /// Retour de la dernière transmission d’un message vers la Sonde (USB-OTG).
+  String? operatorStatus;
+  bool operatorFailed = false;
+  bool operatorSending = false;
+
+  bool get operatorCoolingDown => _operatorCooldown?.isActive ?? false;
+  bool get canSendOperatorMessage =>
+      probeOpen && !operatorSending && !operatorCoolingDown;
 
   bool get probeSupported => _probe.supported;
   AlertFrameStream get probeDecoder => _decoder;
@@ -272,6 +292,7 @@ class BlindStormFeed extends ChangeNotifier {
   Timer? _handshake;
   Timer? _reconnect;
   Timer? _replay;
+  Timer? _operatorCooldown;
   Map<String, dynamic>? _captures;
   Set<String> _assets = {};
   final Map<int, Assessment> _assessments = {};
@@ -412,6 +433,13 @@ class BlindStormFeed extends ChangeNotifier {
             // Message optionnel (Station en Série) : un client plus ancien l’ignore.
             final assessment = Assessment(data, _clock());
             _assessments[assessment.nodeId] = assessment;
+          case 'operator_message':
+            // Message terrain relayé par LoRa (Station en Série) ; la reprise
+            // d’état les rejoue du plus ancien au plus récent.
+            operatorMessages.insert(0, OperatorMessage(data));
+            if (operatorMessages.length > operatorMessagesMax) {
+              operatorMessages.removeLast();
+            }
           case 'error':
             message = switch (data['code']) {
               'serial_lost' => _serialLostMessage,
@@ -647,6 +675,44 @@ class BlindStormFeed extends ChangeNotifier {
     unawaited(refreshProbes(connect: resume));
   }
 
+  /// Écrit `MSG:<texte>` + LF sur le port USB-OTG ouvert : la Sonde émet le
+  /// message en LoRa (deux fois, sans accusé de réception radio). Vrai si
+  /// l’écriture USB a réussi ; un délai de 3 s évite les rafales.
+  Future<bool> sendOperatorMessage(String text) async {
+    if (!probeSupported || operatorSending || operatorCoolingDown) return false;
+    final clean = sanitizeOperatorText(text);
+    if (clean.isEmpty || !probeOpen) {
+      operatorStatus = clean.isEmpty
+          ? 'Message vide · rien n’a été transmis.'
+          : 'Port USB fermé · message non transmis.';
+      operatorFailed = true;
+      notifyListeners();
+      return false;
+    }
+    operatorSending = true;
+    operatorStatus = null;
+    _operatorCooldown?.cancel();
+    _operatorCooldown = Timer(operatorCooldown, () {
+      if (!_disposed) notifyListeners();
+    });
+    notifyListeners();
+    String status;
+    var sent = false;
+    try {
+      await _probe.write(operatorCommand(clean));
+      sent = true;
+      status = 'Transmis à la Sonde · « $clean »';
+    } on Object catch (error) {
+      status = 'Échec de l’écriture USB : ${_reason(error)}';
+    }
+    if (_disposed) return false;
+    operatorSending = false;
+    operatorStatus = status;
+    operatorFailed = !sent;
+    notifyListeners();
+    return sent;
+  }
+
   static String _reason(Object error) => switch (error) {
     PlatformException(:final message?) => message,
     StateError(:final message) => message,
@@ -856,6 +922,7 @@ class BlindStormFeed extends ChangeNotifier {
     reading = null;
     voice = null;
     alerts.clear();
+    operatorMessages.clear();
     _assessments.clear();
     _confirmedClass.clear();
     _speaking = null;
@@ -869,6 +936,7 @@ class BlindStormFeed extends ChangeNotifier {
     _closeSocket();
     _reconnect?.cancel();
     _replay?.cancel();
+    _operatorCooldown?.cancel();
     _pending = null;
     _player
       ..onEnded = null

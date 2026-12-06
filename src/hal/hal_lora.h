@@ -41,7 +41,9 @@ public:
     /// Passerelle : met la radio en écoute continue.
     bool startListening() noexcept;
     /// Récupère une trame reçue (faux s'il n'y en a pas). Réarme l'écoute.
-    bool receive(uint8_t* out, size_t cap, size_t& len, int16_t& rssi_dbm) noexcept;
+    /// `snr_qdb` : SNR du paquet en pas de 0,25 dB.
+    bool receive(uint8_t* out, size_t cap, size_t& len, int16_t& rssi_dbm,
+                 int8_t& snr_qdb) noexcept;
 
 private:
     void paMode(bool tx) noexcept;

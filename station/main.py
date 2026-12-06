@@ -16,7 +16,8 @@ from websockets.asyncio.server import ServerConnection, broadcast, serve
 from websockets.exceptions import ConnectionClosed
 
 from analysis import SessionAnalyzer, SessionJournal, describe
-from alert_frame import DIST_UNKNOWN, AlertClass, AlertFrameStream, AlertFrameV2, AlertState
+from alert_frame import DIST_UNKNOWN, AlertClass, AlertFrameV2, AlertState
+from tactical_msg import GatewayStream, MessageDeduplicator, TacticalMessage
 from train_model import CLASSES, DATA_DIR, FEATURE_NAMES, MODEL_PATH, STATION_DIR, load_capture_rows
 from voice_service import VoiceService, text_message
 
@@ -35,6 +36,8 @@ ASSESSMENT_PUBLISH_SECONDS = 2
 # rejouée (même seuil que la liaison muette de l'interface, `LinkMonitor.staleAfter`).
 RESUME_TELEMETRY_MAX_AGE_S = 6
 RESUME_ALERTS = 30            # capacité du journal d'alertes de l'interface
+RESUME_OPERATOR_MESSAGES = 20  # messages terrain (LoRa) rejoués à un nouveau client
+OPERATOR_DEDUP_SECONDS = 5     # absorbe la double émission LoRa d'un message
 JOURNAL_DIR = STATION_DIR.parent / "data" / "sessions"
 SERIAL_CLASS = {
     AlertClass.NONE: "absent",
@@ -63,6 +66,8 @@ class Station:
         self.recent_alerts: deque[str] = deque(maxlen=RESUME_ALERTS)
         self.last_voice: str | None = None
         self.last_telemetry: tuple[float, str] | None = None
+        self.recent_operator_messages: deque[str] = deque(maxlen=RESUME_OPERATOR_MESSAGES)
+        self.operator_dedup = MessageDeduplicator(OPERATOR_DEDUP_SECONDS)
 
     def enable_analysis(self, journal_dir: Path | None) -> None:
         """Activons l'analyse temporelle, copie isolée du flux Série."""
@@ -130,14 +135,18 @@ class Station:
             self.recent_alerts.append(raw)
         elif kind == "voice":
             self.last_voice = raw
+        elif kind == "operator_message":
+            self.recent_operator_messages.append(raw)
         elif kind == "error" and data.get("code") == "serial_lost":
             self.last_telemetry = None
         broadcast(self.clients, raw)
 
     def resume_messages(self) -> list[str]:
         """Dernier état connu pour un nouveau client, dans l'ordre où l'interface
-        l'attend : alertes (chronologiques), annonce, télémétrie récente, analyse."""
+        l'attend : alertes (chronologiques), messages terrain, annonce, télémétrie
+        récente, analyse."""
         messages = list(self.recent_alerts)
+        messages.extend(self.recent_operator_messages)
         if self.last_voice is not None:
             messages.append(self.last_voice)
         if self.last_telemetry is not None:
@@ -186,6 +195,25 @@ class Station:
             pass
         finally:
             self.clients.discard(socket)
+
+    def operator_message(self, message: TacticalMessage, now: float) -> bool:
+        """Diffusons un message terrain relayé par LoRa, une seule fois malgré
+        sa double émission. Vrai s'il a été publié."""
+        if not self.operator_dedup.accept(message, now):
+            return False
+        data = {
+            "node_id": message.node_id, "msg_seq": message.msg_seq, "text": message.text,
+            "timestamp_ms": time.time_ns() // 1_000_000,
+            "rssi": message.rssi_dbm, "snr": message.snr_db,
+        }
+        self.publish("operator_message", data)
+        if self.journal is not None:
+            try:
+                self.journal.write("operator_message", data)
+            except OSError as error:
+                print(f"Journal de session désactivé — {error}", flush=True)
+                self.close_journal()
+        return True
 
     def sample(self, data: dict, *, alert: bool) -> None:
         self.publish("telemetry", data)
@@ -268,13 +296,16 @@ async def read_serial(station: Station, port: str, baud: int) -> None:
     while True:
         try:
             with serial.Serial(port, baudrate=baud, timeout=0.2) as connection:
-                stream = AlertFrameStream()
+                stream = GatewayStream()
                 station.serial_connected = True
                 station.publish("status", station.status())
                 while True:
                     size = min(connection.in_waiting or 1, 4096)
                     chunk = await asyncio.to_thread(connection.read, size)
                     for frame in stream.feed(chunk):
+                        if isinstance(frame, TacticalMessage):
+                            station.operator_message(frame, time.monotonic())
+                            continue
                         alert = gate.update(frame, time.monotonic())
                         data = serial_data(frame)
                         station.sample(data, alert=alert)

@@ -34,7 +34,8 @@ Nous conservons cet ordre sur desktop et mobile, dès 375 px :
 1. En-tête compact : logo, titre, badge de source effective Démo/Station (voyant émeraude pulsant à chaque trame et âge de la dernière trame `LIVE · n s` lorsque la Station est connectée, ambre `SILENCE` au-delà de 6 s), repérage RF permanent (« RF · veille » sans mesure, compteur d’appareils BLE sinon), statut IMU compact (ambre « IMU · Sonde en mouvement » maintenu 2 s) et bouton son à deux états « Activer le son » / « Couper le son ». Couper arrête la lecture en cours, vide la file d’annonces et bloque toute lecture automatique jusqu’à la réactivation. La même pastille LIVE/SILENCE sert la Station et la Sonde USB-OTG (`SONDE · USB-OTG`).
 2. Scope radar central, toujours présent, avec état explicite.
 3. Carte « Décision et confiance » et bandeau vocal créole haïtien. À partir de 900 px, ces deux cartes sont côte à côte ; en dessous, elles se suivent.
-4. Panneau « Télémétrie avancée », fermé par défaut.
+4. Messagerie tactique LoRa, en carte pleine largeur : « Message au QG (LoRa) » en Vue Sonde USB-OTG, « Messages terrain (LoRa) » quand une Station en Série est connectée. Aucune des deux en Démo.
+5. Panneau « Télémétrie avancée », fermé par défaut.
 
 Nous limitons la largeur du contenu à 1 180 px et celle du scope à 780 px. Le bouton « Réécouter l’annonce » reste visible ; il est indisponible sans audio et active aussi le son si nécessaire.
 
@@ -56,6 +57,12 @@ Nous présentons `confidence_pct` comme une **confiance du classifieur**, pas co
 En Série, la carte de décision accueille discrètement l’**analyse temporelle** publiée par la Station (`type: "assessment"`, toutes les 2 s, fenêtre 30 s) : frappes régulières (~3 s, en ambre), tendance de distance (cm/s, signe moins typographique), part du temps en présence confirmée et compteur BLE avec son pic par Sonde sur 30 s. Le bloc disparaît si la liaison est muette ou si l’évaluation date de plus de 10 s. Ce sont des indicateurs, jamais une certitude. Une absence de signal ne signifie jamais une zone calme.
 
 Le bandeau affiche la dernière annonce créole et indique qu’elle est indépendante de l’état courant. Sa couleur rouge dépend de l’alerte `confirmed` associée à son identifiant, jamais de sa seule existence ; une annonce dépassée (retour au calme, liaison muette) passe en gris. Son coupé, le bandeau l’indique (« Son coupé · aucune lecture automatique ») et « Réactiver le son et réécouter » reste un geste explicite. Nous conservons les quatre MP3 locaux : `static.mp3`, `dynamic.mp3`, `structural_knock.mp3`, `unknown.mp3`.
+
+## Messagerie tactique LoRa
+
+En Vue Sonde (APK USB-OTG), la carte « Message au QG (LoRa) » propose quatre messages en un geste (`Victime localisée`, `Besoin médical`, `Accès bloqué`, `Zone sécurisée`), un champ court borné à 48 octets UTF-8 (compteur `n/48`) et un bouton `Envoyer`. Un envoi écrit `MSG:<texte>` + LF sur le port USB ouvert, puis bloque les envois 3 s (« Patientez »). Le retour « Transmis à la Sonde » (cyan) signifie seulement que la Sonde a reçu la ligne : elle l’émet deux fois en LoRa, sans accusé de réception radio. Port fermé ou écriture en échec : message ambre, boutons désactivés.
+
+Côté QG, la carte « Messages terrain (LoRa) » liste les messages reçus (`type: "operator_message"`), du plus récent au plus ancien : heure de réception, `Sonde <node_id>`, RSSI/SNR de la Passerelle, texte. Les 5 plus récents sont visibles, « Afficher les n messages » déplie les 20 conservés par la Station (rejoués à la connexion). Le plus récent est une région accessible ; le rouge reste réservé aux alertes confirmées.
 
 ## Télémétrie avancée
 
