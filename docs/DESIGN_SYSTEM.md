@@ -31,7 +31,7 @@ Nous dessinons deux barres horizontales fines en haut et en bas, silhouette Lant
 
 Nous conservons cet ordre sur desktop et mobile, dès 375 px :
 
-1. En-tête compact : logo, titre, badge de source effective Démo/Station (voyant émeraude pulsant à chaque trame et âge de la dernière trame `LIVE · n s` lorsque la Station est connectée, ambre `SILENCE` au-delà de 6 s), statut IMU compact (ambre « Mouvement sonde · filtrage IMU » maintenu 2 s) et bouton son à deux états « Activer le son » / « Couper le son ». Couper arrête la lecture en cours, vide la file d’annonces et bloque toute lecture automatique jusqu’à la réactivation. La même pastille LIVE/SILENCE sert la Station et la Sonde USB-OTG (`SONDE · USB-OTG`).
+1. En-tête compact : logo, titre, badge de source effective Démo/Station (voyant émeraude pulsant à chaque trame et âge de la dernière trame `LIVE · n s` lorsque la Station est connectée, ambre `SILENCE` au-delà de 6 s), repérage RF permanent (« RF · veille » sans mesure, compteur d’appareils BLE sinon), statut IMU compact (ambre « Mouvement sonde · filtrage IMU » maintenu 2 s) et bouton son à deux états « Activer le son » / « Couper le son ». Couper arrête la lecture en cours, vide la file d’annonces et bloque toute lecture automatique jusqu’à la réactivation. La même pastille LIVE/SILENCE sert la Station et la Sonde USB-OTG (`SONDE · USB-OTG`).
 2. Scope radar central, toujours présent, avec état explicite.
 3. Carte « Décision & probabilité » et bandeau vocal créole haïtien. À partir de 900 px, ces deux cartes sont côte à côte ; en dessous, elles se suivent.
 4. Panneau « Télémétrie avancée », fermé par défaut.
@@ -53,13 +53,13 @@ Nous dessinons un demi-cercle gradué de 0 à 6 m, des repères fins, un grain d
 
 Nous présentons `confidence_pct` comme une **confiance du classifieur**, pas comme une probabilité calibrée de présence. Une alerte confirmée reste une décision du système à vérifier sur le terrain.
 
-En Série, la carte de décision accueille discrètement l’**analyse temporelle** publiée par la Station (`type: "assessment"`, toutes les 2 s, fenêtre 30 s) : frappes régulières (~3 s, en ambre), tendance de distance (cm/s, signe moins typographique) et part du temps en présence confirmée. Le bloc disparaît si la liaison est muette ou si l’évaluation date de plus de 10 s. Ce sont des indicateurs, jamais une certitude. Une absence de signal ne signifie jamais une zone calme.
+En Série, la carte de décision accueille discrètement l’**analyse temporelle** publiée par la Station (`type: "assessment"`, toutes les 2 s, fenêtre 30 s) : frappes régulières (~3 s, en ambre), tendance de distance (cm/s, signe moins typographique), part du temps en présence confirmée et compteur BLE avec son pic par Sonde sur 30 s. Le bloc disparaît si la liaison est muette ou si l’évaluation date de plus de 10 s. Ce sont des indicateurs, jamais une certitude. Une absence de signal ne signifie jamais une zone calme.
 
 Le bandeau affiche la dernière annonce créole et indique qu’elle est indépendante de l’état courant. Sa couleur rouge dépend de l’alerte `confirmed` associée à son identifiant, jamais de sa seule existence ; une annonce dépassée (retour au calme, liaison muette) passe en gris. Son coupé, le bandeau l’indique (« Son coupé · aucune lecture automatique ») et « Réactiver le son et réécouter » reste un geste explicite. Nous conservons les quatre MP3 locaux : `static.mp3`, `dynamic.mp3`, `structural_knock.mp3`, `unknown.mp3`.
 
 ## Télémétrie avancée
 
-Nous regroupons la sélection Démo/Station/Sonde USB-OTG (selon la plateforme), le diagnostic USB (trames valides, octets reçus/écartés, première `seq` du port, reculs seq/uptime), l’URL WebSocket, les scénarios, le statut de connexion/reconnexion, la carte Capteurs Sonde (`piezo_shock`, `ble_count`, IMU, `node_id`, `seq`, `flags`) et le journal. L’IMU non validée n’est pas présentée comme une preuve de mouvement.
+Nous regroupons la sélection Démo/Station/Sonde USB-OTG (selon la plateforme), le diagnostic USB (trames valides, octets reçus/écartés, première `seq` du port, reculs seq/uptime), l’URL WebSocket, les scénarios, le statut de connexion/reconnexion, la carte Capteurs Sonde (`piezo_shock`, IMU, `node_id`, `seq`, `flags`) et le journal. L’IMU non validée n’est pas présentée comme une preuve de mouvement.
 
 Nous affichons toutes les alertes conservées par le flux existant, avec date, heure à la seconde, état, confiance, classification et annonce associée. Ce flux conserve au maximum 30 alertes ; nous n’inventons ni historique persistant ni événements absents du contrat.
 

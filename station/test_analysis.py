@@ -15,9 +15,9 @@ from main import Station, read_serial
 
 
 def frame(seq: int, uptime_ms: int, *, flags: int = 0x01, dist: int = DIST_UNKNOWN,
-          state: AlertState = AlertState.IDLE, node: int = 1) -> AlertFrameV2:
+          state: AlertState = AlertState.IDLE, node: int = 1, ble: int = 0) -> AlertFrameV2:
     return AlertFrameV2(seq=seq, uptime_ms=uptime_ms, dist_cm=dist, flags=flags,
-                        tinyml_state=state, node_id=node,
+                        tinyml_state=state, node_id=node, ble_count=ble,
                         tinyml_class=AlertClass.PRESENCE if state != AlertState.IDLE else AlertClass.NONE)
 
 
@@ -83,6 +83,15 @@ class AnalyzerTests(unittest.TestCase):
         self.assertEqual(snap["dist_trend"], "inconnue")
         self.assertIn("silence 9 s", describe(snap))
 
+    def test_rf_peak_is_per_node_and_expires(self):
+        for seq, ms, ble in ((0, 0, 7), (1, 29_000, 2), (1, 29_000, 9)):
+            self.analyzer.observe(frame(seq, ms, ble=ble))
+        self.assertEqual((self.only()["ble_count"], self.only()["ble_peak"]), (2, 7))
+        self.analyzer.observe(frame(0, 0, node=2, ble=15))
+        self.analyzer.observe(frame(2, 31_000, ble=0))
+        self.assertEqual([(s["ble_count"], s["ble_peak"]) for s in self.analyzer.snapshot()],
+                         [(0, 2), (15, 15)])
+
     def test_window_drops_old_samples(self):
         self.analyzer.observe(frame(0, 0, state=AlertState.CONFIRMED))
         self.analyzer.observe(frame(1, 40_000))
@@ -92,7 +101,7 @@ class AnalyzerTests(unittest.TestCase):
 class StationAnalysisTests(unittest.IsolatedAsyncioTestCase):
     async def test_serial_frames_feed_journal_and_report_replays(self):
         frames = [frame(seq, seq * 500, flags=0x09 if seq % 4 == 0 else 0x01, dist=250,
-                        state=AlertState.CONFIRMED) for seq in range(14) if seq not in (6, 7)]
+                        state=AlertState.CONFIRMED, ble=seq % 5) for seq in range(14) if seq not in (6, 7)]
         with tempfile.TemporaryDirectory() as directory:
             station = Station("serial", None)
             with patch("builtins.print"):
@@ -116,7 +125,7 @@ class StationAnalysisTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual({line["kind"] for line in lines}, {"frame"})
             self.assertEqual(len(lines), len(frames))
             replayed = replay_journal(journal_path).snapshot()[0]
-            for key in ("frames", "missing", "confirmed_pct", "knock_episodes", "dist_trend"):
+            for key in ("frames", "missing", "confirmed_pct", "knock_episodes", "dist_trend", "ble_count", "ble_peak"):
                 self.assertEqual(replayed[key], live[key], key)
             self.assertEqual((live["frames"], live["missing"], live["reboots"]), (12, 2, 0))
 

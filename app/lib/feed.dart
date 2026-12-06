@@ -118,6 +118,8 @@ class Assessment {
       windowS = data['window_s'] as int,
       confirmedPct = data['confirmed_pct'] as int,
       imuMovingPct = data['imu_moving_pct'] as int,
+      bleCount = data['ble_count'] as int?,
+      blePeak = data['ble_peak'] as int?,
       distTrend = data['dist_trend'] as String,
       distSlope = (data['dist_slope_cm_s'] as num?)?.toDouble(),
       knockEpisodes = data['knock_episodes'] as int,
@@ -131,6 +133,8 @@ class Assessment {
   final int windowS;
   final int confirmedPct;
   final int imuMovingPct;
+  final int? bleCount;
+  final int? blePeak;
 
   /// `stable`, `rapprochement`, `éloignement` ou `inconnue`.
   final String distTrend;

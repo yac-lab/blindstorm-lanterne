@@ -1132,6 +1132,8 @@ class AssessmentSummary extends StatelessWidget {
             defaultVerticalAlignment: TableCellVerticalAlignment.baseline,
             textBaseline: TextBaseline.alphabetic,
             children: [
+              if (a.bleCount != null && a.blePeak != null)
+                row('Appareils BLE', '${a.bleCount} · pic ${a.blePeak}', ink),
               row('Frappes', knock, knockColor),
               row(
                 'Tendance distance',

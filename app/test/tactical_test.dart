@@ -175,6 +175,7 @@ void main() {
       addTearDown(feed.dispose);
       await tester.pumpWidget(host(feed));
       expect(find.text('STATION · SÉRIE'), findsOneWidget);
+    expect(find.text('RF · 2 appareils BLE'), findsOneWidget);
       expect(find.text('Distance reçue · 2,40 m'), findsOneWidget);
       feed.publish(sample(shock: 120));
       await tester.pump();
@@ -271,6 +272,7 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     expect(find.text('Liaison Sonde perdue'), findsOneWidget);
     expect(find.text('LIAISON SONDE MUETTE'), findsOneWidget);
+    expect(find.text('RF · veille'), findsOneWidget);
     expect(find.text('IMU · inconnue (liaison muette)'), findsOneWidget);
     expect(find.textContaining('SILENCE · 7 s'), findsOneWidget);
     expect(
@@ -307,9 +309,14 @@ void main() {
     final feed = FixtureFeed()
       ..stationActive = true
       ..reading = sample(state: 'confirmed')
-      ..assessment = Assessment(assessmentData(), DateTime.now());
+      ..assessment = Assessment({
+        ...assessmentData(),
+        'ble_count': 2,
+        'ble_peak': 4,
+      }, DateTime.now());
     addTearDown(feed.dispose);
     await tester.pumpWidget(host(feed));
+    expect(find.text('2 · pic 4'), findsOneWidget);
     expect(find.text('ANALYSE TEMPORELLE · 30 S · STATION'), findsOneWidget);
     expect(find.text('Régulières · ~3,0 s'), findsOneWidget);
     expect(find.text('Rapprochement · −12,0 cm/s'), findsOneWidget);
@@ -396,6 +403,7 @@ void main() {
       addTearDown(feed.dispose);
       await tester.pumpWidget(host(feed, scale: scale));
       expect(find.text('SONDE · USB-OTG'), findsOneWidget);
+      expect(find.text('RF · 2 appareils BLE'), findsOneWidget);
       await tester.ensureVisible(find.text('Télémétrie avancée'));
       await tester.tap(find.text('Télémétrie avancée'));
       await tester.pumpAndSettle();

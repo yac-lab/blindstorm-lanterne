@@ -50,6 +50,7 @@ class _Sample:
     confirmed: bool
     imu_stable: bool
     dist_cm: int | None
+    ble_count: int | None
 
 
 @dataclass
@@ -79,7 +80,7 @@ class SessionAnalyzer:
         self.clock = clock
         self.nodes: dict[int, _NodeState] = {}
 
-    def observe(self, frame: AlertFrameV2) -> None:
+    def observe(self, frame: AlertFrameV2, *, rf_available: bool = True) -> None:
         node = self.nodes.setdefault(frame.node_id, _NodeState())
         now_ms = frame.uptime_ms
         if node.last_uptime_ms is not None and now_ms < node.last_uptime_ms:
@@ -103,7 +104,7 @@ class SessionAnalyzer:
         dist = None if frame.dist_cm == DIST_UNKNOWN else frame.dist_cm
         node.samples.append(_Sample(
             now_ms, frame.tinyml_state == AlertState.CONFIRMED,
-            bool(frame.flags & FLAG_IMU_STABLE), dist,
+            bool(frame.flags & FLAG_IMU_STABLE), dist, frame.ble_count if rf_available else None,
         ))
         if frame.flags & FLAG_PIEZO_SHOCK:
             if node.last_knock_ms is None or now_ms - node.last_knock_ms > KNOCK_MERGE_MS:
@@ -141,6 +142,8 @@ class SessionAnalyzer:
             "reboots": node.reboots,
             "last_age_s": round(now_s - node.last_seen_s, 1),
             "window_s": WINDOW_MS // 1000,
+            "ble_count": samples[-1].ble_count if samples else None,
+            "ble_peak": max((s.ble_count for s in samples if s.ble_count is not None), default=None),
             "confirmed_pct": round(100 * sum(s.confirmed for s in samples) / count) if count else 0,
             "imu_moving_pct": round(100 * sum(not s.imu_stable for s in samples) / count) if count else 0,
             "dist_trend": trend,
@@ -230,8 +233,8 @@ def replay_journal(path: Path) -> SessionAnalyzer:
                     seq=data["seq"], uptime_ms=data["uptime_ms"],
                     dist_cm=DIST_UNKNOWN if data["dist_cm"] is None else data["dist_cm"],
                     tinyml_state=AlertState[data["state"].upper()],
-                    flags=data["flags"], node_id=data["node_id"],
-                ))
+                    flags=data["flags"], node_id=data["node_id"], ble_count=data.get("ble_count") or 0,
+                ), rf_available=data.get("ble_count") is not None)
             except (ValueError, KeyError, TypeError) as error:
                 raise ValueError(f"{path.name}, ligne {number} — {error}") from error
     return analyzer

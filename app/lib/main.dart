@@ -178,11 +178,19 @@ class _ConsoleState extends State<Console> {
         runSpacing: 8,
         children: [
           LiveBadge(label: _sourceLabel, reading: feed.reading, link: link),
+          _rfBadge(_current?.bleCount),
           ImuIndicator(reading: feed.reading, stale: _stale),
           _soundToggle(),
         ],
       ),
     ],
+  );
+
+  Widget _rfBadge(int? count) => StatusBadge(
+    count == null
+        ? 'RF · veille'
+        : 'RF · $count appareil${count > 1 ? 's' : ''} BLE',
+    color: count == null || count == 0 ? muted : cyan,
   );
 
   /// Bascule à deux états. Couper arrête la lecture, vide la file d’annonces
@@ -735,10 +743,6 @@ class _ConsoleState extends State<Console> {
             Metric(
               'Piézo · piezo_shock',
               reading?.piezoShock?.toString() ?? '—',
-            ),
-            Metric(
-              'Repérage RF · ble_count',
-              reading?.bleCount?.toString() ?? '—',
             ),
             Metric(
               'IMU',
