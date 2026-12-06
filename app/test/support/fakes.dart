@@ -129,16 +129,20 @@ class FakeSocket implements WebSocketChannel {
   bool get closed => _sink.closed;
 
   /// Message de la Station, enveloppe `version: 1`.
-  void emit(String type, Map<String, dynamic> data, {String mode = 'serial'}) =>
-      incoming.add(
-        jsonEncode({
-          'version': 1,
-          'type': type,
-          'mode': mode,
-          'timestamp_ms': 1764950000000,
-          'data': data,
-        }),
-      );
+  void emit(
+    String type,
+    Map<String, dynamic> data, {
+    String mode = 'serial',
+    int timestampMs = 1764950000000,
+  }) => incoming.add(
+    jsonEncode({
+      'version': 1,
+      'type': type,
+      'mode': mode,
+      'timestamp_ms': timestampMs,
+      'data': data,
+    }),
+  );
 
   @override
   Stream<dynamic> get stream => incoming.stream;

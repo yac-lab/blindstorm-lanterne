@@ -49,7 +49,11 @@ class Harness {
   }
 
   /// Alerte confirmée et annonce créole avec audio fourni par la Station.
-  void alert(int id, {String state = 'confirmed'}) => socket
+  void alert(
+    int id, {
+    String state = 'confirmed',
+    int timestampMs = 1764950000000,
+  }) => socket
     ..emit('alert', {
       ...serialData(classification: 'static', state: state),
       'alert_id': id,
@@ -60,13 +64,44 @@ class Harness {
       'text': 'Anons $id',
       'mime': 'audio/mpeg',
       'audio_base64': 'QUJD',
-    });
+    }, timestampMs: timestampMs);
 }
 
 const stationAudio = 'data:audio/mpeg;base64,QUJD';
 
 void main() {
   group('Son', () {
+    testWidgets(
+      'La reprise Station ignore une annonce déjà lue automatiquement',
+      (tester) async {
+        final h = Harness();
+        await h.connectSerial(tester);
+        await h.feed.enableSound(replay: false);
+        h.alert(1);
+        await tester.pump();
+        expect(h.player.played, [stationAudio]);
+
+        await h.socket.sink.close();
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 3));
+        expect(h.sockets, hasLength(2));
+        h.socket.emit('status', {'scenario': null, 'serial_connected': true});
+        h.alert(1);
+        await tester.pump();
+        expect(h.feed.voice?.text, 'Anons 1');
+        expect(h.feed.alerts.single.voiceText, 'Anons 1');
+        expect(h.player.played, hasLength(1));
+
+        await h.feed.playVoice();
+        expect(h.player.played, hasLength(2), reason: 'réécoute explicite');
+        h.player.finish();
+        h.alert(1, timestampMs: 1764950000001);
+        await tester.pump();
+        expect(h.player.played, hasLength(3), reason: 'nouvel horodatage');
+        h.feed.dispose();
+      },
+    );
+
     testWidgets(
       'Couper le son arrête la lecture, vide la file et bloque la lecture automatique',
       (tester) async {

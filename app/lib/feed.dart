@@ -80,9 +80,18 @@ class AlertEntry {
   String? voiceText;
 }
 
+typedef _StationVoiceSignature = ({
+  Uri station,
+  int timestampMs,
+  int alertId,
+  String text,
+  String? audio,
+});
+
 class VoiceAlert {
-  VoiceAlert(Map<String, dynamic> data, {this.asset})
-    : id = data['alert_id'] as int,
+  VoiceAlert(Map<String, dynamic> data, {this.asset, int? stationTimestampMs})
+    : _stationTimestampMs = stationTimestampMs,
+      id = data['alert_id'] as int,
       text = data['text'] as String,
       embedded = _embeddedAudio(data);
 
@@ -94,6 +103,19 @@ class VoiceAlert {
 
   /// Audio fourni par la Station (`data:audio/mpeg;base64,…`).
   final String? embedded;
+  final int? _stationTimestampMs;
+
+  _StationVoiceSignature? _stationSignature(Uri? station) {
+    final timestampMs = _stationTimestampMs;
+    if (station == null || timestampMs == null) return null;
+    return (
+      station: station,
+      timestampMs: timestampMs,
+      alertId: id,
+      text: text,
+      audio: embedded,
+    );
+  }
 
   bool get hasAudio => asset != null || embedded != null;
 
@@ -241,6 +263,9 @@ class BlindStormFeed extends ChangeNotifier {
 
   VoiceAlert? _speaking;
   VoiceAlert? _pending;
+  _StationVoiceSignature? _lastPlayedStationVoice;
+  int _stationPlayback = 0;
+  int _lastStartedStationPlayback = 0;
   int _soundGeneration = 0;
   WebSocketChannel? _socket;
   Uri? _stationUri;
@@ -376,7 +401,13 @@ class BlindStormFeed extends ChangeNotifier {
             );
           case 'voice':
             if (data['language'] != 'ht') return;
-            _setVoice(VoiceAlert(data));
+            final timestamp = event['timestamp_ms'];
+            _setVoice(
+              VoiceAlert(
+                data,
+                stationTimestampMs: timestamp is int ? timestamp : null,
+              ),
+            );
           case 'assessment':
             // Message optionnel (Station en Série) : un client plus ancien l’ignore.
             final assessment = Assessment(data, _clock());
@@ -707,6 +738,9 @@ class BlindStormFeed extends ChangeNotifier {
       }
     }
     if (!soundEnabled) return;
+    final signature = announcement._stationSignature(_stationUri);
+    // La Station rejoue l’enveloppe originale, avec son horodatage inchangé.
+    if (signature != null && signature == _lastPlayedStationVoice) return;
     // Une annonce en cours n’est interrompue que par une annonce plus grave ;
     // sinon la plus récente attend la fin de la lecture.
     if (_isSpeaking && _severity(announcement) <= _severity(_speaking)) {
@@ -781,6 +815,8 @@ class BlindStormFeed extends ChangeNotifier {
 
   Future<void> _play(VoiceAlert? announcement) async {
     if (!soundEnabled || announcement == null || !announcement.hasAudio) return;
+    final signature = announcement._stationSignature(_stationUri);
+    final playback = signature == null ? null : ++_stationPlayback;
     _speaking = announcement;
     try {
       await _player.play(
@@ -794,6 +830,10 @@ class BlindStormFeed extends ChangeNotifier {
       soundMessage = 'Annonce audio indisponible.';
       notifyListeners();
       return;
+    }
+    if (playback != null && playback > _lastStartedStationPlayback) {
+      _lastStartedStationPlayback = playback;
+      _lastPlayedStationVoice = signature;
     }
     if (!_disposed && voice == announcement && soundMessage != null) {
       soundMessage = null;
