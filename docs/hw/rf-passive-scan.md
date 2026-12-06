@@ -4,7 +4,8 @@
 
 - Toutes les `10 s`, la Sonde lance un scan BLE **passif** (aucune requête émise) de `1,5 s`, non bloquant. Le scan démarre uniquement quand la LoRa est libre (pas de TX en cours ni de Trame d'alerte en attente). Un scan déjà lancé va jusqu'à son terme.
 - Seuls les appareils **proches** sont comptés (`RSSI >= -85 dBm`, soit environ 5 à 15 m en champ libre pour un téléphone). Le compte est dédupliqué par adresse dans un tableau statique et plafonné à `32`.
-- `ble_count` (1 octet de l'`AlertFrameV2`) reprend le dernier compte. Il n'est pas remis à 0 pendant les rafales LoRa.
+- `ble_count` (1 octet de l'`AlertFrameV2`) publie le **maximum des deux derniers scans**. Un appareil qui émet par intermittence et manque une fenêtre de 1,5 s ne fait donc pas retomber le compte à 0 (constaté sur la Sonde le 06/12 : 1 → 0 → 1 sans lissage). En contrepartie, un appareil parti reste compté jusqu'à environ 20 s. La valeur n'est pas remise à 0 pendant les rafales LoRa.
+- Un `ble_count = 0` ne prouve pas l'absence de téléphone : un téléphone dont le Bluetooth est activé n'émet pas forcément d'annonces BLE.
 - Vie privée : aucune adresse MAC ni aucun nom ne sort du module. Les adresses sont effacées de la RAM après chaque scan, en même temps que les résultats de la pile (`clearResults()`, appelé `100 ms` après l'arrêt, une fois la pile au repos).
 - Pourquoi le BLE seul : un seul octet dans la trame, aucune émission, et une consommation moyenne d'environ 15 % de cycle radio, compatible avec l'alimentation USB-OTG du Moto G Pure.
 

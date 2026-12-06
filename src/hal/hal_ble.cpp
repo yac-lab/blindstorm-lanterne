@@ -94,7 +94,11 @@ bool BleScanner::poll(uint32_t now_ms, bool allow_start, uint16_t& count) noexce
             g_scan->stop(); // borne durée / nombre de résultats atteinte
         }
         scanning_ = false;
-        count = g_count;
+        // Lissage : max des deux derniers scans. Un appareil qui émet par intermittence
+        // et manque une fenêtre de 1,5 s ne fait pas retomber le compte à 0.
+        const uint16_t scan_count = g_count;
+        count = (scan_count > prev_scan_count_) ? scan_count : prev_scan_count_;
+        prev_scan_count_ = scan_count;
         draining_ = true;
         drain_until_ms_ = now_ms + kBleDrainMs;
         next_scan_ms_ = now_ms + kBleScanPeriodMs;

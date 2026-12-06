@@ -24,7 +24,8 @@ public:
     static constexpr int kBleRssiMinDbm = -85;
 
     HalStatus begin() noexcept;
-    /// Vrai quand un scan vient de se terminer ; `count` = appareils proches uniques.
+    /// Vrai quand un scan vient de se terminer ; `count` = maximum des appareils proches
+    /// uniques vus sur les deux derniers scans (lissage contre les annonces intermittentes).
     /// `allow_start` = faux pendant le chemin critique (TX LoRa, trame en attente) :
     /// aucun nouveau scan n'est alors lancé.
     bool poll(uint32_t now_ms, bool allow_start, uint16_t& count) noexcept;
@@ -33,6 +34,7 @@ private:
     uint32_t next_scan_ms_ = 0U;
     uint32_t scan_end_ms_ = 0U;
     uint32_t drain_until_ms_ = 0U;
+    uint16_t prev_scan_count_ = 0U; // compte brut du scan précédent (lissage)
     bool scanning_ = false;
     bool draining_ = false;
     bool ready_ = false;
