@@ -4,6 +4,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'feed.dart';
 import 'operator_panel.dart';
 import 'platform/probe_link.dart';
+import 'rf_scan_panel.dart';
 import 'tactical.dart';
 
 void main() => runApp(const BlindStorm());
@@ -127,6 +128,12 @@ class _ConsoleState extends State<Console> {
                               feed.operatorMessages.isNotEmpty)) ...[
                         const SizedBox(height: 16),
                         FieldMessagesPanel(feed: feed),
+                      ],
+                      // Balayage RF passif à la demande (BLE + Wi-Fi) : Vue Sonde
+                      // USB-OTG et Station en Série ; absent en Démo.
+                      if (feed.rfScanAvailable || feed.rfScans.isNotEmpty) ...[
+                        const SizedBox(height: 16),
+                        RfScanPanel(feed: feed),
                       ],
                       const SizedBox(height: 16),
                       _advanced(),

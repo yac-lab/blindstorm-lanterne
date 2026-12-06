@@ -230,6 +230,20 @@ inline constexpr uint32_t kLoraRxGuardMaxMs     = 900U;   // émission reportée
 inline constexpr uint32_t kLoraDownSyncWindowMs = 40U;    // Passerelle : envoi initial juste après une trame Sonde
 inline constexpr uint32_t kLoraDownSyncMaxWaitMs = 2500U; // Sonde muette : envoi initial sans attendre au-delà
 
+// Balayage RF passif à la demande (BLE puis Wi-Fi 2,4 GHz promiscuous, jamais en même
+// temps). Déclenché par « SCAN_RF[:FAST|:FULL] » sur l'USB-OTG ou par une trame FE 50 du QG ;
+// bilan FE 4F (16 o) sur l'USB-OTG et en LoRa (voir core/rf_scan_frame.h).
+inline constexpr uint32_t kRfScanCooldownMs      = 10000U; // nouvelle demande ignorée après un balayage
+inline constexpr uint32_t kRfScanRadioWaitMaxMs  = 1000U;  // attente max de la fin d'un TX LoRa
+inline constexpr uint32_t kRfScanBleFastMs       = 3500U;  // scan BLE dédié, mode rapide
+inline constexpr uint32_t kRfScanBleFullMs       = 4000U;  // scan BLE dédié, mode complet
+inline constexpr uint32_t kRfScanBleDrainMs      = 150U;   // pile BLE au repos avant le Wi-Fi
+inline constexpr uint32_t kRfScanMaxDurationMs   = 30000U; // garde-fou : balayage interrompu au-delà
+inline constexpr uint32_t kRfScanResultRepeatMs  = 400U;   // Sonde : 2e émission LoRa du bilan
+inline constexpr uint32_t kRfScanCmdRepeatMs     = 700U;   // Passerelle : 2e émission LoRa de FE 50
+inline constexpr uint32_t kRfScanCmdDedupMs      = 5000U;  // Sonde : même cmd_seq ignoré pendant 5 s
+inline constexpr uint32_t kRfScanUsbRetryMs      = 2000U;  // bilan USB réessayé si le tampon est plein
+
 // Wi-Fi SoftAP UDP (100% offline local telemetry stream)
 inline constexpr char     kWifiApSsid[]         = "BlindStorm-Probe";
 inline constexpr uint8_t  kWifiApChannel        = 6U;
@@ -254,6 +268,12 @@ static_assert(bs::hw::kLoraListenAfterTxMs + bs::hw::kLoraRxGuardMaxMs < bs::hw:
               "A deferred alert frame must never expire because of turn-taking alone");
 static_assert(bs::hw::kLoraRxGuardMaxMs > 660U,
               "RX guard must cover the longest tactical frame (55 bytes, ~660 ms in SF10)");
+static_assert(bs::hw::kRfScanBleFullMs + bs::hw::kRfScanBleDrainMs + 15400U + 2000U <
+                  bs::hw::kRfScanMaxDurationMs,
+              "Full RF scan (BLE + 11 Wi-Fi channels + init) must end before the safety cap");
+static_assert(bs::hw::kRfScanResultRepeatMs < bs::hw::kTacticalTtlMs &&
+                  bs::hw::kRfScanCmdRepeatMs < bs::hw::kTacticalTtlMs,
+              "RF scan repeats must happen before the queued frame expires");
 static_assert((bs::hw::kLoraTxDbmDefault >= -9) && (bs::hw::kLoraTxDbmDefault <= 28),
               "LoRa TX power out of valid bounds");
 static_assert(bs::hw::kRadarSignalTimeoutMs > 0U,

@@ -17,6 +17,7 @@ from websockets.asyncio.server import ServerConnection, broadcast, serve
 from websockets.exceptions import ConnectionClosed
 
 from analysis import SessionAnalyzer, SessionJournal, describe
+from rf_scan import RfScanDeduplicator, RfScanResult, scan_command
 from alert_frame import DIST_UNKNOWN, AlertClass, AlertFrameV2, AlertState
 from tactical_msg import (
     BROADCAST_NODE, GatewayStream, MessageDeduplicator, TacticalMessage, operator_command,
@@ -43,6 +44,9 @@ RESUME_TELEMETRY_MAX_AGE_S = 6
 RESUME_ALERTS = 30            # capacité du journal d'alertes de l'interface
 RESUME_OPERATOR_MESSAGES = 20  # messages terrain (LoRa) rejoués à un nouveau client
 OPERATOR_DEDUP_SECONDS = 5     # absorbe la double émission LoRa d'un message
+RESUME_RF_SCANS = 10           # bilans de balayage RF rejoués à un nouveau client
+RF_SCAN_DEDUP_SECONDS = 5      # absorbe la double émission LoRa d'un bilan FE 4F
+RF_SCAN_COOLDOWN_SECONDS = 10  # même délai anti-rafale que la Sonde (kRfScanCooldownMs)
 JOURNAL_DIR = STATION_DIR.parent / "data" / "sessions"
 SERIAL_CLASS = {
     AlertClass.NONE: "absent",
@@ -73,6 +77,9 @@ class Station:
         self.last_telemetry: tuple[float, str] | None = None
         self.recent_operator_messages: deque[str] = deque(maxlen=RESUME_OPERATOR_MESSAGES)
         self.operator_dedup = MessageDeduplicator(OPERATOR_DEDUP_SECONDS)
+        self.recent_rf_scans: deque[str] = deque(maxlen=RESUME_RF_SCANS)
+        self.rf_scan_dedup = RfScanDeduplicator(RF_SCAN_DEDUP_SECONDS)
+        self.last_rf_trigger = float("-inf")
         # Port Série de la Passerelle ouvert par read_serial() ; les écritures QG -> Sonde
         # (fils de travail) sont sérialisées, la lecture continue en parallèle.
         self.serial_connection: serial.Serial | None = None
@@ -146,16 +153,19 @@ class Station:
             self.last_voice = raw
         elif kind == "operator_message":
             self.recent_operator_messages.append(raw)
+        elif kind == "rf_scan_result":
+            self.recent_rf_scans.append(raw)
         elif kind == "error" and data.get("code") == "serial_lost":
             self.last_telemetry = None
         broadcast(self.clients, raw)
 
     def resume_messages(self) -> list[str]:
         """Dernier état connu pour un nouveau client, dans l'ordre où l'interface
-        l'attend : alertes (chronologiques), messages terrain, annonce, télémétrie
-        récente, analyse."""
+        l'attend : alertes (chronologiques), messages terrain, bilans RF, annonce,
+        télémétrie récente, analyse."""
         messages = list(self.recent_alerts)
         messages.extend(self.recent_operator_messages)
+        messages.extend(self.recent_rf_scans)
         if self.last_voice is not None:
             messages.append(self.last_voice)
         if self.last_telemetry is not None:
@@ -194,6 +204,11 @@ class Station:
                 kind = command.get("type") if isinstance(command, dict) else None
                 if kind == "send_operator_message":
                     error = await self.send_operator_message(command.get("text"))
+                    if error is not None:
+                        await socket.send(self.message("error", error))
+                    continue
+                if kind == "trigger_rf_scan":
+                    error = await self.trigger_rf_scan(command.get("mode"))
                     if error is not None:
                         await socket.send(self.message("error", error))
                     continue
@@ -263,6 +278,49 @@ class Station:
             "text": line[len(b"MSG:"):-1].decode("utf-8"),
             "timestamp_ms": time.time_ns() // 1_000_000,
             "rssi": None, "snr": None,
+        })
+        return None
+
+    def rf_scan_result(self, result: RfScanResult, now: float) -> bool:
+        """Diffusons un bilan de balayage RF relayé par LoRa (FE 53), une seule fois
+        malgré sa double émission ; il rejoint la reprise d'état (10 derniers) et le
+        journal. Vrai s'il a été publié."""
+        if not self.rf_scan_dedup.accept(result, now):
+            return False
+        data = result.to_data(time.time_ns() // 1_000_000)
+        self.publish("rf_scan_result", data)
+        if self.journal is not None:
+            try:
+                self.journal.write("rf_scan_result", data)
+            except OSError as error:
+                print(f"Journal de session désactivé — {error}", flush=True)
+                self.close_journal()
+        return True
+
+    async def trigger_rf_scan(self, mode: object) -> dict | None:
+        """QG -> Sonde : écrivons `SCAN_RF:FAST|FULL` sur l'USB de la Passerelle, qui
+        émet la commande FE 50 deux fois en LoRa (sans accusé de réception radio).
+        Délai anti-rafale de 10 s. Retourne l'erreur destinée au seul demandeur."""
+        try:
+            line = scan_command(mode)
+        except ValueError as error:
+            return {"code": "rf_scan_invalid", "reason": str(error)}
+        if self.mode != "serial" or self.serial_connection is None:
+            return {"code": "rf_scan_failed", "reason": "Passerelle non connectée"}
+        now = time.monotonic()
+        if now - self.last_rf_trigger < RF_SCAN_COOLDOWN_SECONDS:
+            wait = RF_SCAN_COOLDOWN_SECONDS - (now - self.last_rf_trigger)
+            return {"code": "rf_scan_cooldown", "reason": f"Balayage déjà demandé, réessayez dans {wait:.0f} s"}
+        self.last_rf_trigger = now
+        try:
+            await asyncio.to_thread(self.write_serial, line)
+        except (serial.SerialException, OSError) as error:
+            self.last_rf_trigger = float("-inf")
+            print(f"Balayage RF non transmis — {error}", flush=True)
+            return {"code": "rf_scan_failed", "reason": "Écriture USB impossible"}
+        self.publish("rf_scan_status", {
+            "state": "requested", "mode": mode,
+            "timestamp_ms": time.time_ns() // 1_000_000,
         })
         return None
 
@@ -359,6 +417,9 @@ async def read_serial(station: Station, port: str, baud: int) -> None:
                         for frame in stream.feed(chunk):
                             if isinstance(frame, TacticalMessage):
                                 station.operator_message(frame, time.monotonic())
+                                continue
+                            if isinstance(frame, RfScanResult):
+                                station.rf_scan_result(frame, time.monotonic())
                                 continue
                             alert = gate.update(frame, time.monotonic())
                             data = serial_data(frame)

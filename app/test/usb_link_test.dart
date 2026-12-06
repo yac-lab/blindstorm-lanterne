@@ -5,6 +5,7 @@ import 'package:blindstorm/feed.dart';
 import 'package:blindstorm/main.dart';
 import 'package:blindstorm/operator_message.dart';
 import 'package:blindstorm/platform/probe_link_usb.dart';
+import 'package:blindstorm/rf_scan.dart';
 import 'package:blindstorm/tactical.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -386,6 +387,75 @@ void main() {
       expect(find.textContaining('LIVE'), findsNothing);
       expect(feed.reading, isNull);
       await tester.pumpWidget(const SizedBox());
+    },
+    variant: android,
+  );
+
+  testWidgets(
+    'UsbProbeLink : commandes SCAN_RF:FAST et SCAN_RF:FULL écrites telles quelles',
+    (tester) async {
+      final channels = UsbChannels(tester);
+      final link = UsbProbeLink();
+      addTearDown(link.dispose);
+      await link.open((await link.devices()).single);
+      await link.write(RfScanMode.fast.command);
+      await link.write(RfScanMode.full.command);
+      final writes = [
+        for (final call in channels.calls.where((c) => c.method == 'write'))
+          (call.arguments as Map)['data'] as Uint8List,
+      ];
+      expect(writes.map(ascii.decode), ['SCAN_RF:FAST\n', 'SCAN_RF:FULL\n']);
+      await tester.runAsync(link.close);
+    },
+    variant: android,
+  );
+
+  testWidgets(
+    'Console Android : Scan complet, bilan FE 4F mêlé à la Trame d’alerte sur l’USB-OTG',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(375, 812));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final channels = UsbChannels(tester);
+      final feed = UsbConsoleFeed();
+      addTearDown(feed.dispose);
+      await tester.pumpWidget(host(feed));
+      await tester.pump();
+      expect(feed.rfScanAvailable, isTrue);
+
+      await tester.ensureVisible(find.text(RfScanMode.full.label));
+      await tester.tap(find.text(RfScanMode.full.label));
+      await tester.pump();
+      await tester.pump();
+      final write = channels.calls.lastWhere((call) => call.method == 'write');
+      expect(
+        ascii.decode((write.arguments as Map)['data'] as Uint8List),
+        'SCAN_RF:FULL\n',
+      );
+      expect(feed.rfScanPhase, RfScanPhase.scanning);
+
+      // Heartbeat recopié pendant le balayage, puis bilan, découpés par l’USB.
+      final stream = [...golden, ...rfScanBytes(flags: 0x07, channels: 11)];
+      await channels.send(stream.sublist(0, 20));
+      await channels.send(stream.sublist(20, 33));
+      await channels.send(stream.sublist(33));
+      expect(feed.probeDecoder.validFrames, 1);
+      expect(feed.probeDecoder.discardedBytes, 0);
+      expect(feed.rfScans.single.origin, RfScanOrigin.probe);
+      expect(feed.rfScans.single.mode, RfScanMode.full);
+      expect(feed.rfScanPhase, RfScanPhase.cooldown);
+      expect(find.text('MESURE SONDE · USB-OTG'), findsOneWidget);
+      expect(
+        find.text('Points d’accès / Hotspots', skipOffstage: false),
+        findsOneWidget,
+      );
+      final error = tester.takeException();
+      expect(
+        error,
+        isNull,
+        reason: error is FlutterError ? error.toStringDeep() : null,
+      );
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(BlindStormFeed.rfScanCooldown);
     },
     variant: android,
   );

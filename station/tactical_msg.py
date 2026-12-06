@@ -5,6 +5,8 @@ from dataclasses import dataclass
 from struct import Struct
 
 from alert_frame import FRAME_SIZE, FRAME_VERSION, AlertFrameV2, crc16_ccitt_false, decode_alert_frame
+import rf_scan
+from rf_scan import RfScanResult
 
 
 MAGIC0 = 0xFE                 # jamais présent en UTF-8, différent de FRAME_VERSION (2)
@@ -134,16 +136,17 @@ def _relay_size(buffer: bytearray) -> int | None:
 
 
 class GatewayStream:
-    """Retrouvons Trames d'alerte (24 octets) et messages relayés (0xFE 0x52) dans
-    le flux USB de la Passerelle. Un candidat invalide n'écarte qu'un octet : la
-    resynchronisation sur AlertFrameV2 reste celle d'`AlertFrameStream`."""
+    """Retrouvons Trames d'alerte (24 octets), messages relayés (0xFE 0x52) et bilans
+    de balayage RF relayés (0xFE 0x53) dans le flux USB de la Passerelle. Un candidat
+    invalide n'écarte qu'un octet : la resynchronisation sur AlertFrameV2 reste celle
+    d'`AlertFrameStream`."""
 
     def __init__(self) -> None:
         self.buffer = bytearray()
 
-    def feed(self, chunk: bytes) -> list[AlertFrameV2 | TacticalMessage]:
+    def feed(self, chunk: bytes) -> list[AlertFrameV2 | TacticalMessage | RfScanResult]:
         self.buffer.extend(chunk)
-        items: list[AlertFrameV2 | TacticalMessage] = []
+        items: list[AlertFrameV2 | TacticalMessage | RfScanResult] = []
         while self.buffer:
             starts = [index for index in (self.buffer.find(FRAME_VERSION), self.buffer.find(MAGIC0))
                       if index >= 0]
@@ -151,6 +154,20 @@ class GatewayStream:
                 self.buffer.clear()
                 break
             del self.buffer[:min(starts)]
+            if self.buffer[0] == MAGIC0 and len(self.buffer) >= 2                     and self.buffer[1] == rf_scan.RELAY_MAGIC[1]:
+                size = rf_scan.relay_size(self.buffer)
+                if size is None or (size and len(self.buffer) < size):
+                    break
+                if size:
+                    try:
+                        items.append(rf_scan.decode_rf_scan_relay(self.buffer[:size]))
+                    except ValueError:
+                        pass
+                    else:
+                        del self.buffer[:size]
+                        continue
+                del self.buffer[0]
+                continue
             if self.buffer[0] == MAGIC0:
                 size = _relay_size(self.buffer)
                 if size is None or (size and len(self.buffer) < size):

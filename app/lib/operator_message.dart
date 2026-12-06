@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import 'alert_frame.dart';
+import 'rf_scan.dart';
 
 /// Texte maximal d’un message tactique, en octets UTF-8 : même borne que
 /// `kTacticalTextMax` (`src/core/tactical_msg.h`).
@@ -176,11 +177,12 @@ class DownlinkFrame {
   }
 }
 
-/// Flux USB-OTG de la Sonde : extrait les messages du QG (`FE 4E`) et transmet
-/// tout le reste, dans l’ordre, au décodeur de Trames d’alerte inchangé
-/// ([AlertFrameStream], 24 octets, même resynchronisation).
+/// Flux USB-OTG de la Sonde : extrait les messages du QG (`FE 4E`) et les
+/// bilans de balayage RF (`FE 4F`, 16 octets), et transmet tout le reste, dans
+/// l’ordre, au décodeur de Trames d’alerte inchangé ([AlertFrameStream],
+/// 24 octets, même resynchronisation).
 ///
-/// Priorité aux Trames d’alerte : un candidat `FE 4E` ne s’ouvre qu’entre deux
+/// Priorité aux Trames d’alerte : un candidat `FE 4E`/`FE 4F` ne s’ouvre qu’entre deux
 /// trames (la Sonde écrit chacune d’un seul bloc), si bien qu’un octet `FE`
 /// interne à une alerte ne la retarde jamais. Un candidat invalide ne retient
 /// qu’un octet ; la suite est réexaminée.
@@ -188,9 +190,10 @@ class ProbeUsbStream {
   final AlertFrameStream alerts = AlertFrameStream();
   final List<int> _hold = [];
   int downlinkFrames = 0;
+  int rfScanFrames = 0;
 
-  /// Trames d’alerte ([AlertFrameV2]) et messages du QG ([DownlinkFrame]),
-  /// dans l’ordre du flux.
+  /// Trames d’alerte ([AlertFrameV2]), messages du QG ([DownlinkFrame]) et
+  /// bilans de balayage RF ([RfScanFrame]), dans l’ordre du flux.
   List<Object> feed(List<int> chunk) {
     final events = <Object>[];
     final work = ListQueue<int>.of(chunk);
@@ -207,9 +210,13 @@ class ProbeUsbStream {
       _hold.add(byte);
       final verdict = _candidate();
       if (verdict == null) continue; // attendons la suite
-      if (verdict is DownlinkFrame) {
+      if (verdict is DownlinkFrame || verdict is RfScanFrame) {
         events.add(verdict);
-        downlinkFrames++;
+        if (verdict is DownlinkFrame) {
+          downlinkFrames++;
+        } else {
+          rfScanFrames++;
+        }
         _hold.clear();
         continue;
       }
@@ -225,12 +232,21 @@ class ProbeUsbStream {
     return events;
   }
 
-  /// `null` : incomplet ; [DownlinkFrame] : trame valide ; `false` : rejet.
-  /// Chaque octet est contrôlé dès son arrivée : un bruit commençant par `FE`
-  /// n’est retenu que quelques octets.
+  /// `null` : incomplet ; [DownlinkFrame] ou [RfScanFrame] : trame valide ;
+  /// `false` : rejet. Chaque octet est contrôlé dès son arrivée : un bruit
+  /// commençant par `FE` n’est retenu que quelques octets.
   Object? _candidate() {
     final n = _hold.length;
-    if (n == 2 && _hold[1] != downlinkMagic1) return false;
+    if (n == 2 &&
+        _hold[1] != downlinkMagic1 &&
+        _hold[1] != rfScanResultMagic1) {
+      return false;
+    }
+    if (_hold[1] == rfScanResultMagic1) {
+      if (!RfScanFrame.plausiblePrefix(_hold)) return false;
+      if (n < rfScanFrameSize) return null;
+      return RfScanFrame.decode(_hold) ?? false;
+    }
     if (n == 5 && (_hold[4] < 1 || _hold[4] > operatorTextMaxBytes)) {
       return false;
     }

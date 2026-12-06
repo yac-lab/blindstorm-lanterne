@@ -6,6 +6,8 @@
 #include "core/alert_frame.h"
 #include "core/ld2420_bootstrap.h"
 #include "core/probe_engine.h"
+#include "core/rf_scan_core.h"
+#include "core/rf_scan_frame.h"
 #include "core/tactical_msg.h"
 #include "hal/hal_board.h"
 #include "hal/hal_lora.h"
@@ -16,8 +18,10 @@
 #if BS_NODE_ROLE == BS_ROLE_PROBE
 #include "hal/hal_ble.h"
 #include "hal/hal_imu.h"
+#include "hal/hal_oled.h"
 #include "hal/hal_piezo.h"
 #include "hal/hal_radar.h"
+#include "hal/hal_wifi_scan.h"
 #endif
 
 // Flux USB Serial : uniquement des Trames d'alerte binaires de 24 octets
@@ -29,6 +33,10 @@
 // recopie en sortie les trames FE 4E valides reçues du QG.
 // Les deux radios restent en réception continue hors émission (tour de parole LoRa).
 // Exception : env `probe_diag` (-DBS_DIAG_TEXT=1) = lignes texte de diagnostic, sans binaire.
+// Balayage RF à la demande (voir core/rf_scan_frame.h) : la Sonde accepte aussi
+// « SCAN_RF[:FAST|:FULL] » sur l'USB et la trame FE 50 du QG ; elle écrit le bilan FE 4F
+// (16 o) sur l'USB et l'émet 2 fois en LoRa. La Passerelle traduit « SCAN_RF:FAST|FULL »
+// de la Station en FE 50 (2 émissions) et relaie FE 4F à la Station sous l'enveloppe FE 53.
 // Exception : env `probe_rawradar` (-DBS_RADAR_RAW_USB=1) = octets bruts du LD2420, sans
 // Trame d'alerte (collecte terrain via station/tools/collect_field.py).
 
@@ -83,8 +91,12 @@ constexpr bs::core::LoraTurnTaking::Config kTurns{0U, bs::hw::kLoraRxGuardMaxMs,
 #endif
 
 bs::core::TacticalCommandParser g_cmd;
+bs::core::RfScanCommandParser g_scan_cmd; // « SCAN_RF… », alimenté avec les mêmes octets
 bs::core::LoraTurnTaking g_turns(kTurns);
 uint8_t g_msg_seq = 0U;
+
+// Demande de balayage RF reçue sur l'USB (téléphone côté Sonde, Station côté Passerelle).
+void onScanCommand(bs::core::RfScanMode mode, uint32_t now_ms);
 
 // Lecture USB bornée (kSerialCmdRxBudget octets par tour) : jamais d'attente.
 void serviceCommands(uint32_t now_ms) {
@@ -95,6 +107,9 @@ void serviceCommands(uint32_t now_ms) {
         const int c = Serial.read();
         if (c < 0) {
             return;
+        }
+        if (g_scan_cmd.feed(static_cast<uint8_t>(c), now_ms)) {
+            onScanCommand(g_scan_cmd.mode(), now_ms);
         }
         if (!g_cmd.feed(static_cast<uint8_t>(c), now_ms)) {
             continue;
@@ -154,6 +169,215 @@ bool g_has_pending = false;
 bs::core::TacticalDedup g_down_dedup;
 uint32_t g_down_ignored = 0U; // trames LoRa reçues mais non destinées au téléphone
 
+// ----------------------------------------------------------------------------
+// Balayage RF passif à la demande : BLE dédié puis Wi-Fi promiscuous, jamais en même
+// temps, LoRa en veille et radar / piézo / BLE périodique en pause pendant ~12-20 s.
+// ----------------------------------------------------------------------------
+bs::core::RfScanSession g_scan(kProbeNodeId);
+bs::core::RfScanOutcome g_scan_outcome;
+bs::core::TacticalDedup g_scan_dedup(bs::hw::kRfScanCmdDedupMs); // FE 50 répétée (cmd_seq)
+// Bilan FE 4F : 2 émissions LoRa (même scan_seq), après toute Trame d'alerte en attente.
+bs::core::TacticalTxQueue g_scan_tx(bs::hw::kRfScanResultRepeatMs, bs::hw::kTacticalTtlMs);
+bs::hal::WifiPassiveScanner g_wifi;
+bs::hal::ScanOled g_oled;
+uint8_t g_scan_usb[bs::core::kRfScanFrameSize];
+uint32_t g_scan_usb_ms = 0U;
+uint32_t g_oled_close_ms = 0U;
+uint32_t g_scan_refused = 0U; // demandes ignorées (balayage en cours ou délai de 10 s)
+bool g_scan_usb_pending = false;
+bool g_ble_dedicated = false;
+bool g_oled_closing = false;
+
+const char* scanModeText(bs::core::RfScanMode mode) {
+    return (mode == bs::core::RfScanMode::Full) ? "COMPLET \xC2\xB7 11 CANAUX"
+                                                : "RAPIDE \xC2\xB7 CH 1/6/11";
+}
+
+uint32_t scanEstimateMs(bs::core::RfScanMode mode) {
+    return bs::core::rfScanBleWindowMs(mode) + bs::hw::kRfScanBleDrainMs +
+           bs::core::rfScanWifiPlanMs(mode) + 500U; // init / arrêt du pilote Wi-Fi
+}
+
+uint8_t scanProgressPct(uint32_t now_ms) {
+    const uint32_t pct = (g_scan.elapsedMs(now_ms) * 100U) / scanEstimateMs(g_scan.mode());
+    return static_cast<uint8_t>((pct > 99U) ? 99U : pct);
+}
+
+void requestRfScan(bs::core::RfScanMode mode, bool from_qg, uint32_t now_ms) {
+    if (g_scan.request(mode, from_qg, now_ms) != bs::core::RfScanRequestResult::Accepted) {
+        ++g_scan_refused; // anti-rafale : aucun écho, le demandeur attend le bilan en cours
+        return;
+    }
+    g_scan_outcome = bs::core::RfScanOutcome{};
+    g_ble_dedicated = false;
+    g_oled_closing = false;
+    g_oled.open();
+    g_oled.show("SCAN RF \xC2\xB7 RADIO", scanModeText(mode), "CAPTEURS EN VEILLE", 0U);
+}
+
+// Téléphone (USB-OTG) : « SCAN_RF », « SCAN_RF:FAST » ou « SCAN_RF:FULL ».
+void onScanCommand(bs::core::RfScanMode mode, uint32_t now_ms) {
+    requestRfScan(mode, false, now_ms);
+}
+
+// Bilan recopié sur l'USB-OTG en entier ou pas du tout ; réessayé si le tampon est plein.
+void serviceScanUsb(uint32_t now_ms) {
+#if BS_DIAG_TEXT || BS_RADAR_RAW_USB
+    (void)now_ms;
+    g_scan_usb_pending = false; // port série occupé par le diagnostic texte ou le radar brut
+#else
+    if (!g_scan_usb_pending) {
+        return;
+    }
+    constexpr size_t kLen = bs::core::kRfScanFrameSize;
+    if (Serial.availableForWrite() >= static_cast<int>(kLen)) {
+        if (Serial.write(g_scan_usb, kLen) < kLen) {
+            ++g_usb_skipped;
+        }
+        g_scan_usb_pending = false;
+    } else if ((now_ms - g_scan_usb_ms) > bs::hw::kRfScanUsbRetryMs) {
+        g_scan_usb_pending = false;
+        ++g_usb_skipped;
+    }
+#endif
+}
+
+// OLED : laissé sur « ENVOI » le temps des deux émissions LoRa (5 s au plus), puis éteint.
+void serviceOled(uint32_t now_ms) {
+    if (!g_oled_closing) {
+        return;
+    }
+    if (g_scan_tx.empty() || static_cast<int32_t>(now_ms - g_oled_close_ms) >= 0) {
+        g_oled.close();
+        g_oled_closing = false;
+    }
+}
+
+void startWifiPhase(uint32_t now_ms) {
+    g_scan.enterWifi();
+    if (!g_wifi.start(g_scan.mode(), now_ms)) {
+        g_scan_outcome.wifi_ok = false; // le bilan BLE est publié quand même
+        g_scan.enterFinish();
+    }
+}
+
+void stopWifiPhase(bool interrupted) {
+    const bs::hal::WifiScanResult r = g_wifi.stop(interrupted);
+    g_scan_outcome.wifi_ok = r.ok;
+    g_scan_outcome.wifi = r.summary;
+    g_scan_outcome.channels_scanned = r.channels_scanned;
+    g_scan_outcome.partial = g_scan_outcome.partial || r.partial;
+    g_scan.enterFinish();
+}
+
+void finishRfScan(uint32_t now_ms) {
+    if (g_wifi.running()) {
+        stopWifiPhase(true);
+    }
+    // Capteurs, BLE périodique et LoRa réactivés immédiatement.
+    g_ble.resumePeriodic(now_ms);
+    g_lora.resume();
+    g_turns.noteTxDone(now_ms); // fenêtre d'écoute avant notre première émission
+    const bs::core::RfScanFrame frame = g_scan.complete(g_scan_outcome, now_ms);
+    g_scan_outcome = bs::core::RfScanOutcome{}; // aucune donnée de balayage conservée
+    if (bs::core::encodeRfScanFrame(frame, g_scan_usb, sizeof(g_scan_usb)) ==
+        bs::core::RfScanFrameStatus::Ok) {
+        g_scan_usb_pending = true;
+        g_scan_usb_ms = now_ms;
+        serviceScanUsb(now_ms);
+        (void)g_scan_tx.push(g_scan_usb, sizeof(g_scan_usb), now_ms);
+    }
+    char detail[24];
+    (void)snprintf(detail, sizeof(detail), "BLE %u WIFI %u AP %u",
+                   static_cast<unsigned>(frame.ble_count),
+                   static_cast<unsigned>(frame.wifi_clients),
+                   static_cast<unsigned>(frame.wifi_aps));
+    g_oled.show("SCAN RF \xC2\xB7 ENVOI", detail, "CAPTEURS ACTIFS", 100U);
+    g_oled_close_ms = now_ms + 5000U;
+    g_oled_closing = true;
+}
+
+// Boucle de la Sonde pendant un balayage : IMU et Trames d'alerte (heartbeats) restent
+// recopiées sur l'USB-OTG ; rien n'est confié à la LoRa (en veille) ; le radar est vidé
+// sans être interprété (signal perdu au-delà de 3 s, signalé honnêtement par flags 0x04).
+void rfScanLoop(uint32_t now_ms) {
+    serviceCommands(now_ms); // « SCAN_RF » redondant ignoré ; « MSG: » mis en file
+    uint8_t rx[64];
+    (void)g_radar.read(rx, sizeof(rx)); // radar en veille : octets jetés
+    int16_t ax = 0;
+    int16_t ay = 0;
+    int16_t az = 0;
+    if (g_imu.poll(now_ms, ax, ay, az)) {
+        g_engine.feedImuAccel(ax, ay, az, now_ms);
+    }
+    bs::core::AlertFrameV2 frame;
+    uint8_t encoded[bs::core::kAlertFrameSize];
+    if (g_engine.poll(now_ms, frame) &&
+        bs::core::encodeAlertFrame(frame, encoded, sizeof(encoded)) == bs::core::AlertFrameStatus::Ok) {
+        mirrorToUsb(encoded);
+        g_engine.notifyTxStarted(now_ms); // cadence habituelle conservée sur l'USB
+    }
+
+    if (g_scan.overdue(now_ms) && (g_scan.phase() != bs::core::RfScanPhase::Finish)) {
+        g_ble.abortDedicated(); // garde-fou : balayage interrompu, bilan partiel
+        g_scan_outcome.partial = true;
+        if (g_wifi.running()) {
+            stopWifiPhase(true);
+        }
+        g_scan.enterFinish();
+    }
+
+    char title[24];
+    switch (g_scan.phase()) {
+        case bs::core::RfScanPhase::WaitRadioIdle: {
+            pollRadio(now_ms); // laisse aboutir une émission en cours
+            const bool ble_idle = g_ble.pausePeriodic(now_ms);
+            if (!ble_idle && g_scan.elapsedMs(now_ms) < bs::hw::kRfScanRadioWaitMaxMs) {
+                break;
+            }
+            if (!g_scan.radioReady(g_lora.txBusy(), now_ms)) {
+                break;
+            }
+            g_lora.suspend(); // STDBY + PA coupé ; une émission résiduelle est abandonnée
+            g_has_pending = false;
+            g_turns.idle();
+            g_ble_dedicated = g_ble.startDedicated(now_ms, bs::core::rfScanBleWindowMs(g_scan.mode()));
+            g_oled.show("SCAN RF \xC2\xB7 BLE", scanModeText(g_scan.mode()), "CAPTEURS EN VEILLE",
+                        scanProgressPct(now_ms));
+            break;
+        }
+        case bs::core::RfScanPhase::Ble:
+            if (!g_ble_dedicated) {
+                startWifiPhase(now_ms); // pile BLE absente : BLE non OK, Wi-Fi quand même
+                break;
+            }
+            if (g_ble.pollDedicated(now_ms, g_scan_outcome.ble)) {
+                g_scan_outcome.ble_ok = true; // pile drainée : aucun chevauchement 2,4 GHz
+                startWifiPhase(now_ms);
+                break;
+            }
+            g_oled.show("SCAN RF \xC2\xB7 BLE", scanModeText(g_scan.mode()), "CAPTEURS EN VEILLE",
+                        scanProgressPct(now_ms));
+            break;
+        case bs::core::RfScanPhase::Wifi:
+            if (g_wifi.poll(now_ms)) {
+                stopWifiPhase(false);
+                break;
+            }
+            (void)snprintf(title, sizeof(title), "SCAN RF \xC2\xB7 WIFI %u/%u",
+                           static_cast<unsigned>(g_wifi.channelRank()),
+                           static_cast<unsigned>(g_wifi.planLength()));
+            g_oled.show(title, scanModeText(g_scan.mode()), "CAPTEURS EN VEILLE",
+                        scanProgressPct(now_ms));
+            break;
+        case bs::core::RfScanPhase::Finish:
+            finishRfScan(now_ms);
+            break;
+        case bs::core::RfScanPhase::Idle:
+            break;
+    }
+}
+
 void mirrorDownlinkToUsb(const uint8_t* frame, size_t len) {
 #if BS_DIAG_TEXT || BS_RADAR_RAW_USB
     (void)frame; // port série occupé par le diagnostic texte ou le radar brut
@@ -171,6 +395,19 @@ void serviceDownlink(uint32_t now_ms) {
     int16_t rssi = 0;
     int8_t snr_qdb = 0;
     if (!g_lora.receive(buf, sizeof(buf), len, rssi, snr_qdb)) {
+        return;
+    }
+    // Commande de balayage RF du QG (FE 50) : cible 0 ou cette Sonde, dédupliquée par
+    // cmd_seq sur 5 s (la Passerelle l'émet 2 fois).
+    bs::core::RfScanCmdFrame scan_cmd{};
+    if (bs::core::decodeRfScanCmd(buf, len, scan_cmd) == bs::core::RfScanFrameStatus::Ok) {
+        if (((scan_cmd.target_node_id == bs::core::kRfScanBroadcastNode) ||
+             (scan_cmd.target_node_id == kProbeNodeId)) &&
+            g_scan_dedup.accept(scan_cmd.cmd_seq, now_ms)) {
+            requestRfScan(static_cast<bs::core::RfScanMode>(scan_cmd.mode), true, now_ms);
+        } else {
+            ++g_down_ignored;
+        }
         return;
     }
     // Seules les trames FE 4E valides comptent : FE 4D et Trames d'alerte (d'une autre
@@ -216,15 +453,21 @@ void serviceLora(uint32_t now_ms) {
         }
         return; // la Trame d'alerte passe toujours avant un message
     }
-    // Message tactique : seulement quand aucune Trame d'alerte n'attend la radio.
+    // Message tactique puis bilan de balayage RF : seulement quand aucune Trame d'alerte
+    // n'attend la radio.
     size_t len = 0U;
+    bs::core::TacticalTxQueue* queue = &g_msg_tx;
     const uint8_t* msg = g_msg_tx.due(now_ms, len);
+    if (msg == nullptr) {
+        queue = &g_scan_tx;
+        msg = g_scan_tx.due(now_ms, len);
+    }
     if (msg == nullptr) {
         g_turns.idle();
         return;
     }
     if (mayTransmit(now_ms, false) && g_lora.send(msg, len, now_ms)) {
-        g_msg_tx.markSent(now_ms);
+        queue->markSent(now_ms);
         g_turns.noteTxStarted();
     }
 }
@@ -233,6 +476,12 @@ void probeLoop(uint32_t now_ms) {
 #if BS_DIAG_TEXT
     g_diag.tick(now_ms, g_engine, g_piezo, g_lora);
 #endif
+    if (g_scan.active()) {
+        rfScanLoop(now_ms);
+        return;
+    }
+    serviceScanUsb(now_ms);
+    serviceOled(now_ms);
     // Init bornée du LD2420 (mode énergie 0x04), entièrement non bloquante.
     uint8_t cmd[bs::core::kLd2420CmdMaxBytes];
     const size_t cmd_len = g_radar_boot.step(now_ms, g_engine.parser(), cmd, sizeof(cmd));
@@ -272,7 +521,8 @@ void probeLoop(uint32_t now_ms) {
     serviceCommands(now_ms);
 
     uint16_t ble = 0U;
-    const bool ble_allowed = !g_lora.txBusy() && !g_has_pending && g_msg_tx.empty();
+    const bool ble_allowed =
+        !g_lora.txBusy() && !g_has_pending && g_msg_tx.empty() && g_scan_tx.empty();
     if (g_ble.poll(now_ms, ble_allowed, ble)) {
         g_engine.feedBleCount(ble, now_ms);
 #if BS_DIAG_TEXT
@@ -299,6 +549,33 @@ void probeLoop(uint32_t now_ms) {
 #else // BS_ROLE_GATEWAY
 
 uint32_t g_msg_usb_skipped = 0U; // messages relayés non écrits (hôte lent ou absent)
+uint32_t g_scan_usb_skipped = 0U; // bilans RF relayés non écrits
+
+// Commande de balayage RF (FE 50, toutes les Sondes) : 2 émissions à ~700 ms, même
+// cmd_seq, envoi initial calé sur une trame de la Sonde comme les messages FE 4E.
+bs::core::TacticalTxQueue g_scan_cmd_tx(bs::hw::kRfScanCmdRepeatMs, bs::hw::kTacticalTtlMs);
+uint8_t g_scan_cmd_seq = 0U;
+
+// Station : « SCAN_RF:FAST » ou « SCAN_RF:FULL » -> trame FE 50.
+void onScanCommand(bs::core::RfScanMode mode, uint32_t now_ms) {
+    bs::core::RfScanCmdFrame cmd{};
+    cmd.target_node_id = bs::core::kRfScanBroadcastNode;
+    cmd.cmd_seq = g_scan_cmd_seq++;
+    cmd.mode = static_cast<uint8_t>(mode);
+    uint8_t encoded[bs::core::kRfScanCmdFrameSize];
+    if (bs::core::encodeRfScanCmd(cmd, encoded, sizeof(encoded)) == bs::core::RfScanFrameStatus::Ok) {
+        (void)g_scan_cmd_tx.push(encoded, sizeof(encoded), now_ms); // refus compté par la file
+    }
+}
+
+// Enveloppe USB d'un bilan RF (FE 53 + RSSI/SNR + 16 octets FE 4F), en entier ou pas du tout.
+void relayRfScanToUsb(const uint8_t* frame, size_t len, int16_t rssi_dbm, int8_t snr_qdb) {
+    uint8_t relay[bs::core::kRfScanRelaySize];
+    const size_t n = bs::core::encodeRfScanRelay(frame, len, rssi_dbm, snr_qdb, relay, sizeof(relay));
+    if (n == 0U || Serial.availableForWrite() < static_cast<int>(n) || Serial.write(relay, n) < n) {
+        ++g_scan_usb_skipped;
+    }
+}
 
 // Enveloppe USB d'un message tactique (RSSI/SNR de la Passerelle), écrite en entier ou pas du tout.
 void relayTacticalToUsb(const uint8_t* frame, size_t len, int16_t rssi_dbm, int8_t snr_qdb) {
@@ -315,6 +592,16 @@ void receiveUplink(uint32_t now_ms) {
     int16_t rssi = 0;
     int8_t snr_qdb = 0;
     if (!g_lora.receive(buf, sizeof(buf), len, rssi, snr_qdb)) {
+        return;
+    }
+    // Bilan de balayage RF (FE 4F, 16 o) reconnu avant toute autre trame ; une commande
+    // FE 50 (d'une autre Passerelle) est ignorée.
+    if (bs::core::isRfScanFrame(buf, len)) {
+        relayRfScanToUsb(buf, len, rssi, snr_qdb);
+        g_turns.notePeerHeard(now_ms); // la Sonde vient d'émettre : elle écoute
+        return;
+    }
+    if (bs::core::isRfScanCmd(buf, len)) {
         return;
     }
     // Magic tactique testé avant le CRC : une Trame d'alerte garde son chemin historique.
@@ -338,22 +625,28 @@ void receiveUplink(uint32_t now_ms) {
 // toujours reportée pendant une réception en cours.
 void serviceDownlink(uint32_t now_ms) {
     size_t len = 0U;
+    bs::core::TacticalTxQueue* queue = &g_msg_tx;
     const uint8_t* msg = g_msg_tx.due(now_ms, len);
+    if (msg == nullptr) {
+        queue = &g_scan_cmd_tx; // commande FE 50 après les messages FE 4E
+        msg = g_scan_cmd_tx.due(now_ms, len);
+    }
     if (msg == nullptr) {
         g_turns.idle();
         return;
     }
-    const bool initial = (g_msg_tx.dueSent() == 0U);
+    const bool initial = (queue->dueSent() == 0U);
+    // LoraRadio (écoute au repos) repasse en réception continue dès la fin du TX.
     if (mayTransmit(now_ms, initial) && g_lora.send(msg, len, now_ms)) {
-        g_msg_tx.markSent(now_ms);
+        queue->markSent(now_ms);
         g_turns.noteTxStarted();
     }
 }
 
 void gatewayLoop(uint32_t now_ms) {
     pollRadio(now_ms);       // fin TX -> écoute continue aussitôt ; ré-init si panne
-    serviceCommands(now_ms); // « MSG:<texte> » de la Station -> file FE 4E
-    receiveUplink(now_ms);   // Trames d'alerte et FE 4D -> USB (jamais FE 4E)
+    serviceCommands(now_ms); // « MSG:<texte> » -> FE 4E ; « SCAN_RF:… » -> FE 50
+    receiveUplink(now_ms);   // Trames d'alerte, FE 4D (FE 52) et FE 4F (FE 53) -> USB
     serviceDownlink(now_ms);
 }
 
@@ -373,6 +666,12 @@ void setup() {
     // msg_seq sur 5 s : Station pour FE 4D, Sonde pour FE 4E) ne confond pas un nouveau
     // message avec l'ancien.
     g_msg_seq = static_cast<uint8_t>(esp_random() & 0xFFU);
+#if BS_NODE_ROLE == BS_ROLE_PROBE
+    // scan_seq de départ aléatoire : la Station déduplique (node_id, scan_seq) sur 5 s.
+    g_scan = bs::core::RfScanSession(kProbeNodeId, static_cast<uint8_t>(esp_random() & 0xFFU));
+#else
+    g_scan_cmd_seq = static_cast<uint8_t>(esp_random() & 0xFFU);
+#endif
 #if BS_NODE_ROLE == BS_ROLE_PROBE
     (void)g_radar.begin();
     (void)g_imu.begin();

@@ -182,10 +182,15 @@ class _OperatorComposerState extends State<OperatorComposer> {
     final closed = !feed.probeOpen;
     final status = closed
         ? 'Port USB fermé · ouvrez la Sonde pour transmettre.'
+        : feed.rfScanActive
+        ? 'Balayage RF en cours · LoRa en veille, envoi possible après le bilan.'
         : feed.operatorSending
         ? 'Écriture USB en cours…'
         : feed.operatorStatus;
-    final failed = closed || (!feed.operatorSending && feed.operatorFailed);
+    final failed =
+        closed ||
+        feed.rfScanActive ||
+        (!feed.operatorSending && feed.operatorFailed);
     final orders = feed.operatorMessages
         .where((message) => message.fromQg)
         .take(OperatorComposer.threadCount)
@@ -424,6 +429,8 @@ class _StationComposerState extends State<_StationComposer> {
     final offline = !feed.stationSerialConnected;
     final status = offline
         ? 'Passerelle déconnectée · envoi impossible.'
+        : feed.rfScanActive
+        ? 'Balayage RF en cours · la Sonde n’écoute pas la LoRa.'
         : feed.operatorStatus;
     return Container(
       padding: const EdgeInsets.all(12),
@@ -475,7 +482,7 @@ class _StationComposerState extends State<_StationComposer> {
             const SizedBox(height: 6),
             _SendStatus(
               status,
-              failed: offline || feed.operatorFailed,
+              failed: offline || feed.rfScanActive || feed.operatorFailed,
               okColor: qgColor,
             ),
           ],

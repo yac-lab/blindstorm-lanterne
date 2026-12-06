@@ -29,7 +29,8 @@ class ProbeDevice {
 }
 
 /// Liaison Série USB-OTG avec la Sonde, qui recopie ses Trames d’alerte
-/// (24 octets, sans séparateur) sur son port USB.
+/// (24 octets, sans séparateur), les messages du QG (`FE 4E`) et ses bilans
+/// de balayage RF (`FE 4F`, 16 octets) sur son port USB.
 abstract class ProbeLink {
   static const baudRate = 115200;
 
@@ -53,8 +54,9 @@ abstract class ProbeLink {
 
   Future<void> close();
 
-  /// Écrit des octets vers la Sonde (ligne `MSG:<texte>` + LF). Échoue si
-  /// le port est fermé ou si la plateforme n’a pas d’USB-OTG.
+  /// Écrit des octets vers la Sonde (ligne `MSG:<texte>` ou
+  /// `SCAN_RF:FAST|FULL` + LF). Échoue si le port est fermé ou si la
+  /// plateforme n’a pas d’USB-OTG.
   Future<void> write(Uint8List bytes) =>
       Future.error(UnsupportedError('Écriture USB indisponible'));
 

@@ -9,6 +9,7 @@ import 'alert_frame.dart';
 import 'operator_message.dart';
 import 'platform/probe_link.dart';
 import 'platform/voice_player.dart';
+import 'rf_scan.dart';
 
 enum Scenario {
   absent('Absence'),
@@ -207,6 +208,20 @@ class BlindStormFeed extends ChangeNotifier {
   /// Même fenêtre que la déduplication de la Sonde (`kTacticalDedupMs`).
   static const downlinkDedupWindow = Duration(seconds: 5);
 
+  /// Bilans de balayage RF conservés (même capacité que la reprise Station).
+  static const rfScanHistoryMax = 10;
+
+  /// Délai anti-rafale de la Sonde après un balayage (`kRfScanCooldownMs`).
+  static const rfScanCooldown = Duration(seconds: 10);
+
+  /// Même fenêtre que la déduplication Station des bilans (`RF_SCAN_DEDUP_SECONDS`).
+  static const rfScanDedupWindow = Duration(seconds: 5);
+
+  /// Attente d’un bilan au-delà de la durée estimée : USB-OTG direct, puis
+  /// QG (commande LoRa sans accusé de réception, 2 émissions, tour de parole).
+  static const rfScanUsbMargin = Duration(seconds: 15);
+  static const rfScanQgMargin = Duration(seconds: 25);
+
   final VoicePlayer _player;
   final ProbeLink _probe;
   final WebSocketChannel Function(Uri uri) _connector;
@@ -253,15 +268,70 @@ class BlindStormFeed extends ChangeNotifier {
   /// Passerelle ouverte par la Station en Série (`serial_connected`).
   bool stationSerialConnected = false;
 
+  /// Bilans de balayage RF passif, du plus récent au plus ancien (10 au plus).
+  final List<RfScanResult> rfScans = [];
+
+  /// Balayage en cours : demandé ici (USB-OTG ou QG) ou annoncé par la Station.
+  RfScanPhase rfScanPhase = RfScanPhase.idle;
+  RfScanMode? rfScanMode;
+  DateTime? rfScanStartedAt;
+
+  /// Fin du délai anti-rafale après un bilan.
+  DateTime? rfScanCooldownUntil;
+
+  /// Retour de la dernière demande (QG : « Commande transmise… », erreurs).
+  String? rfScanStatus;
+
+  /// Demande partie par la Station (QG) : aucune preuve de réception radio.
+  bool rfScanViaQg = false;
+
+  /// Balayage RF proposé : Sonde USB-OTG ou Station en Série (jamais en Démo
+  /// ni en rejeu de scénario, où aucune Sonde n’écoute).
+  bool get rfScanAvailable =>
+      probeSelected || (stationActive && stationScenario == null);
+  bool get rfScanActive => rfScanPhase == RfScanPhase.scanning;
+  bool get canTriggerRfScan =>
+      rfScanAvailable &&
+      (rfScanPhase == RfScanPhase.idle || rfScanPhase == RfScanPhase.error) &&
+      (probeSelected ? probeOpen : stationSerialConnected);
+
+  /// Temps restant estimé du balayage en cours (jamais négatif).
+  Duration? get rfScanRemaining {
+    final start = rfScanStartedAt;
+    final mode = rfScanMode;
+    if (!rfScanActive || start == null || mode == null) return null;
+    final left = mode.estimate - _clock().difference(start);
+    return left.isNegative ? Duration.zero : left;
+  }
+
+  /// Avancement estimé 0..1 du balayage en cours.
+  double? get rfScanProgress {
+    final left = rfScanRemaining;
+    final mode = rfScanMode;
+    if (left == null || mode == null) return null;
+    return (1 - left.inMilliseconds / mode.estimate.inMilliseconds).clamp(0, 1);
+  }
+
+  /// Délai anti-rafale restant après un bilan.
+  Duration? get rfScanCooldownLeft {
+    final until = rfScanCooldownUntil;
+    if (rfScanPhase != RfScanPhase.cooldown || until == null) return null;
+    final left = until.difference(_clock());
+    return left.isNegative ? Duration.zero : left;
+  }
+
   bool get operatorCoolingDown => _operatorCooldown?.isActive ?? false;
   bool get canSendOperatorMessage =>
-      probeOpen && !operatorSending && !operatorCoolingDown;
+      probeOpen && !operatorSending && !operatorCoolingDown && !rfScanActive;
 
   /// Bloc d’envoi QG → Sonde : Station en Série uniquement (jamais en Démo ni
   /// en rejeu, où aucune Passerelle n’existe).
   bool get canComposeToProbe => stationActive && stationScenario == null;
   bool get canSendToProbe =>
-      canComposeToProbe && stationSerialConnected && !operatorCoolingDown;
+      canComposeToProbe &&
+      stationSerialConnected &&
+      !operatorCoolingDown &&
+      !rfScanActive;
 
   bool get probeSupported => _probe.supported;
   AlertFrameStream get probeDecoder => _usb.alerts;
@@ -306,6 +376,8 @@ class BlindStormFeed extends ChangeNotifier {
   Timer? _reconnect;
   Timer? _replay;
   Timer? _operatorCooldown;
+  Timer? _rfScanTimeout;
+  Timer? _rfScanCooldownTimer;
   Map<String, dynamic>? _captures;
   Set<String> _assets = {};
   final Map<int, Assessment> _assessments = {};
@@ -461,6 +533,17 @@ class BlindStormFeed extends ChangeNotifier {
               operatorStatus = 'Transmis à la Passerelle · sans AR radio';
               operatorFailed = false;
             }
+          case 'rf_scan_result':
+            // Bilan relayé par la Passerelle (FE 53) ; la reprise d’état les
+            // rejoue du plus ancien au plus récent.
+            _receiveRfScan(RfScanResult.fromStation(data));
+          case 'rf_scan_status' when data['state'] == 'requested':
+            _rfScanRequested(RfScanMode.fromWire(data['mode']));
+          case 'error' when _rfScanErrors.contains(data['code']):
+            final reason = data['reason'];
+            _failRfScan(
+              'Balayage non lancé${reason is String ? ' · $reason' : ''}.',
+            );
           case 'error'
               when data['code'] == 'operator_message_invalid' ||
                   data['code'] == 'operator_message_failed':
@@ -669,6 +752,10 @@ class BlindStormFeed extends ChangeNotifier {
         _receiveDownlink(event);
         continue;
       }
+      if (event is RfScanFrame) {
+        _receiveRfScan(RfScanResult.fromFrame(event, _clock()));
+        continue;
+      }
       final frame = event as AlertFrameV2;
       final previous = _lastFrame ?? _baselineFrame;
       if (previous != null && previous.nodeId == frame.nodeId) {
@@ -796,6 +883,133 @@ class BlindStormFeed extends ChangeNotifier {
     });
     notifyListeners();
     return true;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Balayage RF passif à la demande (BLE + Wi-Fi 2,4 GHz)
+  // ---------------------------------------------------------------------------
+
+  static const _rfScanErrors = {
+    'rf_scan_invalid',
+    'rf_scan_failed',
+    'rf_scan_cooldown',
+  };
+
+  /// Lance un balayage RF : `SCAN_RF:FAST|FULL` + LF sur l’USB-OTG (Vue Sonde)
+  /// ou `trigger_rf_scan` vers la Station (QG), qui le transmet à la
+  /// Passerelle puis en LoRa (trame `FE 50`, sans accusé de réception radio).
+  /// Le bilan `FE 4F` arrive ~12 s (rapide) ou ~20 s (complet) plus tard.
+  /// Vrai si la demande est partie.
+  Future<bool> triggerRfScan(RfScanMode mode) async {
+    if (!canTriggerRfScan) {
+      if (rfScanAvailable &&
+          rfScanPhase != RfScanPhase.scanning &&
+          rfScanPhase != RfScanPhase.cooldown) {
+        _failRfScan(
+          probeSelected
+              ? 'Port USB fermé · balayage non lancé.'
+              : 'Passerelle déconnectée · balayage non lancé.',
+        );
+      }
+      return false;
+    }
+    if (probeSelected) {
+      _startRfScan(mode, viaQg: false);
+      notifyListeners();
+      try {
+        await _probe.write(mode.command);
+      } on Object catch (error) {
+        if (_disposed) return false;
+        _failRfScan('Échec de l’écriture USB : ${_reason(error)}');
+        return false;
+      }
+      return true;
+    }
+    _socket!.sink.add(
+      jsonEncode({'type': 'trigger_rf_scan', 'mode': mode.wire}),
+    );
+    _startRfScan(mode, viaQg: true);
+    rfScanStatus = 'Envoi à la Station…';
+    notifyListeners();
+    return true;
+  }
+
+  void _startRfScan(RfScanMode mode, {required bool viaQg}) {
+    _rfScanCooldownTimer?.cancel();
+    _rfScanTimeout?.cancel();
+    rfScanPhase = RfScanPhase.scanning;
+    rfScanMode = mode;
+    rfScanStartedAt = _clock();
+    rfScanCooldownUntil = null;
+    rfScanViaQg = viaQg;
+    rfScanStatus = null;
+    _rfScanTimeout = Timer(
+      mode.estimate + (viaQg ? rfScanQgMargin : rfScanUsbMargin),
+      () {
+        if (_disposed || rfScanPhase != RfScanPhase.scanning) return;
+        _failRfScan(
+          viaQg
+              ? 'Aucun bilan reçu · commande LoRa sans accusé de réception (Sonde hors de portée ou occupée).'
+              : 'Aucun bilan reçu de la Sonde · balayage refusé (10 s entre deux balayages) ou firmware non compatible.',
+        );
+      },
+    );
+  }
+
+  /// La Station a écrit `SCAN_RF:…` sur l’USB de la Passerelle (diffusé à tous
+  /// les clients du QG).
+  void _rfScanRequested(RfScanMode? mode) {
+    if (mode == null) return;
+    if (rfScanPhase != RfScanPhase.scanning) _startRfScan(mode, viaQg: true);
+    rfScanStatus = 'Commande transmise à la Passerelle · sans AR radio';
+  }
+
+  void _failRfScan(String status) {
+    _rfScanTimeout?.cancel();
+    rfScanPhase = RfScanPhase.error;
+    rfScanStatus = status;
+    if (!_disposed) notifyListeners();
+  }
+
+  /// Bilan reçu (USB-OTG ou Station) : historique dédupliqué (même Sonde,
+  /// même `scan_seq` à moins de 5 s), fin du balayage en cours et délai
+  /// anti-rafale aligné sur celui de la Sonde.
+  void _receiveRfScan(RfScanResult result) {
+    final duplicate = rfScans.any(
+      (known) =>
+          known.nodeId == result.nodeId &&
+          known.scanSeq == result.scanSeq &&
+          known.time.difference(result.time).abs() < rfScanDedupWindow,
+    );
+    if (duplicate) return;
+    rfScans.insert(0, result);
+    if (rfScans.length > rfScanHistoryMax) rfScans.removeLast();
+    final age = _clock().difference(result.time);
+    if (age >= rfScanCooldown) return; // reprise d’état : bilan ancien
+    _rfScanTimeout?.cancel();
+    _rfScanCooldownTimer?.cancel();
+    rfScanPhase = RfScanPhase.cooldown;
+    rfScanStatus = null;
+    final left = age.isNegative ? rfScanCooldown : rfScanCooldown - age;
+    rfScanCooldownUntil = _clock().add(left);
+    _rfScanCooldownTimer = Timer(left, () {
+      if (_disposed || rfScanPhase != RfScanPhase.cooldown) return;
+      rfScanPhase = RfScanPhase.idle;
+      rfScanCooldownUntil = null;
+      notifyListeners();
+    });
+  }
+
+  void _resetRfScan() {
+    _rfScanTimeout?.cancel();
+    _rfScanCooldownTimer?.cancel();
+    rfScans.clear();
+    rfScanPhase = RfScanPhase.idle;
+    rfScanMode = null;
+    rfScanStartedAt = null;
+    rfScanCooldownUntil = null;
+    rfScanStatus = null;
+    rfScanViaQg = false;
   }
 
   static String _reason(Object error) => switch (error) {
@@ -1012,6 +1226,7 @@ class BlindStormFeed extends ChangeNotifier {
     operatorFailed = false;
     _stationSendPending = false;
     _downlinkSeen.clear();
+    _resetRfScan();
     _assessments.clear();
     _confirmedClass.clear();
     _speaking = null;
@@ -1026,6 +1241,8 @@ class BlindStormFeed extends ChangeNotifier {
     _reconnect?.cancel();
     _replay?.cancel();
     _operatorCooldown?.cancel();
+    _rfScanTimeout?.cancel();
+    _rfScanCooldownTimer?.cancel();
     _pending = null;
     _player
       ..onEnded = null

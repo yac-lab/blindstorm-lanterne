@@ -1,21 +1,107 @@
-# Repérage RF passif (BLE) — état actuel et Phase 2 Wi-Fi
+# Repérage RF passif — BLE périodique et balayage BLE + Wi-Fi à la demande
 
-## Aujourd'hui : BLE passif uniquement (`src/hal/hal_ble.*`, pile NimBLE)
+Nous, Équipe Lanterne, comptons les appareils 2,4 GHz proches de la Sonde **sans jamais émettre**. Nous n'utilisons que l'écoute passive, et le résultat est un **indicateur probabiliste**, jamais une preuve de présence humaine. Un téléphone peut changer d'adresse (il est alors compté plusieurs fois) ou rester muet (il n'est pas compté du tout).
 
-- La Sonde lance un scan BLE **passif** non bloquant, borné à `1,5 s`. Le premier scan est éligible après `5 s` et l’échéance suivante est fixée `10 s` après la fin du scan. Le scan démarre uniquement quand la LoRa est libre (pas de TX en cours ni de Trame d'alerte en attente). Un scan déjà lancé va jusqu'à son terme.
-- Seuls les appareils **proches** sont comptés (`RSSI >= -85 dBm`, soit environ 5 à 15 m en champ libre pour un téléphone). Le compte est dédupliqué par adresse dans un tableau statique et plafonné à `32`.
-- `ble_count` (1 octet de l'`AlertFrameV2`) publie le **maximum des deux derniers scans**. Un appareil qui émet par intermittence et manque une fenêtre de 1,5 s ne fait donc pas retomber le compte à 0 (constaté sur la Sonde le 06/12 : 1 → 0 → 1 sans lissage). En contrepartie, un appareil parti reste compté jusqu’à la fin des deux fenêtres suivantes, selon leur démarrage. La valeur n'est pas remise à 0 pendant les rafales LoRa.
-- Un `ble_count = 0` ne prouve pas l'absence de téléphone : un téléphone dont le Bluetooth est activé n'émet pas forcément d'annonces BLE.
-- Vie privée : aucune adresse MAC ni aucun nom ne sort du module. Les adresses sont effacées de la RAM après chaque scan, en même temps que les résultats de la pile (`clearResults()`, appelé au minimum `100 ms` après l’arrêt, une fois la pile au repos).
-- Pourquoi le BLE seul : un seul octet dans la trame, aucune émission, et des fenêtres d’écoute bornées. L’autonomie sur USB-OTG reste à mesurer.
+## 1. Scan BLE périodique (`src/hal/hal_ble.*`, pile NimBLE)
 
-## Phase 2 (non implémentée) : Wi-Fi passif par *time-slicing*
+- **Rythme :** la Sonde lance un scan BLE **passif** non bloquant, borné à `1,5 s`. Le premier scan est éligible après `5 s`. L'échéance suivante tombe `10 s` après la fin du scan. Le scan ne démarre que si la LoRa est libre : pas de TX en cours, aucune Trame d'alerte, aucun message ni bilan RF en attente.
+- **Ce qui est compté :** seuls les appareils au-dessus de `−85 dBm` (environ 5 à 15 m en champ libre). Ils sont dédupliqués par **hachage FNV-1a 32 bits** de l'adresse (`BleScanTally`, 128 entrées statiques), et le compte publié est plafonné à `32`.
+- **Valeur publiée :** `ble_count` (1 octet de l'`AlertFrameV2`) vaut le **maximum des deux derniers scans**. Un appareil intermittent ne fait donc pas retomber le compte à 0 (constaté le 06/12 : 1 → 0 → 1 sans lissage).
+- **Limite :** un `ble_count = 0` ne prouve pas l'absence de téléphone.
 
-Le bouton lancerait un créneau de repérage Wi-Fi de 12 s. Le filtre viserait les *Probe Requests* émises par les appareils à la recherche de réseaux. Les balises des routeurs fixes seraient hors du filtre.
+## 2. Balayage RF à la demande (BLE puis Wi-Fi) — implémenté
 
-1. Il ne s'active qu'au repos : aucune Trame d'alerte en attente, aucun TX LoRa, et au moins `N s` depuis la dernière alerte.
-2. Il alterne avec le BLE, sans jamais les faire tourner en même temps : la radio 2,4 GHz et l'antenne de l'ESP32-S3 sont partagées.
-3. Il utilise le mode *promiscuous* en réception seule (`WIFI_MODE_NULL`), filtre les trames de gestion de sous-type `0x04`, applique un seuil RSSI et un saut de canaux 1/6/11 d'environ `300 ms` chacun.
-4. Les adresses MAC des *probe requests* sont souvent aléatoires. Elles sont dédupliquées par hachage tronqué en RAM, effacées après chaque créneau, et ne sont jamais transmises.
-5. Le contrat ne change pas : le compte Wi-Fi s'additionne au compte BLE dans `ble_count` (saturé à 255), ou utilise un bit libre de `flags` (bits 4 à 7). Les 24 octets ne bougent pas, mais un nouveau bit impose de mettre à jour ensemble `kAlertFlagMask`, `station/` et `feed.dart` (skill `contract-sync`).
-6. Prérequis : mesurer le courant de crête au banc (Wi-Fi RX et LoRa à 14 dBm) sur la sortie OTG avant toute activation. C'est le risque de redémarrage identifié en décembre 2026.
+### Déclenchement
+
+| Origine | Chemin |
+| :--- | :--- |
+| Téléphone (Vue Sonde, USB-OTG) | Ligne `SCAN_RF\n` (rapide), `SCAN_RF:FAST\n` ou `SCAN_RF:FULL\n` écrite sur le port de la Sonde |
+| QG (Station Web) | WebSocket `{"type":"trigger_rf_scan","mode":"fast"\|"full"}` → Station → `SCAN_RF:FAST\|FULL\n` sur l'USB de la Passerelle → trame LoRa `FE 50` émise 2 fois (700 ms d'écart) |
+
+La Sonde accepte `FE 50` si `target_node_id` vaut `0` (toutes les Sondes) ou son propre identifiant. Elle déduplique `cmd_seq` sur 5 s. Elle **ignore toute demande** pendant un balayage, puis pendant `10 s` d'anti-rafale. La Station applique le même délai de 10 s (`rf_scan_cooldown`).
+
+### Séquence (`RfScanSession`, `src/core/rf_scan_core.*`)
+
+1. **Attente radio (≤ 1 s).**
+   - La LoRa termine sa TX en cours, puis passe en veille (`LoraLink::suspend()` : STDBY, PA coupé).
+   - Le radar LD2420, le piézo et le scan BLE périodique sont mis en pause.
+   - Le moteur continue de produire ses heartbeats, recopiés **sur l'USB seulement**. Le radar n'est pas interprété : « radar sans signal » peut apparaître au bout de 3 s.
+2. **BLE dédié.** Fenêtre de `3,5 s` (rapide) ou `4 s` (complet), seuil « proche » `−68 dBm`, puis 150 ms de drainage et effacement de la pile.
+3. **Wi-Fi *promiscuous*, réception seule** (`src/hal/hal_wifi_scan.*`).
+   - Initialisation tolérante (`esp_netif` / boucle d'événements déjà présents), stockage RAM, mode STA sans association, `WIFI_PS_NONE`, filtre `MGMT | DATA`.
+   - Plans de canaux :
+     - rapide : canaux 1/6/11, `2,6 s` chacun ;
+     - complet : canaux 1/6/11 à `2,2 s`, puis 2, 3, 4, 5, 7, 8, 9, 10 à `1,1 s`.
+   - Arrêt dans cet ordre : `promiscuous(false)` → `esp_wifi_stop` → `esp_wifi_deinit`.
+4. **Fin.**
+   - Le Wi-Fi est coupé, puis tout est réactivé : LoRa en écoute, radar, piézo, BLE périodique.
+   - Le bilan `FE 4F` est écrit sur l'USB (relance toutes les 2 s si le port est saturé) et émis **2 fois en LoRa** (400 ms d'écart).
+   - Un garde-fou interrompt tout balayage au-delà de 30 s (bilan marqué « partiel »).
+   - Si l'initialisation Wi-Fi échoue, le bilan part quand même avec `wifi_ok = 0` et les compteurs BLE.
+
+**Durées mesurées par construction :** ~12 s (rapide) et ~20 s (complet), init du pilote Wi-Fi comprise.
+
+**Effet sur le QG :** la Sonde n'émet ni n'écoute la LoRa pendant ces 12 à 20 s. Le QG voit donc `SILENCE`, puis reçoit le bilan. La messagerie tactique est bloquée côté interface pendant le balayage.
+
+**OLED :** l'écran s'allume uniquement pendant le balayage (`SCAN RF · BLE`, `SCAN RF · WIFI 6/11`, `SCAN RF · ENVOI`) puis s'éteint (`0xAE`). Vext reste alimenté (`GPIO36 = LOW`).
+
+### Filtrage Wi-Fi (`RfScanCore::ingest`)
+
+Toute trame sous `−85 dBm` ou plus courte que 24 octets est ignorée. Seules les trames 802.11 version 0 sont lues.
+
+| Trame | Lecture |
+| :--- | :--- |
+| *Probe Request* (gestion `0x04`) | `addr2` = client |
+| *Beacon* (`0x08`) / *Probe Response* (`0x05`) | `addr2` (+ `addr3` si différent) = point d'accès |
+| Données `ToDS = 1`, `FromDS = 0` | `addr2` = client, `addr1` = point d'accès |
+| Autres (`FromDS`, WDS, IBSS, contrôle, adresses de groupe) | Ignorées |
+
+Les tables sont statiques (64 points d'accès, 96 clients). Chaque entrée garde le **meilleur RSSI** observé. Une adresse vue comme point d'accès n'est **jamais** comptée comme client, quel que soit l'ordre d'arrivée. Un hotspot de téléphone apparaît donc dans « Points d'accès / Hotspots », pas dans les clients. Une table pleine compte des rejets sans allouer de mémoire.
+
+### Vie privée (invariant)
+
+- Aucune adresse MAC ni aucun SSID n'est stocké en clair, journalisé ou transmis. Seuls des hachages FNV-1a 32 bits vivent en RAM.
+- Les tables sont effacées par `memset` dès la fin du balayage, Wi-Fi comme BLE.
+- Le *callback promiscuous* n'alloue rien. Il prend un verrou `portMUX` et rejette les trames faibles avant même de le prendre.
+
+## 3. Contrats binaires (ajoutés, sans toucher `AlertFrameV2`, `FE 4D` ni `FE 4E`)
+
+CRC-16/CCITT-FALSE (identique à l'`AlertFrameV2`), entiers en little-endian. Sources : `src/core/rf_scan_frame.h`, `station/rf_scan.py`, `app/lib/rf_scan.dart`.
+
+**`FE 4F` — bilan Sonde → téléphone (USB) et QG (LoRa), 16 octets**
+
+| Octets | Champ |
+| :--- | :--- |
+| 0–1 | `FE 4F` |
+| 2 | `node_id` |
+| 3 | `scan_seq` (initialisé au hasard au démarrage) |
+| 4 | `flags` : bit0 complet, bit1 BLE OK, bit2 Wi-Fi OK, bit3 déclenché par le QG, bit4 partiel (bits 5–7 réservés à 0) |
+| 5 | `duration_s` |
+| 6–8 | `ble_count`, `ble_close_count`, `ble_max_rssi` (int8, `−127` = aucun) |
+| 9–11 | `wifi_clients`, `wifi_close_clients`, `wifi_max_rssi` (int8, `−127` = aucun) |
+| 12 | `wifi_aps` |
+| 13 | `channels_scanned` (≤ 14) |
+| 14–15 | CRC-16 |
+
+**`FE 50` — commande QG → Sonde (LoRa), 7 octets**
+
+`FE 50`, `target_node_id` (0 = toutes), `cmd_seq` (initialisé au hasard), `mode` (0 rapide, 1 complet), CRC-16.
+
+**`FE 53` — relais Passerelle → Station (USB), 21 octets**
+
+`FE 53`, RSSI LoRa (int16), SNR en quarts de dB (int8), puis les 16 octets `FE 4F`. La Passerelle reconnaît `FE 4F` **avant** de tenter un décodage `AlertFrameV2`. Elle ignore `FE 50` en réception.
+
+Un décodeur rejette `proches > total`, `canaux > 14` et tout bit réservé. Les vecteurs de référence partagés figurent dans `test/native/test_rf_scan.cpp`, `station/test_station.py` et `app/test/support/frames.dart`.
+
+**Station.**
+- Déduplication `(node_id, scan_seq)` sur 5 s.
+- Diffusion WebSocket `rf_scan_result` (RSSI `−127` → `null`, origine `probe`/`qg`, mode `fast`/`full`).
+- Les 10 derniers bilans sont rejoués à la connexion et journalisés en JSONL.
+- Réponse `rf_scan_status` `requested` dès que la ligne est écrite sur la Passerelle : **pas d'accusé radio**.
+
+## 4. Énergie et limites (à mesurer)
+
+- **Mémoire :** le pilote Wi-Fi ESP-IDF ajoute ~20 ko de RAM statique et ~430 ko de Flash à la Sonde (`probe`). La Passerelle ne prend que ~0,2 ko de RAM et ~1 ko de Flash. L'allocation interne du pilote, entre `esp_wifi_init` et `deinit`, est la seule exception à l'interdiction d'allouer, et elle est **hors** `src/core/`.
+- **Courant de crête :** il reste à **mesurer au banc** sur la sortie USB-OTG du Moto G Pure (Wi-Fi RX, puis LoRa à 14 dBm juste après). La LoRa est en veille pendant toute la phase Wi-Fi, donc les deux ne tirent jamais en même temps.
+- **Adresses aléatoires :** les *Probe Requests* utilisent souvent des adresses aléatoires. Un même téléphone peut donc être compté plusieurs fois dans un balayage.
+- **Appareils absents :** un téléphone en veille profonde ou associé hors des canaux balayés peut n'apparaître ni en BLE ni en Wi-Fi.

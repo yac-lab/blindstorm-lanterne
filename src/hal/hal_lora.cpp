@@ -128,7 +128,7 @@ HalStatus LoraRadio::begin() noexcept {
 }
 
 bool LoraRadio::send(const uint8_t* data, size_t len, uint32_t now_ms) noexcept {
-    if (!ready_ || tx_busy_ || data == nullptr || len == 0U ||
+    if (suspended_ || !ready_ || tx_busy_ || data == nullptr || len == 0U ||
         len > bs::hw::kLoraRadioMaxPayloadBytes) {
         return false;
     }
@@ -162,6 +162,9 @@ bool LoraRadio::send(const uint8_t* data, size_t len, uint32_t now_ms) noexcept 
 }
 
 void LoraRadio::poll(uint32_t now_ms) noexcept {
+    if (suspended_) {
+        return; // veille imposée par le balayage RF : aucune ré-initialisation
+    }
 #if BS_FEAT_LORA_SX1262
     if (!ready_) {
         if (static_cast<int32_t>(now_ms - retry_ms_) >= 0) {
@@ -197,7 +200,7 @@ void LoraRadio::poll(uint32_t now_ms) noexcept {
 }
 
 bool LoraRadio::rxInProgress() noexcept {
-    if (!ready_ || tx_busy_ || !listening_) {
+    if (suspended_ || !ready_ || tx_busy_ || !listening_) {
         return false;
     }
     if (g_irq) {
@@ -209,7 +212,7 @@ bool LoraRadio::rxInProgress() noexcept {
 }
 
 bool LoraRadio::startListening() noexcept {
-    if (!ready_ || tx_busy_) {
+    if (suspended_ || !ready_ || tx_busy_) {
         return false;
     }
     if (!waitBusyLow()) {
@@ -225,7 +228,7 @@ bool LoraRadio::startListening() noexcept {
 
 bool LoraRadio::receive(uint8_t* out, size_t cap, size_t& len, int16_t& rssi_dbm,
                         int8_t& snr_qdb) noexcept {
-    if (!ready_ || tx_busy_) {
+    if (suspended_ || !ready_ || tx_busy_) {
         return false;
     }
     if (!listening_) {
@@ -251,6 +254,32 @@ bool LoraRadio::receive(uint8_t* out, size_t cap, size_t& len, int16_t& rssi_dbm
     listening_ = false; // réarmement au prochain appel
     (void)startListening();
     return ok;
+}
+
+void LoraRadio::suspend() noexcept {
+    if (suspended_) {
+        return;
+    }
+    suspended_ = true;
+    if (ready_ && waitBusyLow()) {
+        // STDBY interrompt aussi une émission en cours (TX abandonnée, jamais bloquée).
+        (void)g_radio.standby();
+    }
+    g_irq = false;
+    tx_busy_ = false;
+    listening_ = false;
+    paMode(false);
+    paEnable(false); // KCT8103L coupé pendant le balayage (courant OTG)
+}
+
+void LoraRadio::resume() noexcept {
+    if (!suspended_) {
+        return;
+    }
+    suspended_ = false;
+    if (ready_ && listen_when_idle_) {
+        (void)startListening(); // PA réactivé, réception continue ; échec -> markFault()
+    }
 }
 
 } // namespace bs::hal

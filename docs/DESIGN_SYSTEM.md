@@ -35,7 +35,8 @@ Nous conservons cet ordre sur desktop et mobile, dès 375 px :
 2. Scope radar central, toujours présent, avec état explicite.
 3. Carte « Décision et confiance » et bandeau vocal créole haïtien. À partir de 900 px, ces deux cartes sont côte à côte ; en dessous, elles se suivent.
 4. Messagerie tactique LoRa bidirectionnelle, en carte pleine largeur : « Message au QG (LoRa) » en Vue Sonde USB-OTG (envoi et consignes reçues du QG), « Messages terrain (LoRa) » quand une Station en Série est connectée (fil des deux sens et envoi vers la Sonde). Aucune des deux en Démo.
-5. Panneau « Télémétrie avancée », fermé par défaut.
+5. Carte « Balayage RF (BLE + Wi-Fi) », pleine largeur, en Vue Sonde USB-OTG et en Station Série (jamais en Démo ni en rejeu de scénario).
+6. Panneau « Télémétrie avancée », fermé par défaut.
 
 Nous limitons la largeur du contenu à 1 180 px et celle du scope à 780 px. Le bouton « Réécouter l’annonce » reste visible ; il est indisponible sans audio et active aussi le son si nécessaire.
 
@@ -68,6 +69,20 @@ Côté QG, la carte « Messages terrain (LoRa) » liste les deux sens (`type: "o
 
 En Station Série uniquement (jamais en Démo ni en rejeu de scénario), un bloc d’envoi compact bordé d’émeraude précède le fil : étiquette `QG → SONDE`, quatre consignes en un geste (`Reçu, renforts en route`, `Restez en position`, `Évacuez la zone`, `Confirmez la position`), champ « Consigne courte » borné à 48 octets UTF-8 (compteur `n/48`) et bouton `Envoyer à la Sonde`, puis 3 s de blocage (« Patientez »). L’envoi part en WebSocket (`send_operator_message`) ; la Station écrit `MSG:<texte>` + LF sur le port USB de la Passerelle, qui émet la trame `FE 4E` deux fois (700 ms d’écart). Le retour émeraude « Transmis à la Passerelle · sans AR radio » ne prouve pas la réception par la Sonde. Passerelle non ouverte (« Passerelle déconnectée · envoi impossible. ») ou refus de la Station (« Message non transmis · <raison>. ») : message ambre, boutons désactivés si la Passerelle est absente.
 
+## Balayage RF à la demande (BLE + Wi-Fi)
+
+La carte « Balayage RF (BLE + Wi-Fi) » porte un badge d’état : cyan `EN COURS`, gris `PAUSE`, ambre `ÉCHEC`, `PRÊT` ou `INDISPONIBLE`. Elle propose deux commandes en un geste, « Scan rapide (12 s) » (canaux 1/6/11) et « Scan complet (20 s) » (11 canaux). Une ligne d’aide précise l’écoute passive et l’absence d’adresse MAC conservée.
+
+- **Vue Sonde (USB-OTG).** Le bouton écrit `SCAN_RF:FAST` ou `SCAN_RF:FULL` + LF sur le port. Port fermé ou écriture en échec : message ambre, boutons désactivés.
+- **QG (Station Série).** L’envoi part en WebSocket (`trigger_rf_scan`). L’accusé de la Station affiche « Commande transmise à la Passerelle · sans AR radio » : la réception par la Sonde n’est pas prouvée. Passerelle absente : « Passerelle déconnectée · balayage impossible. ».
+- **Pendant le balayage.** La carte affiche « Balayage RF en cours · capteurs en veille… · ~n s » avec une barre de progression. Les deux boutons et les envois de la messagerie tactique sont bloqués, car la Sonde n’écoute plus la LoRa ; un message ambre l’explique dans le compositeur. Sans bilan dans le délai estimé (+15 s USB, +25 s QG), un échec ambre explicite remplace la progression. Après un bilan, « Nouveau balayage possible dans n s » couvre l’anti-rafale de 10 s.
+- **Dernier bilan.** L’en-tête donne l’heure, les canaux, la durée, l’origine (`Moto` ou `QG`), la Sonde et, côté QG, le lien LoRa (RSSI/SNR). Viennent ensuite deux tuiles appareils, « BLE » et « Wi-Fi (clients) ». Chacune porte un compte en grand, un badge cyan « Proches (−68 dBm et plus) · n » (le signe « ≥ » est absent de NotoSans) (ou « Aucun appareil proche ») et « Signal max · −58 dBm » avec le signe moins typographique. Une tuile distincte et sobre, « Points d’accès / Hotspots », porte la mention « Infrastructure · jamais comptée comme appareil ». À partir de 560 px, les tuiles sont côte à côte ; en dessous, elles s’empilent.
+- **Dégradation.** Wi-Fi indisponible, BLE indisponible ou balayage partiel donnent un bandeau ambre (« Wi-Fi indisponible · bilan BLE seul », « Balayage interrompu · résultat partiel ») et « Non mesuré » dans la tuile concernée. Le rouge reste réservé aux alertes confirmées.
+- **Historique.** « Bilans précédents (n) » se replie par défaut et conserve les 10 derniers bilans. Chaque ligne est compacte et un bilan partiel y est étiqueté « incomplet ». Un même `scan_seq` reçu deux fois en moins de 5 s n’apparaît qu’une fois.
+- **Honnêteté.** Une note permanente rappelle que l’indicateur est probabiliste : une adresse aléatoire peut compter plusieurs fois et un téléphone muet n’est pas compté. Ce n’est jamais une preuve de présence humaine.
+
+La carte tient sans débordement en 375 × 812 et en 1440 × 900.
+
 ## Télémétrie avancée
 
 Nous regroupons la sélection Démo/Station/Sonde USB-OTG (selon la plateforme), le diagnostic USB (trames valides, octets reçus/écartés, première `seq` du port, reculs seq/uptime), l’URL WebSocket, les scénarios, le statut de connexion/reconnexion, la carte Capteurs Sonde (`piezo_shock`, IMU, `node_id`, `seq`, `flags`) et le journal. L’IMU non validée n’est pas présentée comme une preuve de mouvement.
@@ -88,4 +103,4 @@ Depuis la racine du dépôt :
 python -m http.server 8080 --directory app/build/web
 ```
 
-Les tests Dart tournent sur la VM (`flutter test`) grâce aux doublures de `app/test/support/` : décodeur 24 octets, bascule du son, analyse temporelle, Démo ↔ Station, USB-OTG (canaux Android simulés) et absence de débordement à 375 × 812.
+Les tests Dart tournent sur la VM (`flutter test`) grâce aux doublures de `app/test/support/` : décodeur 24 octets, bilan RF `FE 4F`, bascule du son, analyse temporelle, Démo ↔ Station, USB-OTG (canaux Android simulés) et absence de débordement à 375 × 812.

@@ -71,3 +71,72 @@ Uint8List _sealed(Uint8List bytes) {
   ).setUint16(22, crc16CcittFalse(bytes.take(22)), Endian.little);
   return bytes;
 }
+
+/// Bilan de balayage RF `FE 4F`, copie exacte de `kRfGolden`
+/// (`test/native/test_rf_scan.cpp`) et de `RF_GOLDEN` (`station/test_station.py`) :
+/// Sonde 1, scan_seq 42, complet, BLE OK, Wi-Fi OK, déclenché par le QG, 20 s,
+/// BLE 7 (2 proches, −58 dBm), Wi-Fi 5 clients (1 proche, −62 dBm), 3 AP,
+/// 11 canaux, CRC 0xAAE9.
+final rfScanGolden = Uint8List.fromList(const [
+  0xfe, 0x4f, 0x01, 0x2a, 0x0f, 0x14, 0x07, 0x02, //
+  0xc6, 0x05, 0x01, 0xc2, 0x03, 0x0b, 0xe9, 0xaa, //
+]);
+
+/// Bilan `FE 4F` construit champ par champ, CRC recalculé.
+Uint8List rfScanBytes({
+  int node = 1,
+  int seq = 42,
+  int flags = 0x06,
+  int duration = 12,
+  int ble = 3,
+  int bleClose = 1,
+  int bleRssi = -60,
+  int wifi = 2,
+  int wifiClose = 0,
+  int wifiRssi = -75,
+  int aps = 4,
+  int channels = 3,
+}) {
+  final body = [
+    0xfe, 0x4f, node, seq, flags, duration, ble, bleClose, bleRssi & 0xff, //
+    wifi, wifiClose, wifiRssi & 0xff, aps, channels,
+  ];
+  final crc = crc16CcittFalse(body);
+  return Uint8List.fromList([...body, crc & 0xff, crc >> 8]);
+}
+
+/// Données `rf_scan_result` telles que `station/rf_scan.py:RfScanResult.to_data`.
+Map<String, dynamic> rfScanData({
+  int seq = 42,
+  int node = 1,
+  String mode = 'full',
+  String origin = 'qg',
+  bool wifiOk = true,
+  bool partial = false,
+  int ble = 7,
+  int bleClose = 2,
+  int wifi = 5,
+  int wifiClose = 1,
+  int aps = 3,
+  int timestampMs = 1765030000000,
+}) => {
+  'node_id': node,
+  'scan_seq': seq,
+  'mode': mode,
+  'triggered_by': origin,
+  'ble_ok': true,
+  'wifi_ok': wifiOk,
+  'partial': partial,
+  'duration_s': 20,
+  'channels_scanned': wifiOk ? 11 : 0,
+  'ble_count': ble,
+  'ble_close_count': bleClose,
+  'ble_max_rssi': -58,
+  'wifi_clients': wifiOk ? wifi : 0,
+  'wifi_close_clients': wifiOk ? wifiClose : 0,
+  'wifi_max_rssi': wifiOk ? -62 : null,
+  'wifi_aps': wifiOk ? aps : 0,
+  'timestamp_ms': timestampMs,
+  'rssi': -97,
+  'snr': -7.5,
+};

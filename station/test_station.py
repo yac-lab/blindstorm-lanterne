@@ -597,3 +597,187 @@ class VoiceTests(unittest.TestCase):
         post.assert_called_once()
         self.assertEqual(first["source"], "elevenlabs")
         self.assertEqual(first["audio_base64"], "TVAz")
+
+
+# -----------------------------------------------------------------------------
+# Balayage RF passif à la demande (FE 4F / FE 50 / FE 53)
+# -----------------------------------------------------------------------------
+
+from main import RESUME_RF_SCANS  # noqa: E402
+from rf_scan import (  # noqa: E402
+    RfScanDeduplicator, RfScanResult, decode_rf_scan, decode_rf_scan_cmd, decode_rf_scan_relay,
+    encode_rf_scan, encode_rf_scan_cmd, encode_rf_scan_relay, scan_command,
+)
+
+# Copies exactes de test/native/test_rf_scan.cpp (kRfGolden, kCmdGolden, kRelayHeader).
+RF_GOLDEN = bytes.fromhex("fe4f012a0f140702c60501c2030be9aa")
+RF_CMD_GOLDEN = bytes.fromhex("fe50002a01c56d")
+RF_RELAY_GOLDEN = bytes.fromhex("fe539fffe2") + RF_GOLDEN
+
+
+def rf_result(seq: int = 42, *, node: int = 1, flags: int = 0x0F, ble: int = 7) -> RfScanResult:
+    return RfScanResult(node, seq, flags, 20, ble, 2, -58, 5, 1, -62, 3, 11)
+
+
+class RfScanFrameTests(unittest.TestCase):
+    def test_golden_frames_match_firmware(self):
+        self.assertEqual(encode_rf_scan(rf_result()), RF_GOLDEN)
+        result = decode_rf_scan(RF_GOLDEN)
+        self.assertEqual((result.ble_max_rssi, result.wifi_max_rssi), (-58, -62))
+        self.assertEqual((result.mode, result.triggered_by), ("full", "qg"))
+        self.assertEqual(encode_rf_scan_cmd(0, 42, "full"), RF_CMD_GOLDEN)
+        self.assertEqual(decode_rf_scan_cmd(RF_CMD_GOLDEN), (0, 42, "full"))
+        self.assertEqual(encode_rf_scan_relay(RF_GOLDEN, -97, -30), RF_RELAY_GOLDEN)
+        relayed = decode_rf_scan_relay(RF_RELAY_GOLDEN)
+        self.assertEqual((relayed.rssi_dbm, relayed.snr_db, relayed.scan_seq), (-97, -7.5, 42))
+
+    def test_negative_rssi_and_none_sentinel(self):
+        quiet = RfScanResult(1, 3, 0x06, 12, 0, 0, -127, 0, 0, -127, 0, 3)
+        data = decode_rf_scan(encode_rf_scan(quiet)).to_data(1)
+        self.assertEqual((data["ble_max_rssi"], data["wifi_max_rssi"]), (None, None))
+        self.assertEqual((data["mode"], data["triggered_by"], data["ble_ok"], data["wifi_ok"],
+                          data["partial"]), ("fast", "probe", True, True, False))
+        loud = decode_rf_scan(encode_rf_scan(replace(quiet, ble_count=1, ble_max_rssi=-1)))
+        self.assertEqual(loud.ble_max_rssi, -1)
+
+    def test_corrupted_and_inconsistent_frames_are_rejected(self):
+        for index in (2, 8, 15):
+            corrupted = bytearray(RF_GOLDEN)
+            corrupted[index] ^= 0x01
+            with self.subTest(index=index), self.assertRaises(ValueError):
+                decode_rf_scan(corrupted)
+        for bad in (replace(rf_result(), flags=0x20), replace(rf_result(), ble_close_count=8),
+                    replace(rf_result(), channels_scanned=15)):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                encode_rf_scan(bad)
+        with self.assertRaises(ValueError):
+            decode_rf_scan(RF_GOLDEN[:15])
+        bad_mode = bytearray(RF_CMD_GOLDEN)
+        bad_mode[4] = 2
+        with self.assertRaises(ValueError):
+            decode_rf_scan_cmd(bad_mode)
+        with self.assertRaises(ValueError):
+            decode_rf_scan(RF_CMD_GOLDEN)
+
+    def test_never_confused_with_other_contracts(self):
+        with self.assertRaises(ValueError):
+            decode_tactical_msg(RF_GOLDEN)
+        with self.assertRaises(ValueError):
+            decode_alert_frame(RF_GOLDEN + bytes(8))
+        with self.assertRaises(ValueError):
+            decode_rf_scan(encode_tactical_msg(1, 42, b"Zone sure"))  # FE 4D de 16 octets
+
+    def test_gateway_stream_mixes_all_frame_kinds(self):
+        alert = encode_alert_frame(FRAME)
+        stream = GatewayStream()
+        payload = alert + RF_RELAY_GOLDEN + relay("Victime localisée") + b"\xfe\x53\x00" + alert
+        items = []
+        for index in range(0, len(payload), 5):  # flux découpé arbitrairement
+            items.extend(stream.feed(payload[index:index + 5]))
+        self.assertEqual([type(item).__name__ for item in items],
+                         ["AlertFrameV2", "RfScanResult", "TacticalMessage", "AlertFrameV2"])
+        self.assertEqual(items[1].rssi_dbm, -97)
+        corrupted = bytearray(RF_RELAY_GOLDEN)
+        corrupted[-1] ^= 0xFF
+        self.assertEqual(GatewayStream().feed(bytes(corrupted) + alert), [FRAME])
+
+    def test_scan_command_and_deduplicator(self):
+        self.assertEqual(scan_command("fast"), b"SCAN_RF:FAST\n")
+        self.assertEqual(scan_command("full"), b"SCAN_RF:FULL\n")
+        for mode in ("FAST", "", None, 1):
+            with self.subTest(mode=mode), self.assertRaises(ValueError):
+                scan_command(mode)
+        dedup = RfScanDeduplicator(5.0)
+        self.assertTrue(dedup.accept(rf_result(), 0.0))
+        self.assertFalse(dedup.accept(rf_result(), 0.4))
+        self.assertTrue(dedup.accept(rf_result(node=2), 0.5))
+        self.assertTrue(dedup.accept(rf_result(), 5.0))
+
+
+class RfScanStationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_serial_rf_scan_deduplicated_broadcast_and_journaled(self):
+        station = Station("serial", None)
+        station.journal = MagicMock()
+        alert = encode_alert_frame(replace(FRAME, tinyml_state=AlertState.IDLE))
+        payload = alert + RF_RELAY_GOLDEN + RF_RELAY_GOLDEN + alert
+        events = asyncio.Queue()
+        with serial.serial_for_url("loop://", timeout=0.2) as connection, \
+                patch("main.serial.Serial", return_value=connection), \
+                patch.object(station, "publish", side_effect=lambda kind, data: events.put_nowait((kind, data))):
+            connection.write(payload)
+            task = asyncio.create_task(read_serial(station, "COM5", 115200))
+            try:
+                async with asyncio.timeout(3):
+                    received = [await events.get() for _ in range(4)]
+                self.assertEqual([kind for kind, _ in received],
+                                 ["status", "telemetry", "rf_scan_result", "telemetry"])
+                data = received[2][1]
+                expected = {
+                    "node_id": 1, "scan_seq": 42, "mode": "full", "triggered_by": "qg",
+                    "ble_ok": True, "wifi_ok": True, "partial": False, "duration_s": 20,
+                    "channels_scanned": 11, "ble_count": 7, "ble_close_count": 2,
+                    "ble_max_rssi": -58, "wifi_clients": 5, "wifi_close_clients": 1,
+                    "wifi_max_rssi": -62, "wifi_aps": 3, "rssi": -97, "snr": -7.5,
+                }
+                self.assertEqual({key: data[key] for key in expected}, expected)
+                self.assertIsInstance(data["timestamp_ms"], int)
+                station.journal.write.assert_called_once_with("rf_scan_result", data)
+            finally:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+
+    async def test_new_client_resumes_last_ten_rf_scans(self):
+        station = Station("serial", None)
+        for seq in range(RESUME_RF_SCANS + 3):
+            self.assertTrue(station.rf_scan_result(rf_result(seq), now=float(seq * 10)))
+        async with serve(station.handle, "127.0.0.1", 0) as server:
+            port = server.sockets[0].getsockname()[1]
+            async with connect(f"ws://127.0.0.1:{port}") as socket, asyncio.timeout(5):
+                events = [json.loads(await socket.recv()) for _ in range(1 + RESUME_RF_SCANS)]
+        self.assertEqual(events[0]["type"], "status")
+        self.assertEqual({event["type"] for event in events[1:]}, {"rf_scan_result"})
+        self.assertEqual([event["data"]["scan_seq"] for event in events[1:]], list(range(3, 13)))
+
+    async def test_trigger_rf_scan_written_to_gateway_with_cooldown(self):
+        station = Station("serial", None)
+        station.serial_connection = MagicMock()
+        async with serve(station.handle, "127.0.0.1", 0) as server:
+            port = server.sockets[0].getsockname()[1]
+            url = f"ws://127.0.0.1:{port}"
+            async with connect(url) as sender, connect(url) as watcher, asyncio.timeout(5):
+                for socket in (sender, watcher):
+                    await socket.recv()
+                await sender.send(json.dumps({"type": "trigger_rf_scan", "mode": "full"}))
+                for socket in (sender, watcher):
+                    event = json.loads(await socket.recv())
+                    self.assertEqual(event["type"], "rf_scan_status")
+                    self.assertEqual((event["data"]["state"], event["data"]["mode"]),
+                                     ("requested", "full"))
+                    self.assertIsInstance(event["data"]["timestamp_ms"], int)
+                station.serial_connection.write.assert_called_once_with(b"SCAN_RF:FULL\n")
+                # Anti-rafale 10 s : refus au seul demandeur, aucune écriture.
+                await sender.send(json.dumps({"type": "trigger_rf_scan", "mode": "fast"}))
+                error = json.loads(await sender.recv())
+                self.assertEqual((error["type"], error["data"]["code"]), ("error", "rf_scan_cooldown"))
+                self.assertEqual(station.serial_connection.write.call_count, 1)
+                # Mode invalide.
+                await sender.send(json.dumps({"type": "trigger_rf_scan", "mode": "deep"}))
+                error = json.loads(await sender.recv())
+                self.assertEqual(error["data"]["code"], "rf_scan_invalid")
+                with self.assertRaises(TimeoutError):
+                    async with asyncio.timeout(0.3):
+                        await watcher.recv()
+        # Délai écoulé : nouvelle demande acceptée.
+        station.last_rf_trigger -= 10
+        self.assertIsNone(await station.trigger_rf_scan("fast"))
+        station.serial_connection.write.assert_called_with(b"SCAN_RF:FAST\n")
+        # Passerelle absente ou écriture en échec : refus, délai non consommé.
+        station.serial_connection = None
+        self.assertEqual((await station.trigger_rf_scan("fast"))["code"], "rf_scan_failed")
+        station.serial_connection = MagicMock()
+        station.serial_connection.write.side_effect = serial.SerialTimeoutException("Write timeout")
+        station.last_rf_trigger = float("-inf")
+        self.assertEqual((await station.trigger_rf_scan("fast"))["code"], "rf_scan_failed")
+        self.assertEqual(station.last_rf_trigger, float("-inf"))
+        self.assertEqual((await Station("replay", "auto").trigger_rf_scan("fast"))["code"],
+                         "rf_scan_failed")

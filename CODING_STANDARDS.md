@@ -21,6 +21,7 @@ Ce document fixe les règles non négociables pour tout code embarqué (`C++17`)
    - Interdiction absolue de `malloc`, `calloc`, `realloc`, `free`, `new`, `delete`, Arduino `String`, `std::string`, `std::vector`, `std::map` ou `std::function` dans toute boucle d'acquisition, tâche ou callback.
    - Tous les buffers (`uint8_t`, trames, fenêtres d'échantillons `256` points) sont alloués statiquement (`std::array` ou tableaux fixes).
    - *Exception contrôlée (`src/hal/`)* : la pile `BLE` ESP32 utilisée pour le **Repérage RF passif** à la demande (`1,5 s`) est initialisée puis immédiatement libérée (`BLEDevice::deinit(false)`) exclusivement hors boucle d'acquisition temps réel, sous sas de protection radio.
+   - *Exception contrôlée (`src/hal/hal_wifi_scan.cpp`)* : le pilote Wi-Fi ESP-IDF alloue en interne entre `esp_wifi_init` et `esp_wifi_deinit`, uniquement pendant le balayage RF à la demande (LoRa en veille, radar et piézo en pause). Notre code n'alloue rien : tables de hachage statiques dans `src/core/rf_scan_core.*`, callback *promiscuous* sans allocation sous `portMUX`.
 
 2. **Flags de compilation & portée `-fno-exceptions -fno-rtti`**
    - Tout le code du projet compile sans aucun avertissement sous `-Wall -Wextra -Werror` en `C++17`.

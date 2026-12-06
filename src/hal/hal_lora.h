@@ -49,6 +49,13 @@ public:
 #endif
     /// Met la radio en écoute continue.
     bool startListening() noexcept;
+    /// Balayage RF à la demande : SX1262 en veille (STDBY), PA coupé. Une émission
+    /// encore en cours est interrompue. Ni émission, ni réception, ni ré-initialisation
+    /// tant que la radio est suspendue.
+    void suspend() noexcept;
+    /// Fin de veille : réception continue relancée aussitôt (écoute au repos).
+    void resume() noexcept;
+    bool suspended() const noexcept { return suspended_; }
     /// Récupère une trame reçue (faux s'il n'y en a pas). Réarme l'écoute.
     /// `snr_qdb` : SNR du paquet en pas de 0,25 dB.
     bool receive(uint8_t* out, size_t cap, size_t& len, int16_t& rssi_dbm,
@@ -69,6 +76,7 @@ private:
     bool tx_busy_ = false;
     bool listening_ = false;
     bool listen_when_idle_ = false;
+    bool suspended_ = false;
 };
 
 } // namespace bs::hal
