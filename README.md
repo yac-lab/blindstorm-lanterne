@@ -14,26 +14,25 @@ Nous développons une plateforme de détection de présence et d’Écoute struc
 
 ## Statut
 
-- **Sonde et Passerelle**. La Trame d’alerte binaire `AlertFrameV2` (24 octets, CRC-16), le classifieur TinyML et la chaîne série sont implémentés. Nous avons validé au banc la coexistence de LoRa 915 MHz (`KCT8103L`, 14 dBm), du radar `HLK-LD2420`, de l’IMU `MPU-6050` et du piézo 35 mm.
-- **Station**. En Rejeu, nous utilisons le RandomForest sur une fenêtre de trois secondes. En Série, nous lisons la Passerelle USB et affichons les mesures de la Sonde. La Station réessaie le port toutes les secondes après débranchement. Les annonces vocales en Série sont espacées d’au moins quatre secondes.
-- **Analyse temporelle Station**. En Série, une copie isolée du flux suit chaque Sonde sur une fenêtre glissante : trames manquantes déduites des trous de `seq`, part du temps en alerte confirmée, part du temps où la Sonde bouge (IMU), tendance de la distance radar, épisodes de frappe et leur régularité. Une synthèse s’affiche en console toutes les dix secondes. Une panne de l’analyse n’interrompt jamais le direct.
-- **Journal de session**. Chaque session Série écrit un journal JSONL dans `data/sessions/`, exclu de Git. L’option `--journal-dir` change le dossier et `--no-journal` désactive l’écriture. La commande `python station/analysis.py <journal>` produit le rapport hors ligne.
-- **Application Web**. Le Mode Démo Autonome démarre sur Cloudflare Pages. En local, la connexion à la Station se rétablit automatiquement après une coupure. L’en-tête indique l’âge de la dernière trame, le taux de trames perdues et signale une liaison Sonde muette au-delà de six secondes. Les captures, les polices et la lecture des annonces locales sont prévues pour une utilisation sans Internet.
+- **Sonde et Passerelle**. Deux Heltec V4.3 assurent l’acquisition et le relais LoRa 915 MHz à 14 dBm. Le radar HLK-LD2420, l’IMU MPU-6050 et le piézo 35 mm ont coexisté au banc. La Sonde transmet les mêmes Trames d’alerte de 24 octets avec CRC-16 par USB-OTG vers Android et par LoRa vers la Passerelle, reliée en USB à la Station PC.
+- **Station**. En Série, elle décode les Trames d’alerte, réessaie le port chaque seconde après débranchement et publie le direct sur le WebSocket local. L’analyse par Sonde suit les pertes, la distance et les frappes. Le journal JSONL se relit avec `station/analysis.py`. En Rejeu, le RandomForest travaille sur une fenêtre de trois secondes.
+- **Application**. Le Web local utilise CanvasKit, Noto Sans et quatre annonces créoles embarqués, sans CDN. L’APK USB-OTG unifié est construit sans permission Internet. Le fonctionnement matériel avec le Moto G Pure reste à valider en séance. Si la Station décroche, le Web se replie en Démo silencieuse et tente la reconnexion. [Essai APK](app/android/ESSAI_APK.md)
+- **Repérage RF passif**. La Sonde écoute les annonces BLE par fenêtres de 1,5 s, avec 10 s entre la fin d’un scan et l’échéance du suivant. En Phase 2, un bouton déclencherait un créneau Wi-Fi passif de 12 s en alternance avec le BLE. [Spécification RF](docs/hw/rf-passive-scan.md)
+- **TinyML**. Nous utilisons v1 en direct. Le candidat v2 sans distance a été évalué sur les captures terrain, avec une parité Python ↔ C++ de 712/712 trames. [Rapport v2](docs/ML_V2_CANDIDATE_REPORT.md)
 
-| Métrique vérifiée | Résultat | Vérification |
+| Métrique vérifiée | Résultat | Périmètre |
 | --- | --- | --- |
 | Corpus radar | **571 trames** | 191 sans présence, 190 immobiles, 190 en mouvement |
-| RandomForest Station | **93,87 %** | Exactitude au banc, dans un seul environnement, en validation croisée sur cinq blocs chronologiques |
-| TinyML Sonde | **93,17 %** | Exactitude au banc, dans un seul environnement, en validation croisée sur cinq blocs chronologiques |
-| TinyML Sonde en rejeu | **94,75 %** | 541/571 sur le corpus d’entraînement, via le test natif de rejeu |
-| Tests natifs C++17 | **45/45 Sonde et 45/45 Passerelle** | `test/native/`, deux rôles compilés et exécutés |
-| Tests Python Station | **25/25** | Codec, WebSocket, reconnexion Série, distance inconnue, annonces et analyse temporelle |
+| RandomForest Station | **93,87 %** | Exactitude au banc, validation croisée sur cinq blocs chronologiques |
+| TinyML Sonde v1 | **93,17 %** | Exactitude au banc, même protocole de validation |
+| TinyML Sonde v1 en rejeu | **94,75 %** | 541/571 sur le corpus d’entraînement |
+| Tests natifs C++17 | **45/45 Sonde et 45/45 Passerelle** | Exécutions hôtes documentées dans le rapport v2 |
 
-Ces exactitudes sont mesurées au banc, sur des captures réalisées dans un seul environnement. Elles ne garantissent pas le même résultat dans un autre lieu. La portée radio et la détection à travers des décombres restent à quantifier sur le terrain.
+Les exactitudes au banc proviennent d’un seul environnement. La portée LoRa et la détection à travers des décombres restent à mesurer. [Dossier jury](docs/JURY_BRIEFING.md)
 
 ## Utilisateur en Haïti et problème traité
 
-Pour le secourisme d’urgence, nous prenons le cas de Jean-Marc, chef d’équipe volontaire de la Protection civile haïtienne à Delmas. Lors d’un effondrement, il doit repérer des signes de présence et coordonner les recherches pendant les premières heures, même en cas de coupure électrique et cellulaire. BlindStorm associe un radar de présence, l’Écoute structurelle pour relever des coups sur une paroi, et le Repérage RF passif à la demande. Une Trame d’alerte peut être relayée par LoRa vers la Station.
+Pour le secourisme d’urgence, nous prenons le cas de Jean-Marc, chef d’équipe volontaire de la Protection civile haïtienne à Delmas. Lors d’un effondrement, il doit repérer des signes de présence et coordonner les recherches pendant les premières heures, même en cas de coupure électrique et cellulaire. BlindStorm associe un radar de présence, l’Écoute structurelle pour relever des coups sur une paroi, et le Repérage RF passif BLE. Une Trame d’alerte peut être relayée par LoRa vers la Station.
 
 Au quotidien, un vigile peut aussi vérifier la présence derrière un mur d’enceinte ou un portail pendant une coupure de courant.
 
@@ -47,7 +46,8 @@ Au quotidien, un vigile peut aussi vérifier la présence derrière un mur d’e
 ## Architecture et lancement hors ligne
 
 ```text
-Capteurs → Sonde (TinyML C++17) → LoRa 915 MHz → Passerelle → USB → Station Python
+Capteurs → Sonde (TinyML C++17) ┬→ USB-OTG → application Android
+                               └→ LoRa 915 MHz → Passerelle → USB → Station Python → WebSocket local → Flutter Web
 Station Python (Série) → analyse temporelle → console et data/sessions/*.jsonl
 Captures radar → Station Python (RandomForest en Rejeu) → WebSocket local → Flutter Web
 Captures embarquées → Flutter Web en Mode Démo Autonome
@@ -108,15 +108,4 @@ Nous avons généré les quatre annonces créoles avec la voix `man3`, puis conv
 
 ## Feuille de route
 
-APK Android `armeabi-v7a` USB-OTG (prototype `codex/apk-probe-usb`, validé sur Motorola Moto G Pure) intégré à l’application principale sur la branche `feat/unified-polish` : le même `app/` compile pour la Station Web et pour l’APK (même thème, badge LIVE/SILENCE, statut IMU, carte de décision, scope 1D, annonces créoles locales). La Station publie aussi en Série une analyse temporelle optionnelle (`type: "assessment"`). L’APK unifié reste à essayer sur le téléphone.
-
-Pipeline de collecte terrain prêt hors branche principale : l’environnement firmware `probe_rawradar` (branche `feat/probe-rawradar`) recopie sur l’USB de la Sonde les trames brutes du `HLK-LD2420` en mode énergie, à environ 9,5 Hz, pour `station/tools/collect_field.py`. Ces captures serviront à corriger le biais de champ proche du corpus de banc : l’absence n’y a été enregistrée qu’entre 105 et 157 cm, contre 47 à 114 cm pour les présences.
-
-Les éléments suivants ne sont pas encore implémentés.
-
-- Synthèse tactique avec `Qwen2.5-0.5B-Instruct` via Ollama.
-- Essai terrain de l’APK unifié sur le Moto G Pure.
-- Flux télémétrique à 10 Hz de la Sonde vers le téléphone en USB-OTG.
-- Publication de l’analyse temporelle vers l’application par WebSocket.
-- Synthèse vocale par le système d’exploitation en dernier repli.
-- Relevé spatial 3D avec capteur ToF `VL53L1X`, préamplification active `LMC6482AIN` et alimentation LiPo dédiée.
+Nous voulons élargir la collecte à d’autres sujets, pièces et obstacles avec `probe_rawradar`, puis mesurer les faux positifs et les alertes confirmées avant d’envisager le passage à TinyML v2. Nous devons aussi mesurer la portée LoRa et l’autonomie USB-OTG, puis valider au banc le courant de crête avant d’essayer le Wi-Fi passif Phase 2. [Protocole terrain](docs/FIELD_TEST_PROTOCOL.md)

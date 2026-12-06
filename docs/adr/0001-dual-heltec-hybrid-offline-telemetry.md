@@ -1,19 +1,17 @@
 # Architecture hybride à deux nœuds Heltec V4 et double transport hors ligne
 
-- **Status** : accepted
+- **Statut** · Accepté
 
-Pour répondre à la contrainte hors ligne tout en couvrant à la fois la longue portée à travers obstacles et le retour temps réel en main, nous utilisons une **Sonde** portable et une **Passerelle** USB dédiée depuis un même dépôt firmware (`BS_ROLE_PROBE` / `BS_ROLE_GATEWAY`), complétées par une **Station** PC Python et une application Flutter unifiée.
+Nous utilisons une **Sonde** portable et une **Passerelle** USB dédiée depuis un même dépôt firmware (`BS_ROLE_PROBE` / `BS_ROLE_GATEWAY`). L’application Flutter unifiée restitue les Trames d’alerte sur Android en USB-OTG et sur le Web local de la **Station** PC via LoRa.
 
-## Considered Options
+## Options étudiées
 
-- **Un seul ESP32-S3 relié par Wi-Fi ou LoRa seul** : insuffisant — le LoRa plafonne en débit brut, tandis que le Wi-Fi 2,4 GHz est fortement atténué par les parois en béton en secourisme.
-- **Serveur HTTP/WebSocket embarqué sur la Sonde + SoftAP Wi-Fi** : écarté — complexifie le code temps réel, consomme sur l'USB-OTG et entre en conflit avec l'isolement radio nécessaire à l'ADC piézoélectrique.
+- **Un seul ESP32-S3 et un seul transport radio**. Le débit brut LoRa contraint la restitution locale et le Wi-Fi 2,4 GHz peut être atténué par les parois en béton.
+- **Serveur HTTP/WebSocket et SoftAP sur la Sonde**. Cette option complexifie l’acquisition temps réel et augmente la consommation sur USB-OTG.
 
-## Consequences
+## Conséquences
 
-- La **Sonde** (OLED éteint via `0xAE`, `GPIO36 = LOW`) est alimentée directement en `USB-OTG` par le smartphone terrain (`Motorola Moto G Pure`, APK `armeabi-v7a`), tout en émettant ses **Trames d'alerte** (`AlertFrameV2`, `24` octets `<= 32` octets, `CRC-16`) en `LoRa 915 MHz` (Région 2 / Haïti) vers la **Passerelle** USB-série.
-- Le **Repérage RF passif** (`BLE` uniquement, `WIFI_OFF`) est isolé dans une fenêtre ponctuelle à la demande de `1,5 s` sous sas de protection radio (pause LoRa + `setPaOff()` + suspension `ADC1` piézo + purge `Serial1`).
-- La **Station** Python absorbe l'interface Web locale (`flutter build web --no-web-resources-cdn`), le modèle temporel `RandomForest` (`3 s`), l'analyse temporelle des **Trames d'alerte** et la cascade vocale créole *Offline-First* (annonces Série espacées d'au moins `4 s`).
-- Un prototype APK `USB-OTG` (branche `codex/apk-probe-usb`) lit les **Trames d'alerte** de la **Sonde** en Série `115200` bauds ; il est validé sur `Moto G Pure` mais pas encore intégré.
-- Collecte terrain : l'environnement firmware `probe_rawradar` (branche `feat/probe-rawradar`, non intégrée) recopie sur l'USB de la **Sonde** les trames brutes `LD2420` (`~9,5 Hz`) pour corriger le biais de champ proche du corpus de banc ; LoRa et la détection continuent de tourner pendant la collecte.
-- Feuille de route : **Flux télémétrique** `USB-OTG` à `10 Hz` vers le smartphone et synthèse tactique `Qwen2.5-0.5B` (`Ollama`).
+- La **Sonde** (OLED éteint via `0xAE`, `GPIO36 = LOW`) peut être alimentée en USB-OTG. Elle publie ses Trames d’alerte `AlertFrameV2` de 24 octets avec CRC-16 en Série USB à 115200 bauds vers l’APK `armeabi-v7a` et en LoRa 915 MHz vers la **Passerelle** USB. L’essai matériel du chemin Android reste à valider sur le Moto G Pure. [Essai APK](../../app/android/ESSAI_APK.md)
+- Le **Repérage RF passif** écoute le BLE en arrière-plan pendant au plus 1,5 s. L’échéance suivante est fixée 10 s après la fin du scan. Un nouveau scan démarre si `!g_lora.txBusy() && !g_has_pending`. Le radar, l’IMU, l’ADC piézo et la gestion LoRa continuent pendant la fenêtre. Le compteur retient les adresses uniques à RSSI ≥ −85 dBm et publie le maximum des deux derniers scans. `clearResults()` s’exécute après au moins 100 ms, une fois la pile au repos. [Spécification RF](../hw/rf-passive-scan.md)
+- La **Station** Python relaie le direct par WebSocket local et alimente l’analyse temporelle et le journal JSONL. Le RandomForest (3 s) fonctionne en Rejeu. Les annonces créoles locales sont disponibles hors ligne. En Série, les annonces automatiques sont espacées d’au moins 4 s. Le Web est compilé avec `--no-web-resources-cdn`.
+- Pour la collecte, l’environnement `probe_rawradar` transmet les trames radar brutes sur l’USB de la **Sonde** à environ 9,5 Hz pendant que la détection et LoRa continuent. Le Wi-Fi passif sur bouton relève de la Phase 2. [Rapport v2](../ML_V2_CANDIDATE_REPORT.md)

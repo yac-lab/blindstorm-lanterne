@@ -15,13 +15,14 @@
 ## Architecture globale retenue (Sonde → Passerelle → Station)
 - **Sonde (`Heltec WiFi LoRa 32 V4.3 #1` — `ESP32-S3R2` + `SX1262` + PA/FEM `KCT8103L`, OLED éteint `0xAE`, `GPIO36 = LOW`) :**
   - Alimentée en **`USB-OTG`** (`115200` bauds) par le smartphone **`Motorola Moto G Pure`** (cible Android **`armeabi-v7a`**).
-  - Échantillonne le radar `HLK-LD2420` (`UART1` + `OT2`), l'IMU `MPU-6050` (`Wire1`), le disque piézoélectrique `35 mm` (`ADC1`) et exécute un **Repérage RF passif** (`BLE` uniquement, `1,5 s` à la demande sous sas de protection radio).
-  - Exécute le classifieur `TinyML` embarqué (`< 1 ms`) et émet les **Trames d'alerte** binaires `AlertFrameV2` (`24` octets, `CRC-16`) en `LoRa 915 MHz` (`14 dBm`).
-  - Prototype APK `USB-OTG` validé sur `Moto G Pure` (branche `codex/apk-probe-usb`, non intégrée) : lecture des **Trames d'alerte** de la **Sonde** en Série `115200` bauds.
+  - Échantillonne le radar `HLK-LD2420` (`UART1` + `OT2`), l'IMU `MPU-6050` (`Wire1`), le disque piézoélectrique `35 mm` (`ADC1`).
+  - Le **Repérage RF passif** écoute le BLE en arrière-plan pendant au plus 1,5 s. L’échéance suivante est fixée 10 s après la fin du scan. Un nouveau scan démarre si `!g_lora.txBusy() && !g_has_pending`. Le radar, l’IMU, l’ADC piézo et la gestion LoRa continuent pendant la fenêtre. Le compteur retient les adresses uniques à RSSI ≥ −85 dBm et publie le maximum des deux derniers scans. `clearResults()` s’exécute après au moins 100 ms, une fois la pile au repos. [Spécification RF](hw/rf-passive-scan.md)
+  - Exécute le classifieur `TinyML` embarqué et émet les **Trames d'alerte** binaires `AlertFrameV2` (`24` octets, `CRC-16`) en `LoRa 915 MHz` (`14 dBm`).
+  - L’APK Android unifié lit les **Trames d’alerte** de la **Sonde** en Série à 115200 bauds via USB-OTG. Le parcours a été testé sur des canaux simulés et l’essai sur le Moto G Pure reste à valider. [Essai APK](../app/android/ESSAI_APK.md)
 - **Passerelle (`Heltec WiFi LoRa 32 V4.3 #2`):**
-  - Reliée en `USB-C` au PC **Station**, reçoit les **Trames d'alerte** `LoRa 915 MHz` en longue portée (`2–3 km`) et les transmet en Série USB (`LORA_RX`).
+  - Reliée en `USB-C` au PC **Station**, reçoit les **Trames d'alerte** `LoRa 915 MHz` et les transmet en Série USB. La portée sur le terrain reste à mesurer.
 - **Station PC (`station/` Python + interface Flutter unifiée `app/`) :**
-  - Unifie le modèle temporel `RandomForest` (`3 s`), l'analyse temporelle des **Trames d'alerte** avec journal de session JSONL, et la cascade vocale en **créole haïtien** (`ElevenLabs` → pack local `< 50 ms`). En Série, les annonces vocales sont espacées d'au moins `4 s` (`SERIAL_VOICE_INTERVAL`).
+  - Unifie le modèle temporel `RandomForest` (`3 s`), l'analyse temporelle des **Trames d'alerte** avec journal de session JSONL, et les quatre annonces embarquées en **créole haïtien**. ElevenLabs est optionnel et reste désactivé pour la démo hors ligne. En Série, les annonces vocales sont espacées d'au moins `4 s` (`SERIAL_VOICE_INTERVAL`).
   - L'application Flutter couvre la **Station** Web locale (`--no-web-resources-cdn`) et la démo Web publique en mode rejeu interactif.
 
 ## Matériel actif (validé au banc de coexistence `LoRa 915 MHz @ 14 dBm + 3 capteurs`)
@@ -32,7 +33,8 @@
 
 ## Feuille de route (hors périmètre hackathon)
 - Synthèse tactique asynchrone hors ligne via `Qwen2.5-0.5B` (`Ollama` local).
-- **Flux télémétrique** `USB-OTG` à `10 Hz` de la **Sonde** vers le téléphone, et intégration de l'APK `armeabi-v7a` (`Vue Sonde`) dans l'application principale.
+- Flux télémétrique USB-OTG continu à 10 Hz. Le direct actuel utilise la cadence des Trames d’alerte.
+- Repérage Wi-Fi passif sur bouton pendant 12 s en alternance avec le BLE après validation électrique. [Spécification RF](hw/rf-passive-scan.md)
 - Synthèse vocale par le système d'exploitation en dernier repli.
-- Corpus terrain via l'environnement firmware `probe_rawradar` (branche `feat/probe-rawradar`, prêt, non intégré) : trames brutes `LD2420` en mode énergie (`~9,5 Hz`) recopiées sur l'USB de la **Sonde** pour corriger le biais de champ proche du corpus de banc (absence capturée seulement entre `105` et `157 cm`), puis ré-entraînement.
+- Élargissement des captures avec `probe_rawradar` pour éprouver le candidat TinyML v2, déjà évalué sur les premières captures terrain. Nous conservons v1 en démonstration. [Rapport v2](ML_V2_CANDIDATE_REPORT.md)
 - **Relevé spatial** 3D manuel via `VL53L1X` (`BS_FEAT_TOF_VL53L1X = 0`), préamplification analogique active via `LMC6482AIN` (`BS_FEAT_OPAMP_LMC6482 = 0`), et batterie `LiPo 3000 mAh` (`BS_FEAT_VBAT_ADC = 0`) en boîtier IP65.
