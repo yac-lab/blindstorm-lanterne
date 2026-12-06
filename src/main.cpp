@@ -98,6 +98,11 @@ uint8_t g_msg_seq = 0U;
 // Demande de balayage RF reçue sur l'USB (téléphone côté Sonde, Station côté Passerelle).
 void onScanCommand(bs::core::RfScanMode mode, uint32_t now_ms);
 
+#if BS_NODE_ROLE == BS_ROLE_PROBE
+// Masquage logiciel des capteurs : lignes « MUTE:PIEZO|RADAR|IMU=0|1 » du téléphone.
+void feedMuteCommand(uint8_t byte, uint32_t now_ms);
+#endif
+
 // Lecture USB bornée (kSerialCmdRxBudget octets par tour) : jamais d'attente.
 void serviceCommands(uint32_t now_ms) {
     for (uint8_t budget = bs::hw::kSerialCmdRxBudget; budget > 0U; --budget) {
@@ -111,6 +116,9 @@ void serviceCommands(uint32_t now_ms) {
         if (g_scan_cmd.feed(static_cast<uint8_t>(c), now_ms)) {
             onScanCommand(g_scan_cmd.mode(), now_ms);
         }
+#if BS_NODE_ROLE == BS_ROLE_PROBE
+        feedMuteCommand(static_cast<uint8_t>(c), now_ms);
+#endif
         if (!g_cmd.feed(static_cast<uint8_t>(c), now_ms)) {
             continue;
         }
@@ -168,6 +176,137 @@ bool g_has_pending = false;
 // telles quelles sur l'USB-OTG pour le téléphone.
 bs::core::TacticalDedup g_down_dedup;
 uint32_t g_down_ignored = 0U; // trames LoRa reçues mais non destinées au téléphone
+
+// ----------------------------------------------------------------------------
+// Masquage logiciel des capteurs (Vue Sonde USB-OTG) : lignes exactes
+// « MUTE:PIEZO=1|0 », « MUTE:RADAR=1|0 », « MUTE:IMU=1|0 » + LF. Les capteurs restent
+// alimentés et lus normalement (aucune broche flottante, aucune erreur I2C/UART) ;
+// seule leur contribution au moteur de fusion est neutralisée. Tout est actif au
+// démarrage ; aucun accusé n'est renvoyé, la Trame d'alerte reste inchangée.
+// ----------------------------------------------------------------------------
+bool g_mute_piezo = false;
+bool g_mute_radar = false;
+bool g_mute_imu = false;
+
+// Ligne en cours (« MUTE:PIEZO=1 » = 12 o) : mêmes règles que TacticalCommandParser
+// (CR ignoré, ligne trop longue ignorée, ligne incomplète abandonnée après
+// kTacticalLineIdleMs). Toute ligne non reconnue est ignorée sans effet.
+char g_mute_line[16];
+uint32_t g_mute_last_byte_ms = 0U;
+uint8_t g_mute_len = 0U;
+bool g_mute_overflow = false;
+
+void applyMuteLine() {
+    constexpr char kPrefix[] = "MUTE:";
+    constexpr size_t kPrefixLen = sizeof(kPrefix) - 1U;
+    const size_t len = g_mute_len;
+    if (g_mute_overflow || len < (kPrefixLen + 3U) ||
+        memcmp(g_mute_line, kPrefix, kPrefixLen) != 0) {
+        return;
+    }
+    const char value = g_mute_line[len - 1U];
+    if (g_mute_line[len - 2U] != '=' || (value != '0' && value != '1')) {
+        return;
+    }
+    struct Target {
+        const char* name;
+        bool* flag;
+    };
+    const Target targets[] = {{"PIEZO", &g_mute_piezo}, {"RADAR", &g_mute_radar},
+                              {"IMU", &g_mute_imu}};
+    const size_t name_len = len - kPrefixLen - 2U;
+    for (const Target& t : targets) {
+        if (strlen(t.name) == name_len && memcmp(&g_mute_line[kPrefixLen], t.name, name_len) == 0) {
+            *t.flag = (value == '1');
+            return;
+        }
+    }
+}
+
+void feedMuteCommand(uint8_t byte, uint32_t now_ms) {
+    if ((g_mute_len > 0U || g_mute_overflow) &&
+        (now_ms - g_mute_last_byte_ms) > bs::hw::kTacticalLineIdleMs) {
+        g_mute_len = 0U; // ligne interrompue (câble débranché, écriture partielle)
+        g_mute_overflow = false;
+    }
+    g_mute_last_byte_ms = now_ms;
+    if (byte == static_cast<uint8_t>('\n')) {
+        applyMuteLine();
+        g_mute_len = 0U;
+        g_mute_overflow = false;
+        return;
+    }
+    if (byte == static_cast<uint8_t>('\r')) {
+        return;
+    }
+    if (g_mute_len < sizeof(g_mute_line)) {
+        g_mute_line[g_mute_len++] = static_cast<char>(byte);
+    } else {
+        g_mute_overflow = true; // « MSG:… » et autres lignes longues : jamais un MUTE
+    }
+}
+
+// Radar masqué : les octets réels passent par un parseur local, et le moteur ne reçoit
+// qu'une lecture « aucune présence » (distance inconnue) par lecture décodée. La cadence
+// reste celle du LD2420 : flags 0x04 n'est levé que si le radar se tait réellement.
+// Pendant l'init (Booting), le moteur garde le parseur réel (ACK attendus) : ses lectures
+// ne votent pas et la dernière est aussitôt recouverte par une lecture calme.
+bs::core::Ld2420Parser g_muted_radar_parser;
+bool g_muted_radar_parsing = false;
+
+bs::core::RadarReading calmRadarReading(uint32_t now_ms) {
+    bs::core::RadarReading calm{};
+    calm.timestamp_ms = now_ms;
+    calm.state = bs::core::RadarTargetState::None;
+    calm.has_distance = false; // presence_update reste vrai : vote « absent »
+    return calm;
+}
+
+void feedRadar(const uint8_t* rx, size_t n, uint32_t now_ms) {
+    if (!g_mute_radar) {
+        g_muted_radar_parsing = false;
+        (void)g_engine.feedRadarBytes(rx, n, now_ms);
+        return;
+    }
+    if (g_radar_boot.link() == bs::core::RadarLink::Booting) {
+        if (g_engine.feedRadarBytes(rx, n, now_ms) > 0U) {
+            g_engine.feedRadarReading(calmRadarReading(now_ms), now_ms);
+        }
+        return;
+    }
+    if (!g_muted_radar_parsing) {
+        g_muted_radar_parser.reset(now_ms); // aucun reste d'une trame d'avant le masquage
+        g_muted_radar_parsing = true;
+    }
+    for (size_t i = 0U; i < n; ++i) {
+        if (g_muted_radar_parser.feedByte(rx[i], now_ms)) {
+            g_engine.feedRadarReading(calmRadarReading(now_ms), now_ms);
+        }
+    }
+}
+
+// IMU masquée : chaque échantillon réel est remplacé par le dernier relevé d'avant le
+// masquage (variation nulle) ; la Sonde est vue immobile après imu_stable_hold_ms.
+// Sans MPU-6050 (aucun échantillon), rien n'est inventé : l'IMU reste indisponible.
+int16_t g_imu_hold_x = 0;
+int16_t g_imu_hold_y = 0;
+int16_t g_imu_hold_z = 0;
+bool g_imu_hold_valid = false;
+
+void feedImu(int16_t ax, int16_t ay, int16_t az, uint32_t now_ms) {
+    if (!g_mute_imu || !g_imu_hold_valid) {
+        g_imu_hold_x = ax;
+        g_imu_hold_y = ay;
+        g_imu_hold_z = az;
+        g_imu_hold_valid = true;
+    }
+    g_engine.feedImuAccel(g_imu_hold_x, g_imu_hold_y, g_imu_hold_z, now_ms);
+}
+
+// Piézo masqué : crête nulle et aucun écrêtage, donc aucun coup ni choc transmis.
+void feedPiezo(uint16_t peak, bool clipped, uint32_t now_ms) {
+    g_engine.feedPiezoWindow(g_mute_piezo ? 0U : peak, clipped && !g_mute_piezo, now_ms);
+}
 
 // ----------------------------------------------------------------------------
 // Balayage RF passif à la demande : BLE dédié puis Wi-Fi promiscuous, jamais en même
@@ -308,7 +447,7 @@ void rfScanLoop(uint32_t now_ms) {
     int16_t ay = 0;
     int16_t az = 0;
     if (g_imu.poll(now_ms, ax, ay, az)) {
-        g_engine.feedImuAccel(ax, ay, az, now_ms);
+        feedImu(ax, ay, az, now_ms);
     }
     bs::core::AlertFrameV2 frame;
     uint8_t encoded[bs::core::kAlertFrameSize];
@@ -496,7 +635,7 @@ void probeLoop(uint32_t now_ms) {
 #if BS_RADAR_RAW_USB
         mirrorRadarRawToUsb(rx, n); // avant le parseur : octets strictement inchangés
 #endif
-        (void)g_engine.feedRadarBytes(rx, n, now_ms);
+        feedRadar(rx, n, now_ms);
 #if BS_DIAG_TEXT
         g_diag.noteRadarBytes(n);
 #endif
@@ -506,7 +645,7 @@ void probeLoop(uint32_t now_ms) {
     int16_t ay = 0;
     int16_t az = 0;
     if (g_imu.poll(now_ms, ax, ay, az)) {
-        g_engine.feedImuAccel(ax, ay, az, now_ms);
+        feedImu(ax, ay, az, now_ms);
 #if BS_DIAG_TEXT
         g_diag.noteImu(ax, ay, az);
 #endif
@@ -515,7 +654,7 @@ void probeLoop(uint32_t now_ms) {
     uint16_t peak = 0U;
     bool clipped = false;
     if (g_piezo.poll(micros(), peak, clipped)) {
-        g_engine.feedPiezoWindow(peak, clipped, now_ms);
+        feedPiezo(peak, clipped, now_ms);
     }
 
     serviceCommands(now_ms);

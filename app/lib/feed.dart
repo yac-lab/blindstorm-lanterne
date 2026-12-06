@@ -10,6 +10,7 @@ import 'operator_message.dart';
 import 'platform/probe_link.dart';
 import 'platform/voice_player.dart';
 import 'rf_scan.dart';
+import 'sensor_mute.dart';
 
 enum Scenario {
   absent('Absence'),
@@ -285,6 +286,22 @@ class BlindStormFeed extends ChangeNotifier {
   /// Demande partie par la Station (QG) : aucune preuve de réception radio.
   bool rfScanViaQg = false;
 
+  /// Capteurs de la Sonde coupés par l’opérateur (Vue Sonde USB-OTG). Vide :
+  /// tous actifs, comme la Sonde à son démarrage. Remis à vide à chaque
+  /// ouverture ou fermeture du port.
+  final Set<ProbeSensor> mutedSensors = {};
+
+  /// Retour d’une écriture `MUTE:` en échec (message ambre).
+  String? sensorMuteStatus;
+
+  /// Interrupteurs « Capteurs actifs » proposés : Vue Sonde USB-OTG seulement
+  /// (jamais en Démo ni via la Station).
+  bool get sensorMuteAvailable => probeSelected;
+  bool get canSetSensorMute => probeSelected && probeOpen;
+  bool isSensorMuted(ProbeSensor sensor) => mutedSensors.contains(sensor);
+  bool isSensorMutePending(ProbeSensor sensor) =>
+      _sensorMutePending.contains(sensor);
+
   /// Balayage RF proposé : Sonde USB-OTG ou Station en Série (jamais en Démo
   /// ni en rejeu de scénario, où aucune Sonde n’écoute).
   bool get rfScanAvailable =>
@@ -383,6 +400,15 @@ class BlindStormFeed extends ChangeNotifier {
   final Map<int, Assessment> _assessments = {};
   final Map<int, AlertClass> _confirmedClass = {};
   final Map<int, DateTime> _downlinkSeen = {};
+  final Set<ProbeSensor> _sensorMutePending = {};
+
+  /// Un `MUTE:…=1` est parti sans remise à zéro confirmée depuis : la Sonde,
+  /// restée alimentée, peut encore masquer un capteur.
+  bool _sensorMuteDirty = false;
+
+  /// Compte les `MUTE:…=1` tentés : une remise à zéro achevée après un
+  /// nouveau masquage ne le déclare pas levé.
+  int _sensorMuteSerial = 0;
   ProbeUsbStream _usb = ProbeUsbStream();
   bool _stationSendPending = false;
   AlertFrameV2? _lastFrame;
@@ -699,6 +725,11 @@ class BlindStormFeed extends ChangeNotifier {
         probeContinuity = false;
         probeOpen = true;
         message = null;
+        // Interrupteurs remis à « tous actifs » ; la Sonde aussi si un
+        // masquage a pu lui survivre (port fermé alors qu’elle restait
+        // alimentée).
+        _resetSensorMutes();
+        if (_sensorMuteDirty) unawaited(_restoreSensors());
       }
     } on Object catch (error) {
       if (_disposed) return;
@@ -715,9 +746,12 @@ class BlindStormFeed extends ChangeNotifier {
   Future<void> disconnectProbe() async {
     if (!probeOpen) return;
     probeOpen = false;
+    _resetSensorMutes();
     reading = null;
     message = 'Port USB fermé. Rouvrez-le pour reprendre la lecture.';
     notifyListeners();
+    // La Sonde continue d’émettre en LoRa : nous ne la laissons pas masquée.
+    if (_sensorMuteDirty) await _restoreSensors();
     await _probe.close();
   }
 
@@ -739,6 +773,7 @@ class BlindStormFeed extends ChangeNotifier {
     if (!probeSelected) return;
     probeSelected = false;
     probeOpen = false;
+    _resetSensorMutes();
     _clearDisplay();
     unawaited(_probe.close().catchError((Object _) {}));
   }
@@ -803,6 +838,7 @@ class BlindStormFeed extends ChangeNotifier {
   void _probeClosed(String reason) {
     if (_disposed || !probeSelected) return;
     probeOpen = false;
+    _resetSensorMutes();
     // Nous n’affichons jamais une mesure figée comme actuelle ; alertes et
     // annonce restent consultables.
     reading = null;
@@ -883,6 +919,82 @@ class BlindStormFeed extends ChangeNotifier {
     });
     notifyListeners();
     return true;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Masquage logiciel des capteurs (Vue Sonde USB-OTG)
+  // ---------------------------------------------------------------------------
+
+  /// Coupe (`muted`) ou réactive un capteur de la Sonde (`PIEZO`, `RADAR`,
+  /// `IMU`) : écrit `MUTE:<CAPTEUR>=1|0` + LF sur le port USB-OTG ouvert. La
+  /// Sonde garde le capteur alimenté et lu ; seule sa contribution à la
+  /// fusion est neutralisée. Vrai si l’écriture USB a réussi (la Sonde ne
+  /// renvoie aucun accusé).
+  Future<bool> setSensorMute(String sensor, bool muted) async {
+    final target = ProbeSensor.parse(sensor);
+    if (target == null ||
+        !probeSupported ||
+        _sensorMutePending.contains(target)) {
+      return false;
+    }
+    if (!canSetSensorMute) {
+      sensorMuteStatus = 'Port USB fermé · capteurs inchangés.';
+      notifyListeners();
+      return false;
+    }
+    final usb = _usb; // identifie le port ouvert à cet instant
+    _sensorMutePending.add(target);
+    sensorMuteStatus = null;
+    if (muted) {
+      _sensorMuteDirty = true; // par prudence : la ligne a pu partir
+      _sensorMuteSerial++;
+    }
+    notifyListeners();
+    var sent = false;
+    String? failure;
+    try {
+      await _probe.write(target.command(muted: muted));
+      sent = true;
+    } on Object catch (error) {
+      failure = 'Échec de l’écriture USB : ${_reason(error)}';
+    }
+    if (_disposed) return false;
+    // Port fermé ou rouvert pendant l’écriture : interrupteurs déjà remis à
+    // « tous actifs », rien à reporter.
+    if (identical(usb, _usb) && probeOpen) {
+      _sensorMutePending.remove(target);
+      if (sent && muted) {
+        mutedSensors.add(target);
+      } else if (sent) {
+        mutedSensors.remove(target);
+      } else {
+        sensorMuteStatus = failure;
+      }
+    }
+    notifyListeners();
+    return sent;
+  }
+
+  void _resetSensorMutes() {
+    mutedSensors.clear();
+    _sensorMutePending.clear();
+    sensorMuteStatus = null;
+  }
+
+  /// Remet les trois capteurs actifs sur la Sonde (`MUTE:…=0` × 3, une
+  /// seule écriture). En échec, nouvel essai à la prochaine ouverture ou
+  /// fermeture du port.
+  Future<void> _restoreSensors() async {
+    final serial = _sensorMuteSerial;
+    try {
+      await _probe.write(sensorsActiveCommand());
+      if (serial == _sensorMuteSerial) _sensorMuteDirty = false;
+    } on Object catch (error) {
+      if (_disposed || !probeOpen) return;
+      sensorMuteStatus =
+          'Remise en service des capteurs non confirmée : ${_reason(error)}';
+      notifyListeners();
+    }
   }
 
   // ---------------------------------------------------------------------------

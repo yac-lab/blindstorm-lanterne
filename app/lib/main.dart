@@ -5,6 +5,7 @@ import 'feed.dart';
 import 'operator_panel.dart';
 import 'platform/probe_link.dart';
 import 'rf_scan_panel.dart';
+import 'sensor_mute_panel.dart';
 import 'tactical.dart';
 
 void main() => runApp(const BlindStorm());
@@ -115,6 +116,12 @@ class _ConsoleState extends State<Console> {
                         _decision(),
                         const SizedBox(height: 16),
                         _voiceBanner(),
+                      ],
+                      // Masquage logiciel des capteurs : Vue Sonde USB-OTG
+                      // seulement (absent en Démo et via la Station).
+                      if (feed.sensorMuteAvailable) ...[
+                        const SizedBox(height: 16),
+                        SensorMutePanel(feed: feed),
                       ],
                       // Messagerie tactique LoRa bidirectionnelle : côté Sonde
                       // (USB-OTG) saisie et consignes du QG, côté QG (Station en
