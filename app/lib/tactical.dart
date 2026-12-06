@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' as ui show Picture, PictureRecorder;
 
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
@@ -253,11 +254,17 @@ class LiveBadge extends StatefulWidget {
 
 class _LiveBadgeState extends State<LiveBadge>
     with SingleTickerProviderStateMixin {
-  late final pulse = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 900),
-    value: 1,
-  );
+  late final AnimationController pulse;
+
+  @override
+  void initState() {
+    super.initState();
+    pulse = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 900),
+      value: 1,
+    );
+  }
 
   @override
   void didUpdateWidget(LiveBadge oldWidget) {
@@ -309,12 +316,11 @@ class _LiveBadgeState extends State<LiveBadge>
           children: [
             SizedBox.square(
               dimension: 14,
-              child: AnimatedBuilder(
-                animation: pulse,
-                builder: (context, _) => CustomPaint(
+              child: RepaintBoundary(
+                child: CustomPaint(
                   painter: _PulsePainter(
                     color: dot,
-                    progress: live && !stale ? pulse.value : 1,
+                    pulse: live && !stale ? pulse : null,
                   ),
                 ),
               ),
@@ -353,26 +359,30 @@ class _LiveBadgeState extends State<LiveBadge>
 }
 
 class _PulsePainter extends CustomPainter {
-  const _PulsePainter({required this.color, required this.progress});
+  _PulsePainter({required this.color, required this.pulse})
+    : super(repaint: pulse);
+
   final Color color;
-  final double progress;
+  final Animation<double>? pulse;
+  final Paint _paint = Paint();
 
   @override
   void paint(Canvas canvas, Size size) {
     final center = size.center(Offset.zero);
+    final progress = pulse?.value ?? 1.0;
     if (progress < 1) {
       canvas.drawCircle(
         center,
         3 + progress * 4,
-        Paint()..color = color.withValues(alpha: (1 - progress) * .55),
+        _paint..color = color.withValues(alpha: (1 - progress) * .55),
       );
     }
-    canvas.drawCircle(center, 3.5, Paint()..color = color);
+    canvas.drawCircle(center, 3.5, _paint..color = color);
   }
 
   @override
   bool shouldRepaint(_PulsePainter oldDelegate) =>
-      color != oldDelegate.color || progress != oldDelegate.progress;
+      color != oldDelegate.color || pulse != oldDelegate.pulse;
 }
 
 /// Statut IMU compact : ambre maintenu ~2 s après un mouvement de la Sonde
@@ -619,6 +629,7 @@ class _RadarScopeState extends State<RadarScope> with TickerProviderStateMixin {
     duration: rippleTone(widget.reading).$3,
   );
   late final animation = Listenable.merge([sweep, shock, ripple]);
+  final _RadarResources _resources = _RadarResources();
 
   @override
   void didChangeDependencies() {
@@ -629,12 +640,12 @@ class _RadarScopeState extends State<RadarScope> with TickerProviderStateMixin {
   @override
   void didUpdateWidget(RadarScope oldWidget) {
     super.didUpdateWidget(oldWidget);
-    _animate();
     final reading = widget.reading;
+    if (identical(reading, oldWidget.reading)) return;
+    _animate();
     // Nous déclenchons l’onde uniquement à réception d’une nouvelle mesure de choc.
     if (widget.serialMode &&
         _realShock(reading) &&
-        !identical(reading, oldWidget.reading) &&
         !MediaQuery.disableAnimationsOf(context)) {
       shock.forward(from: 0);
     }
@@ -669,6 +680,7 @@ class _RadarScopeState extends State<RadarScope> with TickerProviderStateMixin {
     sweep.dispose();
     shock.dispose();
     ripple.dispose();
+    _resources.dispose();
     super.dispose();
   }
 
@@ -700,7 +712,8 @@ class _RadarScopeState extends State<RadarScope> with TickerProviderStateMixin {
               aspectRatio: constraints.maxWidth < 520 ? 1.6 : 1.85,
               child: RepaintBoundary(
                 child: CustomPaint(
-                  painter: RadarPainter(
+                  painter: _RadarPainter(
+                    resources: _resources,
                     reading: reading,
                     serialMode: widget.serialMode,
                     sweep: sweep,
@@ -719,68 +732,38 @@ class _RadarScopeState extends State<RadarScope> with TickerProviderStateMixin {
   }
 }
 
-class RadarPainter extends CustomPainter {
-  RadarPainter({
-    required this.reading,
-    required this.serialMode,
-    required this.sweep,
-    required this.shock,
-    required this.ripple,
-    required this.animated,
-    required Listenable animation,
-  }) : super(repaint: animation);
-  final Reading? reading;
-  final bool serialMode;
-  final Animation<double> sweep;
-  final Animation<double> shock;
-  final Animation<double> ripple;
-  final bool animated;
+/// Les trois dessins fixes gardent leur ordre autour des animations.
+class _RadarGrid {
+  _RadarGrid(this.size)
+    : origin = Offset(size.width / 2, size.height - 28),
+      radius = math.min(size.width / 2 - 24, size.height - 56);
 
-  void _label(
-    Canvas canvas,
-    String text,
-    Offset position, {
-    Color color = muted,
-    double size = 10,
-  }) {
-    final painter = TextPainter(
-      text: TextSpan(
-        text: text,
-        style: numericStyle.copyWith(color: color, fontSize: size),
-      ),
-      textDirection: TextDirection.ltr,
-    )..layout();
-    painter.paint(
-      canvas,
-      position - Offset(painter.width / 2, painter.height / 2),
-    );
-    painter.dispose();
+  final Size size;
+  final Offset origin;
+  final double radius;
+  late final Rect rim = Rect.fromCircle(center: origin, radius: radius);
+  late final Path field = Path()
+    ..moveTo(origin.dx - radius, origin.dy)
+    ..arcTo(rim, math.pi, math.pi, false)
+    ..close();
+
+  ui.Picture? _grain;
+  ui.Picture? _lines;
+  ui.Picture? _scale;
+
+  Offset polar(double angle, double distance) =>
+      origin + Offset(math.cos(angle), math.sin(angle)) * distance;
+
+  static ui.Picture _record(void Function(Canvas) draw) {
+    final recorder = ui.PictureRecorder();
+    draw(Canvas(recorder));
+    return recorder.endRecording();
   }
 
-  @override
-  void paint(Canvas canvas, Size size) {
-    final origin = Offset(size.width / 2, size.height - 28);
-    final radius = math.min(size.width / 2 - 24, origin.dy - 28);
-    if (radius <= 0) return;
-    final line = Paint()
-      ..color = border
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1;
-    Offset polar(double angle, double distance) =>
-        origin + Offset(math.cos(angle), math.sin(angle)) * distance;
-    final field = Path()
-      ..moveTo(origin.dx - radius, origin.dy)
-      ..arcTo(
-        Rect.fromCircle(center: origin, radius: radius),
-        math.pi,
-        math.pi,
-        false,
-      )
-      ..close();
-    canvas.save();
-    canvas.clipPath(field);
-    // Nous gardons le grain déterministe et décoratif, sans faux échos.
+  ui.Picture get grain => _grain ??= _record((canvas) {
+    // Grain déterministe et décoratif, sans faux échos.
     final random = math.Random(17);
+    final paint = Paint()..color = ink.withValues(alpha: .045);
     for (var i = 0; i < 190; i++) {
       canvas.drawCircle(
         Offset(
@@ -788,34 +771,16 @@ class RadarPainter extends CustomPainter {
           origin.dy - random.nextDouble() * radius,
         ),
         .6,
-        Paint()..color = ink.withValues(alpha: .045),
+        paint,
       );
     }
-    final layers = ScopeLayers.of(reading);
-    final distance = reading?.distance;
-    // Le faisceau signale une mesure en cours, jamais une direction : il ne
-    // tourne qu’avec une distance reçue et disparaît en animations réduites
-    // (un faisceau figé pointerait vers la gauche).
-    if (animated && layers.sweep) {
-      final angle = math.pi + sweep.value * math.pi;
-      final beam = Path()
-        ..moveTo(origin.dx, origin.dy)
-        ..arcTo(
-          Rect.fromCircle(center: origin, radius: radius),
-          angle - .17,
-          .17,
-          false,
-        )
-        ..close();
-      canvas.drawPath(beam, Paint()..color = cyan.withValues(alpha: .06));
-      canvas.drawLine(
-        origin,
-        polar(angle, radius),
-        Paint()
-          ..color = cyan.withValues(alpha: .6)
-          ..strokeWidth = 1,
-      );
-    }
+  });
+
+  ui.Picture get lines => _lines ??= _record((canvas) {
+    final line = Paint()
+      ..color = border
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1;
     for (var i = 1; i <= 6; i++) {
       canvas.drawArc(
         Rect.fromCircle(center: origin, radius: radius * i / 6),
@@ -828,38 +793,12 @@ class RadarPainter extends CustomPainter {
     for (var i = 0; i <= 6; i++) {
       canvas.drawLine(origin, polar(math.pi + math.pi * i / 6, radius), line);
     }
-    final (_, tone, _, weight) = rippleTone(reading);
-    if (layers.ripples) {
-      // Ondes concentriques (« goutte d’eau ») émises depuis la Sonde, en Démo
-      // comme en Série : purement radiales, elles ne suggèrent aucune direction.
-      const waves = 3;
-      for (var k = 0; k < waves; k++) {
-        final phase = animated
-            ? (ripple.value + k / waves) % 1
-            : (k + 1) / (waves + 1);
-        final fade = math.pow(1 - phase, 1.4).toDouble();
-        canvas.drawCircle(
-          origin,
-          radius * (.04 + phase * .96),
-          Paint()
-            ..color = tone.withValues(alpha: .08 + fade * .5)
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = weight * (.6 + fade * .8),
-        );
-      }
-      canvas.drawCircle(origin, 7, Paint()..color = tone.withValues(alpha: .3));
-    }
-    if (serialMode && _realShock(reading) && shock.value < 1) {
-      canvas.drawCircle(
-        origin,
-        radius * (.12 + shock.value * .85),
-        Paint()
-          ..color = tone.withValues(alpha: (1 - shock.value) * .8)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 2.5,
-      );
-    }
-    canvas.restore();
+  });
+
+  ui.Picture get scale => _scale ??= _record((canvas) {
+    final line = Paint()
+      ..color = border
+      ..strokeWidth = 1;
     canvas.drawLine(polar(math.pi, radius), polar(0, radius), line);
     for (var i = 0; i <= 48; i++) {
       final tick = math.pi + math.pi * i / 48;
@@ -869,39 +808,191 @@ class RadarPainter extends CustomPainter {
         line,
       );
     }
+    final label = TextPainter(textDirection: TextDirection.ltr);
     for (var i = 0; i <= 6; i++) {
-      _label(
+      label.text = TextSpan(
+        text: i == 6 ? '6 m' : '$i',
+        style: numericStyle.copyWith(color: muted, fontSize: 10),
+      );
+      label.layout();
+      _paintCenteredLabel(
         canvas,
-        i == 6 ? '6 m' : '$i',
+        label,
         Offset(origin.dx + radius * i / 6, origin.dy + 14),
       );
     }
-    // Les 16 portes du LD2420 sont des tranches de distance, pas des angles :
-    // leur énergie est tracée hors du scope, sur un axe radial (GateProfile).
+    label.dispose();
+  });
+
+  void dispose() {
+    _grain?.dispose();
+    _lines?.dispose();
+    _scale?.dispose();
+  }
+}
+
+void _paintCenteredLabel(Canvas canvas, TextPainter label, Offset position) {
+  label.paint(canvas, position - Offset(label.width / 2, label.height / 2));
+}
+
+/// Ressources réutilisées par les peintres successifs d’un même scope.
+class _RadarResources {
+  _RadarGrid? _grid;
+  final fill = Paint();
+  final stroke = Paint()..style = PaintingStyle.stroke;
+  final beam = Path();
+  final _label = TextPainter(textDirection: TextDirection.ltr);
+  (String, Color, double)? _labelStyle;
+
+  _RadarGrid grid(Size size) {
+    final current = _grid;
+    if (current != null && current.size == size) return current;
+    current?.dispose();
+    return _grid = _RadarGrid(size);
+  }
+
+  void label(
+    Canvas canvas,
+    String text,
+    Offset position,
+    Color color,
+    double size,
+  ) {
+    final style = (text, color, size);
+    if (style != _labelStyle) {
+      _label.text = TextSpan(
+        text: text,
+        style: numericStyle.copyWith(color: color, fontSize: size),
+      );
+      _label.layout();
+      _labelStyle = style;
+    }
+    _paintCenteredLabel(canvas, _label, position);
+  }
+
+  void dispose() {
+    _grid?.dispose();
+    _label.dispose();
+  }
+}
+
+class _RadarPainter extends CustomPainter {
+  _RadarPainter({
+    required this.resources,
+    required Reading? reading,
+    required bool serialMode,
+    required this.sweep,
+    required this.shock,
+    required this.ripple,
+    required this.animated,
+    required Listenable animation,
+  }) : distance = reading?.distance,
+       lost = reading?.radarLost == true,
+       waiting = reading == null,
+       layers = ScopeLayers.of(reading),
+       tone = rippleTone(reading).$2,
+       weight = rippleTone(reading).$4,
+       hasShock = serialMode && _realShock(reading),
+       super(repaint: animated ? animation : null);
+
+  final _RadarResources resources;
+  final int? distance;
+  final bool lost;
+  final bool waiting;
+  final ScopeLayers layers;
+  final Color tone;
+  final double weight;
+  final bool hasShock;
+  final Animation<double> sweep;
+  final Animation<double> shock;
+  final Animation<double> ripple;
+  final bool animated;
+
+  static final _beamFill = cyan.withValues(alpha: .06);
+  static final _beamLine = cyan.withValues(alpha: .6);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final grid = resources.grid(size);
+    final origin = grid.origin;
+    final radius = grid.radius;
+    if (radius <= 0) return;
+    final fill = resources.fill;
+    final stroke = resources.stroke;
+
+    canvas.save();
+    canvas.clipPath(grid.field);
+    canvas.drawPicture(grid.grain);
+    // Le faisceau anime la lecture d’une distance reçue.
+    if (animated && layers.sweep) {
+      final angle = math.pi + sweep.value * math.pi;
+      final beam = resources.beam
+        ..reset()
+        ..moveTo(origin.dx, origin.dy)
+        ..arcTo(grid.rim, angle - .17, .17, false)
+        ..close();
+      canvas.drawPath(beam, fill..color = _beamFill);
+      canvas.drawLine(
+        origin,
+        grid.polar(angle, radius),
+        stroke
+          ..color = _beamLine
+          ..strokeWidth = 1,
+      );
+    }
+    canvas.drawPicture(grid.lines);
+    if (layers.ripples) {
+      const waves = 3;
+      for (var k = 0; k < waves; k++) {
+        final phase = animated
+            ? (ripple.value + k / waves) % 1
+            : (k + 1) / (waves + 1);
+        final fade = math.pow(1 - phase, 1.4).toDouble();
+        canvas.drawCircle(
+          origin,
+          radius * (.04 + phase * .96),
+          stroke
+            ..color = tone.withValues(alpha: .08 + fade * .5)
+            ..strokeWidth = weight * (.6 + fade * .8),
+        );
+      }
+      canvas.drawCircle(origin, 7, fill..color = tone.withValues(alpha: .3));
+    }
+    if (hasShock && shock.value < 1) {
+      canvas.drawCircle(
+        origin,
+        radius * (.12 + shock.value * .85),
+        stroke
+          ..color = tone.withValues(alpha: (1 - shock.value) * .8)
+          ..strokeWidth = 2.5,
+      );
+    }
+    canvas.restore();
+    canvas.drawPicture(grid.scale);
+
+    final distance = this.distance;
     if (layers.arc && distance != null) {
-      // Le LD2420 ne fournit qu’une distance radiale : nous traçons l’arc
-      // d’équidistance complet, jamais un point orienté.
+      // L’arc complet représente la seule mesure du LD2420, la distance radiale.
       final reach = radius * distance / ScopeLayers.rangeCm;
+      final ring = Rect.fromCircle(center: origin, radius: reach);
       final phase = animated ? ripple.value * .96 + .04 : 1.0;
       final impact = math.max(0.0, 1 - (phase * radius - reach).abs() / 28);
       canvas.drawArc(
-        Rect.fromCircle(center: origin, radius: reach),
+        ring,
         math.pi,
         math.pi,
         false,
-        Paint()
+        stroke
           ..color = tone.withValues(alpha: .25 + impact * .2)
-          ..style = PaintingStyle.stroke
           ..strokeWidth = 7 + impact * 5,
       );
       canvas.drawArc(
-        Rect.fromCircle(center: origin, radius: reach),
+        ring,
         math.pi,
         math.pi,
         false,
-        Paint()
+        stroke
           ..color = tone
-          ..style = PaintingStyle.stroke
           ..strokeWidth = 2,
       );
       final tag = Offset(origin.dx, origin.dy - reach - 14);
@@ -910,21 +1001,15 @@ class RadarPainter extends CustomPainter {
           Rect.fromCenter(center: tag, width: 64, height: 20),
           const Radius.circular(4),
         ),
-        Paint()..color = panel,
+        fill..color = panel,
       );
-      _label(
-        canvas,
-        '${decimal(distance / 100, 2)} m',
-        tag,
-        color: tone,
-        size: 12,
-      );
+      resources.label(canvas, distanceLabel!, tag, tone, 12);
     }
-    canvas.drawCircle(origin, 3, Paint()..color = cyan);
+    canvas.drawCircle(origin, 3, fill..color = cyan);
     if (!layers.arc) {
-      final text = reading == null
+      final text = waiting
           ? 'EN ATTENTE'
-          : reading!.radarLost
+          : lost
           ? 'RADAR SANS SIGNAL'
           : distance != null && distance > ScopeLayers.rangeCm
           ? 'DISTANCE > 6 m'
@@ -936,25 +1021,24 @@ class RadarPainter extends CustomPainter {
           width: math.min(220, size.width - 16),
           height: 28,
         ),
-        Paint()..color = panel,
+        fill..color = panel,
       );
-      _label(
-        canvas,
-        text,
-        center,
-        color: reading?.radarLost == true ? amber : muted,
-        size: 11,
-      );
+      resources.label(canvas, text, center, lost ? amber : muted, 11);
     }
   }
 
+  late final String? distanceLabel = distance == null
+      ? null
+      : '${decimal(distance! / 100, 2)} m';
+
   @override
-  bool shouldRepaint(RadarPainter oldDelegate) =>
-      reading != oldDelegate.reading ||
-      serialMode != oldDelegate.serialMode ||
-      sweep != oldDelegate.sweep ||
-      shock != oldDelegate.shock ||
-      ripple != oldDelegate.ripple ||
+  bool shouldRepaint(_RadarPainter oldDelegate) =>
+      distance != oldDelegate.distance ||
+      lost != oldDelegate.lost ||
+      waiting != oldDelegate.waiting ||
+      tone != oldDelegate.tone ||
+      weight != oldDelegate.weight ||
+      hasShock != oldDelegate.hasShock ||
       animated != oldDelegate.animated;
 }
 
