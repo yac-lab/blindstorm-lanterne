@@ -12,7 +12,15 @@ station\.venv\Scripts\python.exe station/tools/retrain_and_export.py            
 
 Matériel : Sonde (Heltec V4 + `HLK-LD2420` + `MPU-6050` + Piézo 35 mm), 2e ESP32 flashé en Passerelle, 2 câbles USB-C, PC portable chargé, mètre ruban, ruban adhésif, chronomètre.
 
-> **Source des trames.** L'entraînement exige les **énergies des 16 portes** (`has_gates=1`) : il faut lire le `LD2420` en mode énergie (trames binaires de 45 octets). La sortie `probe_diag` (lignes `[DIAG …]`) ne donne que distance + état : `collect_field.py` l'enregistre avec `has_gates=0`, ce qui sert au contrôle visuel mais **pas** à l'entraînement. Le script détecte automatiquement la source.
+> **Source des trames.** L'entraînement exige les **énergies des 16 portes** (`has_gates=1`) : il faut lire le `LD2420` en mode énergie (trames binaires de 45 octets). Seul l'environnement **`probe_rawradar`** les fournit sur l'USB de la Sonde : il recopie tels quels les octets du `LD2420` (aucune Trame d'alerte ni texte sur l'USB), tandis que LoRa et la détection continuent de tourner (Passerelle + Station restent utilisables pendant la collecte).
+>
+> ```powershell
+> pio run -e probe_rawradar -t upload --upload-port COM7          # avant la séance
+> station\.venv\Scripts\python.exe station/tools/collect_field.py --port COM7 --label absent --duration 30 --env mur_beton --obstacle "mur béton 20 cm" --distance-cm 150
+> pio run -e probe -t upload --upload-port COM7                   # après la séance : retour au fonctionnement normal
+> ```
+>
+> La sortie `probe` (Trames d'alerte de 24 octets) ne contient aucune trame radar, et la sortie `probe_diag` (lignes `[DIAG …]`) ne donne que distance + état : `collect_field.py` enregistre cette dernière avec `has_gates=0`, ce qui sert au contrôle visuel mais **pas** à l'entraînement. Le script détecte automatiquement la source. Le Piézo (§ 3) se calibre toujours avec `probe_diag`.
 
 ## 1. Installation (T+0 → T+3 min)
 
