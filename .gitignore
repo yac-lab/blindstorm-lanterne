@@ -45,3 +45,13 @@ data/sessions/
 
 # Artefacts Playwright MCP (captures, journaux)
 .playwright-mcp/
+
+.cache_fatiman_v2/
+.playwright-mcp/
+.wrangler/
+.claude/
+
+.cache_fatiman_v2/
+.playwright-mcp/
+.wrangler/
+.claude/
