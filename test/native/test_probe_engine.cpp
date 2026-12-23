@@ -170,8 +170,27 @@ void test_engine_piezo_sustained_and_rebound_rejected(bs::test::SuiteContext& ct
     e.feedPiezoPeak(2000U, 800U); // rebond < 150 ms : ignoré
     BS_TEST_CHECK(ctx, e.evaluate(800U).state == AlertState::Suspect);
     e.feedPiezoPeak(100U, 830U);
-    e.feedPiezoPeak(799U, 900U); // sous le seuil
+    e.feedPiezoPeak(449U, 900U); // sous le seuil
     BS_TEST_CHECK(ctx, e.evaluate(900U).state == AlertState::Suspect);
+}
+
+void test_engine_piezo_threshold_lmc6482(bs::test::SuiteContext& ctx) {
+    ProbeEngine e(1U);
+    BS_TEST_CHECK(ctx, (bs::core::ProbeEngineConfig{}.piezo_threshold == 450U));
+    settleImu(e, 0U, 600U);
+    // Bruit de fond mesuré derrière le LMC6482AIN (max 198) : jamais un coup.
+    for (uint32_t t = 620U; t <= 1000U; t += 32U) {
+        e.feedPiezoPeak((t & 64U) != 0U ? 198U : 108U, t);
+    }
+    BS_TEST_CHECK(ctx, e.evaluate(1000U).state == AlertState::Idle);
+    // Frappe légère pile au seuil puis seconde frappe : Confirmed.
+    e.feedPiezoPeak(450U, 1032U);
+    ProbeDecision d = e.evaluate(1032U);
+    BS_TEST_CHECK(ctx, d.cls == AlertClass::StructuralKnock && d.state == AlertState::Suspect);
+    e.feedPiezoPeak(108U, 1064U);
+    e.feedPiezoPeak(503U, 1300U);
+    d = e.evaluate(1300U);
+    BS_TEST_CHECK(ctx, d.cls == AlertClass::StructuralKnock && d.state == AlertState::Confirmed);
 }
 
 void test_engine_imu_motion_blocks_knock_and_freezes_radar(bs::test::SuiteContext& ctx) {
@@ -249,6 +268,7 @@ int run_probe_engine_tests() noexcept {
                           test_engine_piezo_knock_single_double_and_expiry);
     bs::test::runTestCase(ctx, "engine_piezo_sustained_and_rebound_rejected",
                           test_engine_piezo_sustained_and_rebound_rejected);
+    bs::test::runTestCase(ctx, "engine_piezo_threshold_lmc6482", test_engine_piezo_threshold_lmc6482);
     bs::test::runTestCase(ctx, "engine_imu_motion_blocks_knock_and_freezes_radar",
                           test_engine_imu_motion_blocks_knock_and_freezes_radar);
     bs::test::runTestCase(ctx, "engine_knock_corroborates_radar", test_engine_knock_corroborates_radar);

@@ -42,7 +42,9 @@ namespace bs::core {
 struct ProbeEngineConfig {
     uint8_t  confirm_readings = 3U;        // lectures radar consécutives -> Confirmed
     uint8_t  clear_readings = 5U;          // lectures « absent » -> retour Idle
-    uint16_t piezo_threshold = 800U;       // crête ADC minimale d'un coup
+    // Crête ADC minimale d'un coup. Étage actif LMC6482AIN (gain 5,7x, repos 1,59 V) :
+    // bruit de fond <= 198, frappe légère >= ~500, coup franc 1150..3200 (CSV 2026-12-23).
+    uint16_t piezo_threshold = 450U;
     uint32_t knock_window_ms = 3000U;      // fenêtre de corrélation des coups
     uint32_t knock_min_gap_ms = 150U;      // anti-rebond entre deux coups
     uint16_t imu_motion_threshold_mg = 80U; // somme |delta| des 3 axes entre échantillons

@@ -10,10 +10,11 @@
 - [ ] **Antenne RF `915 MHz` connectée en permanence** : visser/clipser impérativement une antenne accordée (antenne souple `IPEX` ou antenne [Slinkdsco 915 MHz](components/antenna-lora-915mhz-sma.md) via le [pigtail U.FL → SMA](components/pigtail-ufl-sma-female-10cm.md)) sur le port `IPEX` LoRa **avant** tout branchement `USB Type-C` ou batterie. L'étage PA/FEM `KCT8103L` de la V4.3 peut émettre jusqu'à `~28 dBm` ; émettre à vide peut endommager le PA.
 - [ ] **Polarité `JST SH1.25` (`Bat` / `Sol`) vérifiée à l'œil et au multimètre** : confirmer avant tout branchement LiPo (`3000 mAh`) ou solaire que le fil rouge du câble `2` broches correspond bien au repère `+` sérigraphié sous le PCB (des inversions existent parfois sur les câbles génériques).
 - [ ] **Alimentation externe stricte sur `3V3` (jamais `5V`)** : alimenter le radar [HLK-LD2420](components/hlk-ld2420-radar-24ghz.md) (`3.0V–3.6V` max strict) et le [MPU-6050](components/mpu6050-gy521.md) exclusivement depuis le rail `3V3` régulé. Ne jamais injecter `5V` sur une `GPIO` de l'`ESP32-S3`.
-- [ ] **Protection obligatoire de l'entrée piézo (`GPIO4`)** : ne jamais relier un disque [piezo-disc-35mm.md](components/piezo-disc-35mm.md) nu sur `ADC1`. Câbler obligatoirement :
-  - Résistance de décharge `1 MΩ` en parallèle aux bornes du disque (entre fil rouge et fil noir) ;
-  - Polarisation mi-tension (`3V3 / 2` via pont `100 kΩ + 100 kΩ`) ;
-  - Double diode [1N4148](components/diode-1n4148-do35.md) de clamp (anode vers `GND` et cathode vers signal ; anode vers signal et cathode vers `3V3`) + résistance série `10 kΩ` vers `GPIO4`.
+- [ ] **Étage actif obligatoire de l'entrée piézo (`GPIO4`) — ampli op `LMC6482AIN` (standard BlindStorm depuis le 2026-12-23)** : ne jamais relier un disque [piezo-disc-35mm.md](components/piezo-disc-35mm.md) nu sur `ADC1`. Câbler obligatoirement :
+  - **Ampli B — masse virtuelle active `Vref` (~`1,65 V`)** : le **fil noir du piézo est relié à `Vref`** (et non à `GND`), donc `0 V DC` aux bornes du disque ;
+  - **Ampli A — non-inverseur gain `5,7x`** (`Rf = 47 kΩ`, `Rg = 10 kΩ`), résistance de charge `1 MΩ` ; gain conservé volontairement pour les vibrations faibles ou lointaines à travers des décombres ;
+  - Double diode [1N4148](components/diode-1n4148-do35.md) de clamp (anode vers `GND` et cathode vers signal ; anode vers signal et cathode vers `3V3`) + résistance série `1 kΩ` vers `GPIO4` ;
+  - **Tension de repos mesurée en sortie (point `a13`) : `1,59 V DC` stable** (≈ `2100` comptes ADC). Mesures `check_probe.py` : bruit de fond ≤ `198`, frappe légère ≥ ~`500`, coup franc `1150`–`3200` comptes → seuil firmware `piezo_threshold = 450`. Au-delà de ~`1750` comptes, la fenêtre est probablement écrêtée et exclue de la confirmation (avertissement `check_probe.py`, non bloquant).
 
 ---
 
@@ -23,7 +24,7 @@
 
 | Constante `src/config.h` | `GPIO` | Emplacement PCB V4.3 (vue dessous, USB à droite) | Périphérique / Broche cible | Statut & Notes |
 | :--- | :---: | :--- | :--- | :--- |
-| `bs::hw::kPinPiezoAdc` | `4` | Rangée `Bat`, pos. 4 | Piézo `35 mm` (`ADC1_CH3`, pont passif + `1N4148`) | **Actif par défaut** — `ADC1` sûr en `BLE` (évite `GPIO5` réservé PA) |
+| `bs::hw::kPinPiezoAdc` | `4` | Rangée `Bat`, pos. 4 | Piézo `35 mm` (`ADC1_CH3`, étage actif `LMC6482AIN` gain `5,7x` + `1N4148`, repos `1,59 V`) | **Actif par défaut** — `ADC1` sûr en `BLE` (évite `GPIO5` réservé PA) |
 | `bs::hw::kPinPiezoAuxAdc` | `6` | Rangée `Bat`, pos. 2 | Réserve `ADC1_CH5` | **Réserve** — non câblé |
 | `bs::hw::kPinSensSda` | `47` | Rangée `Sol`, pos. 6 | `Wire1 SDA` (`400 kHz`) → `MPU-6050 SDA` | **Actif par défaut** — bus `I2C` externe isolé de l'OLED |
 | `bs::hw::kPinSensScl` | `48` | Rangée `Sol`, pos. 5 | `Wire1 SCL` (`400 kHz`) → `MPU-6050 SCL` | **Actif par défaut** — pull-ups `2.2 kΩ` sur `MPU-6050` |

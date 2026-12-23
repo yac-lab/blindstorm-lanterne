@@ -38,8 +38,12 @@ FLAG_IMU_STABLE = 0x01
 FLAG_BLE = 0x02
 FLAG_RADAR_LOST = 0x04
 FLAG_PIEZO_SHOCK = 0x08
-PIEZO_THRESHOLD = 800      # ProbeEngineConfig::piezo_threshold (src/core/probe_engine.h)
-PIEZO_CLIP_WARN = 3900     # crête-crête proche des rails ADC 12 bits : coup ignoré par le moteur
+PIEZO_THRESHOLD = 450      # ProbeEngineConfig::piezo_threshold (src/core/probe_engine.h)
+# Étage LMC6482AIN : repos 1,59 V (~2100 comptes ADC), donc ~1750-1850 comptes de marge
+# avant les rails. Au-delà, la fenêtre est probablement écrêtée et le moteur l'exclut de la
+# confirmation (avertissement seulement : le firmware n'expose pas l'écrêtage dans la trame).
+PIEZO_CLIP_WARN = 1750
+PIEZO_NOISE_MARGIN = 2.0   # seuil / bruit max au repos : en dessous, marge jugée faible
 ESPRESSIF_VID = 0x303A
 
 RADAR_NAMES = {0: "absent", 1: "mouvement", 2: "statique", 3: "presence"}
@@ -145,16 +149,20 @@ class ProbeCheck:
                       f"{[RADAR_NAMES.get(s, s) for s in sorted(self.radar_states)]}, distances {dist}"))
         if rest:
             p95 = sorted(rest)[max(0, int(len(rest) * 0.95) - 1)]
+            margin = PIEZO_THRESHOLD / max(1, max(rest))
             noise = (f"repos moy={statistics.mean(rest):.0f} p95={p95} max={max(rest)} "
-                     f"({len(rest)} trames)")
+                     f"({len(rest)} trames), marge seuil/bruit x{margin:.1f}"
+                     f"{'' if margin >= PIEZO_NOISE_MARGIN else ' (FAIBLE)'}")
             quiet = max(rest) < PIEZO_THRESHOLD
         else:
             noise, quiet = "repos non mesuré", False
-        lines.append((quiet and self.shock_seen and self.clip_frames == 0,
+        clip = (f"trames probablement écrêtées (>= {PIEZO_CLIP_WARN}) = {self.clip_frames}"
+                + (" [avertissement : coups exclus de la confirmation, frapper moins fort]"
+                   if self.clip_frames else ""))
+        lines.append((quiet and self.shock_seen and self.knock_confirmed,
                       f"Piézo : {noise} | tapotement max={self.test_piezo_max} "
                       f"(seuil {PIEZO_THRESHOLD}) | choc={'oui' if self.shock_seen else 'non'}, "
-                      f"frappe CONFIRMED={'oui' if self.knock_confirmed else 'non'}, "
-                      f"trames saturées={self.clip_frames}"))
+                      f"frappe CONFIRMED={'oui' if self.knock_confirmed else 'non'}, {clip}"))
         lines.append((self.ble_max >= 1,
                       f"BLE passif : jusqu'à {self.ble_max} appareil(s) vu(s)"))
         return lines
@@ -179,18 +187,19 @@ def format_frame(f: AlertFrameV2) -> str:
     radar = "SANS_SIGNAL" if f.flags & FLAG_RADAR_LOST else RADAR_NAMES.get(f.radar_state, "?")
     dist = "  ---" if f.dist_cm == DIST_UNKNOWN else f"{f.dist_cm:4d}cm"
     shock = "CHOC!" if f.flags & FLAG_PIEZO_SHOCK else ""
-    clip = "SATURE" if f.piezo_shock >= PIEZO_CLIP_WARN else ""
+    clip = "ECRETE?" if f.piezo_shock >= PIEZO_CLIP_WARN else ""
     imu = "stable" if f.flags & FLAG_IMU_STABLE else "MOUV/indispo"
     kind = "ALERTE" if f.type == AlertFrameType.ALERT else "hb    "
     return (f"#{f.seq:05d} {kind} | Radar {radar:<11}{dist} | Piezo {f.piezo_shock:4d} "
-            f"{shock:<5}{clip:<6} | IMU {imu:<12} | BLE {f.ble_count:3d} | "
+            f"{shock:<5}{clip:<7} | IMU {imu:<12} | BLE {f.ble_count:3d} | "
             f"{CLASS_NAMES.get(f.tinyml_class, '?')}/{STATE_NAMES.get(f.tinyml_state, '?')} "
             f"{f.confidence_pct:3d}%")
 
 
 def print_instructions() -> None:
     print("\nPhase 2 - tests manuels (Ctrl+C pour terminer et afficher le bilan) :")
-    print("  1. Piézo  : tapoter le disque, puis 2 coups francs en moins de 3 s -> CHOC! puis frappe/CONFIRMED")
+    print("  1. Piézo  : tapoter le disque, puis 2 coups nets (sans ECRETE?) en moins de 3 s"
+          " -> CHOC! puis frappe/CONFIRMED")
     print("  2. Radar  : main ou corps devant le LD2420 entre 50 et 150 cm -> mouvement/statique + distance")
     print("  3. IMU    : soulever ou incliner la Sonde -> MOUV/indispo, puis stable une fois reposée")
     print("  4. BLE    : téléphone Bluetooth allumé à côté -> BLE >= 1 (patienter 10-15 s)\n")
