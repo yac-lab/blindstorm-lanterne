@@ -31,9 +31,15 @@ namespace bs::core {
 //   - IMU (3 états) : Stable -> fusion complète ; EnMouvement -> décision et votes
 //     invalidés, lectures ignorées ; Indisponible (muet) -> mode radar dégradé
 //     (piézo ignoré). Toute reprise impose imu_stable_hold_ms de calme.
+//     Un coup secoue aussi la Sonde : une secousse après une période calme reste en
+//     attente knock_jolt_window_ms ; un front piézo dans ce délai l'attribue au coup,
+//     sinon c'est un mouvement. La résonance d'un coup compté (knock_settle_ms) n'est
+//     pas un mouvement.
 //   - Piézo : un coup = front montant au-dessus du seuil, espacé d'au moins
 //     kKnockMinGapMs ; une fenêtre écrêtée (rails ADC) n'entre jamais dans une
-//     confirmation.
+//     confirmation. Un coup ne compte qu'après knock_settle_ms sans secousse (les coups
+//     déjà mûrs restent acquis) : une manipulation qui démarre par un choc n'atteint
+//     jamais Confirmed.
 //   - Fusion : 2 coups non écrêtés en kKnockWindowMs, ou 1 coup non écrêté + radar
 //     suspect => Confirmed. La première transition vers Confirmed est émise sans
 //     attendre le cooldown ; le cooldown court depuis le départ TX réel.
@@ -47,6 +53,11 @@ struct ProbeEngineConfig {
     uint16_t piezo_threshold = 450U;
     uint32_t knock_window_ms = 3000U;      // fenêtre de corrélation des coups
     uint32_t knock_min_gap_ms = 150U;      // anti-rebond entre deux coups
+    // L'IMU (100 Hz) voit la secousse d'un coup 5 à 15 ms après l'impact, la fenêtre
+    // piézo (32 ms) se ferme jusqu'à ~30 ms après : délai d'attribution de la secousse
+    // au coup (banc 2026-12-23 : 10 coups sur 12 rejetés comme « Sonde en mouvement »).
+    uint32_t knock_jolt_window_ms = 50U;
+    uint32_t knock_settle_ms = 150U;       // résonance tolérée puis calme requis par coup
     uint16_t imu_motion_threshold_mg = 80U; // somme |delta| des 3 axes entre échantillons
     uint32_t imu_stable_hold_ms = 500U;    // calme requis avant « stable »
     uint32_t imu_stale_ms = 1000U;         // IMU muet au-delà -> non stable
@@ -116,7 +127,11 @@ private:
 
     bool processRadar(const RadarReading& reading, uint32_t now_ms) noexcept;
     void clearRadarTracker() noexcept;
+    void clearKnocks() noexcept;
     void invalidateVotes() noexcept;
+    void noteMotion(uint32_t now_ms) noexcept;
+    void settleJolt(uint32_t now_ms) noexcept;
+    void settleKnocks(uint32_t now_ms) noexcept;
     KnockLevel knockLevel(uint32_t now_ms) noexcept;
 
     ProbeEngineConfig cfg_;
@@ -128,6 +143,9 @@ private:
     uint32_t last_unstable_ms_ = 0U;
     uint32_t first_knock_ms_ = 0U;
     uint32_t last_knock_ms_ = 0U;
+    uint32_t knock_settle_ref_ms_ = 0U; // les coups comptés mûrissent knock_settle_ms après
+    uint32_t jolt_ms_ = 0U;             // début de la secousse en attente
+    uint32_t last_motion_ms_ = 0U;      // dernier échantillon IMU au-dessus du seuil
     uint32_t last_tx_ms_ = 0U;
     int16_t prev_ax_ = 0;
     int16_t prev_ay_ = 0;
@@ -144,12 +162,15 @@ private:
     uint8_t absent_streak_ = 0U;
     uint8_t knock_count_ = 0U;
     uint8_t clean_knock_count_ = 0U; // coups sans écrêtage ADC
+    uint8_t settled_knock_count_ = 0U; // coups mûrs : seuls vus par la fusion
+    uint8_t settled_clean_count_ = 0U;
     uint8_t ble_count_ = 0U;
     uint8_t node_id_ = 0U;
     bool has_radar_ = false;
     bool imu_seen_ = false;
     bool piezo_above_ = false;
     bool knock_since_tx_ = false;
+    bool jolt_pending_ = false; // secousse qu'un front piézo peut encore attribuer à un coup
     bool has_tx_ = false;
 };
 

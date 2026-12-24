@@ -152,9 +152,10 @@ void test_imu_motion_invalidates_confirmed(bs::test::SuiteContext& ctx) {
     BS_TEST_CHECK(ctx, f.tinyml_state == static_cast<uint8_t>(AlertState::Confirmed));
 
     e.feedImuAccel(600, 0, 1000, 810U); // secousse
-    BS_TEST_CHECK(ctx, e.imuState(810U) == ImuState::Moving);
-    BS_TEST_CHECK(ctx, e.evaluate(810U).state == AlertState::Idle);
-    e.feedRadarReading(dynamicReading(820U), 820U); // ignorée pendant le mouvement
+    e.feedRadarReading(dynamicReading(820U), 820U); // ignorée : secousse pas encore tranchée
+    // Aucun front piézo dans knock_jolt_window_ms (50 ms) : c'est un mouvement.
+    BS_TEST_CHECK(ctx, e.imuState(861U) == ImuState::Moving);
+    BS_TEST_CHECK(ctx, e.evaluate(861U).state == AlertState::Idle);
     BS_TEST_CHECK(ctx, e.poll(2810U, f) && f.tinyml_state == static_cast<uint8_t>(AlertState::Idle));
     BS_TEST_CHECK(ctx, (f.flags & bs::core::kAlertFlagImuStable) == 0U);
 
@@ -221,15 +222,15 @@ void test_piezo_clipped_excluded_from_confirmation(bs::test::SuiteContext& ctx) 
     BS_TEST_CHECK(ctx, d.cls == AlertClass::Presence && d.state == AlertState::Suspect);
 
     e.feedPiezoWindow(0U, false, 1050U);
-    e.feedPiezoWindow(1500U, false, 1200U); // coup propre : corroboration
-    BS_TEST_CHECK(ctx, e.evaluate(1200U).state == AlertState::Confirmed);
+    e.feedPiezoWindow(1500U, false, 1200U); // coup propre : corroboration une fois mûr
+    BS_TEST_CHECK(ctx, e.evaluate(1350U).state == AlertState::Confirmed);
 
     ProbeEngine k(1U);
     settleImu(k, 0U, 600U);
     k.feedPiezoWindow(1500U, false, 700U);
     k.feedPiezoWindow(0U, false, 750U);
     k.feedPiezoWindow(1500U, false, 1000U);
-    d = k.evaluate(1000U);
+    d = k.evaluate(1150U); // second coup mûr
     BS_TEST_CHECK(ctx, d.cls == AlertClass::StructuralKnock && d.state == AlertState::Confirmed);
 }
 
