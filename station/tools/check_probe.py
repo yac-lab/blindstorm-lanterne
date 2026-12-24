@@ -21,7 +21,7 @@ comme test : aucune donnée n'est jetée).
 Exemples :
     .\\station\\.venv\\Scripts\\python.exe .\\station\\tools\\check_probe.py COM7 --csv piezo_cadence.csv
     .\\station\\.venv\\Scripts\\python.exe .\\station\\tools\\check_probe.py COM7 --quick
-    .\\station\\.venv\\Scripts\\python.exe .\\station\\tools\\check_probe.py --replay piezo_seuil_450_v2.csv
+    .\\station\\.venv\\Scripts\\python.exe .\\station\\tools\\check_probe.py --replay data/piezo_bench/piezo_seuil_450_v5.csv
 """
 
 from __future__ import annotations
