@@ -263,7 +263,7 @@ void test_engine_reset_keeps_identity(bs::test::SuiteContext& ctx) {
 
 // ---------------------------------------------------------------------------
 // Banc simulé dans l'ordre de probeLoop() : radar (100 ms), IMU (100 Hz), fenêtre piézo
-// (32 ms, crête de repos 130), puis poll() à chaque milliseconde (cas du banc v2).
+// (32 ms, crête de repos 130), puis poll() à chaque milliseconde (cas des bancs v2 et v3).
 // ---------------------------------------------------------------------------
 enum class BenchRadar : uint8_t { None, Continuous, SingleSuspect };
 
@@ -271,7 +271,8 @@ struct BenchKnock {
     uint32_t at_ms;
     uint16_t peak;
     bool clipped;
-    bool jolt; // le coup secoue la Sonde : +120 mg au 1er échantillon >= coup + 5 ms (DLPF)
+    bool jolt;        // le coup secoue la Sonde : +120 mg au 1er échantillon >= coup + 5 ms (DLPF)
+    uint32_t lift_ms; // main qui quitte la table : ±90 mg sur [coup + lift_ms, +30 ms[ ; 0 = aucune
 };
 
 struct BenchScenario {
@@ -315,6 +316,10 @@ BenchRun runBench(const BenchScenario& s) {
                 if (s.knocks[i].jolt && !jolt_done[i] && t >= s.knocks[i].at_ms + 5U) {
                     jolt_done[i] = true;
                     az = 1120;
+                }
+                const uint32_t lift_at = s.knocks[i].at_ms + s.knocks[i].lift_ms;
+                if (s.knocks[i].lift_ms != 0U && t >= lift_at && t < lift_at + 30U) {
+                    az = ((t / 10U) % 2U == 0U) ? 1090 : 910;
                 }
             }
             if (t >= s.handling_from_ms && t < s.handling_to_ms) {
@@ -363,8 +368,8 @@ BenchRun runBench(const BenchScenario& s) {
 void test_engine_knock_own_jolt_counts(bs::test::SuiteContext& ctx) {
     // Le coup secoue aussi la Sonde (banc v2). Secousse vue avant la fermeture de la fenêtre
     // piézo (10 cas sur 12), puis après (fenêtre gagnante) : coup compté, CHOC, IMU stable.
-    const BenchKnock before[1] = {{3205U, 600U, false, true}}; // secousse 3210, fenêtre 3232
-    const BenchKnock after[1] = {{3230U, 600U, false, true}};  // fenêtre 3232, secousse 3240
+    const BenchKnock before[1] = {{3205U, 600U, false, true, 0U}}; // secousse 3210, fenêtre 3232
+    const BenchKnock after[1] = {{3230U, 600U, false, true, 0U}};  // fenêtre 3232, secousse 3240
     const BenchKnock* const cases[2] = {before, after};
     for (const BenchKnock* const knock : cases) {
         const BenchRun r = runBench({knock, 1U, BenchRadar::None, 0U, 0U, 3200U, 5000U});
@@ -385,7 +390,7 @@ void test_engine_double_knock_with_jolts_confirms(bs::test::SuiteContext& ctx) {
     const uint32_t gaps_ms[3] = {400U, 800U, 1200U};
     for (const uint32_t gap : gaps_ms) {
         const uint32_t second = 3205U + gap;
-        const BenchKnock knocks[2] = {{3205U, 900U, false, true}, {second, 900U, false, true}};
+        const BenchKnock knocks[2] = {{3205U, 900U, false, true, 0U}, {second, 900U, false, true, 0U}};
         const BenchRun r = runBench({knocks, 2U, BenchRadar::Continuous, 0U, 0U, 3200U, 6000U});
         BS_TEST_CHECK(ctx, r.choc && r.moving_ms == 0U);
         BS_TEST_CHECK(ctx, r.knock_confirmed_ms >= second + cfg.knock_settle_ms);
@@ -397,20 +402,77 @@ void test_engine_double_knock_with_jolts_confirms(bs::test::SuiteContext& ctx) {
 
 void test_engine_shock_then_motion_never_confirms(bs::test::SuiteContext& ctx) {
     // Choc direct écrêté puis manipulation brusque : mouvement, jamais Confirmed.
-    const BenchKnock clipped_shock[1] = {{3205U, 3000U, true, true}};
+    const BenchKnock clipped_shock[1] = {{3205U, 3000U, true, true, 0U}};
     BenchRun r = runBench({clipped_shock, 1U, BenchRadar::None, 3210U, 3700U, 3205U, 6000U});
     BS_TEST_CHECK(ctx, r.moving_ms != 0U && r.moving_ms <= 3205U + 250U);
     BS_TEST_CHECK(ctx, !r.confirmed && !r.knock_class);
     // Choc franc qui corroborerait un radar Suspect s'il mûrissait : jamais Confirmed.
-    const BenchKnock clean_shock[1] = {{3205U, 900U, false, true}};
+    const BenchKnock clean_shock[1] = {{3205U, 900U, false, true, 0U}};
     r = runBench({clean_shock, 1U, BenchRadar::SingleSuspect, 3210U, 3700U, 3205U, 6000U});
     BS_TEST_CHECK(ctx, r.moving_ms != 0U && r.moving_ms <= 3205U + 250U);
     BS_TEST_CHECK(ctx, !r.confirmed);
     // Chute : secousses d'abord, impact écrêté 300 ms plus tard : rejeté (ni CHOC ni frappe).
-    const BenchKnock impact[1] = {{3505U, 3000U, true, false}};
+    const BenchKnock impact[1] = {{3505U, 3000U, true, false, 0U}};
     r = runBench({impact, 1U, BenchRadar::None, 3200U, 3600U, 3200U, 6000U});
     BS_TEST_CHECK(ctx, r.moving_ms != 0U && r.moving_ms <= 3200U + 60U);
     BS_TEST_CHECK(ctx, !r.choc && !r.confirmed && !r.knock_class);
+}
+
+void test_engine_table_knock_hands_lifted_corroborates(bs::test::SuiteContext& ctx) {
+    // Banc v3 : coup sur la table, puis la main quitte la table 150 à 330 ms après (rafale
+    // brève hors résonance). Pas un mouvement : le coup mûrit et corrobore le radar Suspect.
+    const uint32_t lifts_ms[3] = {150U, 200U, 330U};
+    for (const uint32_t lift : lifts_ms) {
+        const BenchKnock knock[1] = {{3205U, 900U, false, true, lift}};
+        const BenchRun r = runBench({knock, 1U, BenchRadar::SingleSuspect, 0U, 0U, 3200U, 5000U});
+        BS_TEST_CHECK(ctx, r.choc && r.moving_ms == 0U && r.confirmed);
+    }
+    // Manipulation qui démarre juste après la résonance, avant que le coup soit mûr, et dure
+    // plus de knock_burst_max_ms : mouvement, jamais Confirmed.
+    const bs::core::ProbeEngineConfig cfg{};
+    const BenchKnock knock[1] = {{3205U, 900U, false, true, 0U}};
+    const BenchRun r = runBench({knock, 1U, BenchRadar::SingleSuspect, 3360U, 3860U, 3200U, 5000U});
+    BS_TEST_CHECK(ctx, r.moving_ms != 0U && !r.confirmed);
+    BS_TEST_CHECK(ctx, r.moving_ms <= 3360U + cfg.knock_burst_max_ms + cfg.knock_jolt_window_ms + 10U);
+}
+
+void test_engine_double_knock_hands_lifted_confirms(bs::test::SuiteContext& ctx) {
+    // Banc v3 : double frappe sur la table, main levée après chaque coup (+250 ou +330 ms),
+    // écarts de 0,4 à 1 s : frappe/CONFIRMED, sans « Sonde en mouvement » (0 sur 3 avant).
+    const bs::core::ProbeEngineConfig cfg{};
+    const uint32_t lifts_ms[2] = {250U, 330U};
+    const uint32_t gaps_ms[3] = {400U, 600U, 1000U};
+    for (const uint32_t lift : lifts_ms) {
+        for (const uint32_t gap : gaps_ms) {
+            const uint32_t second = 3205U + gap;
+            const BenchKnock knocks[2] = {{3205U, 900U, false, true, lift},
+                                          {second, 900U, false, true, lift}};
+            const BenchRun r = runBench({knocks, 2U, BenchRadar::Continuous, 0U, 0U, 3200U, 6000U});
+            BS_TEST_CHECK(ctx, r.choc && r.moving_ms == 0U);
+            BS_TEST_CHECK(ctx, r.knock_confirmed_ms >= second + cfg.knock_settle_ms);
+            BS_TEST_CHECK(ctx, r.knock_confirmed_ms <= second + 250U);
+        }
+    }
+}
+
+void test_engine_setdown_second_impact_never_confirms(bs::test::SuiteContext& ctx) {
+    // Étape IMU, pire cas : Sonde reposée sans secousse préalable (impact compté), puis
+    // lâchée (manipulation continue) pendant qu'un 2e impact franc survient à +160, +250
+    // ou +350 ms. Il arrive pendant une rafale déjà en cours : pas un coup, jamais
+    // frappe/CONFIRMED (le cas +160 ms confirmait avant la règle de fraîcheur).
+    struct SetDown {
+        uint32_t second_at_ms;
+        uint32_t release_to_ms;
+    };
+    const SetDown cases[3] = {{3365U, 3465U}, {3455U, 3465U}, {3555U, 3565U}};
+    for (const SetDown& c : cases) {
+        const BenchKnock impacts[2] = {{3205U, 1500U, false, true, 0U},
+                                       {c.second_at_ms, 700U, false, false, 0U}};
+        const BenchRun r =
+            runBench({impacts, 2U, BenchRadar::None, 3215U, c.release_to_ms, 3205U, 6000U});
+        BS_TEST_CHECK(ctx, r.moving_ms != 0U);
+        BS_TEST_CHECK(ctx, !r.confirmed && !r.knock_class);
+    }
 }
 
 } // namespace
@@ -438,5 +500,11 @@ int run_probe_engine_tests() noexcept {
                           test_engine_double_knock_with_jolts_confirms);
     bs::test::runTestCase(ctx, "engine_shock_then_motion_never_confirms",
                           test_engine_shock_then_motion_never_confirms);
+    bs::test::runTestCase(ctx, "engine_table_knock_hands_lifted_corroborates",
+                          test_engine_table_knock_hands_lifted_corroborates);
+    bs::test::runTestCase(ctx, "engine_double_knock_hands_lifted_confirms",
+                          test_engine_double_knock_hands_lifted_confirms);
+    bs::test::runTestCase(ctx, "engine_setdown_second_impact_never_confirms",
+                          test_engine_setdown_second_impact_never_confirms);
     return ctx.failures;
 }
