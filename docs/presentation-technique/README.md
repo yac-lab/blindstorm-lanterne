@@ -1,5 +1,7 @@
 # BlindStorm — Présentation technique
 
+[Index de la documentation](../README.md) · [Version anglaise](en/README.md)
+
 BlindStorm est un prototype de l’Équipe Lanterne pour orienter la recherche de victimes sous décombres lorsque l’accès à Internet et aux infrastructures de communication est limité. La Sonde combine des observations radar et des vibrations de la structure, avec un contrôle inertiel de ses propres mouvements. Elle transmet des indices à interpréter par l’opérateur.
 
 ## Architecture de bout en bout
@@ -33,7 +35,7 @@ La Sonde décide localement quand produire une Trame d’alerte et expose les m�
 
 [Document d’assemblage](../hw/assemblage.md) · [tests natifs](../../test/native/) · [tests de la Station](../../station/test_station.py) · [tests de l’application](../../app/test/) · [script de vérification](../../scripts/verify.ps1).
 
-Pour ce dossier, nous avons exécuté la vérification dans une copie temporaire des sources. Les deux suites natives, les trois compilations PlatformIO (`probe`, `probe_diag`, `gateway`), les 56 tests Python, les 91 tests Flutter VM, l’analyse Flutter et le build Web avec audit hors ligne ont réussi. Le guide d’assemblage décrit séparément les relevés du montage actif.
+Le 24 décembre 2026 à `dcfb0a8`, la vérification a réussi pour les deux suites natives (82 tests par rôle), les trois profils PlatformIO (`probe`, `probe_diag`, `gateway`), les 56 tests Station, les 91 tests Flutter VM, l’analyse Flutter et le build Web avec audit hors ligne. Les 11 tests du diagnostic cadencé ont été exécutés séparément. Voir les [commandes de vérification](03-deploiement-tests-et-demo.md#compilation-et-vérification) et les [mesures au banc de la Sonde](../hw/diagnostic-sonde.md).
 
 ## Limites
 

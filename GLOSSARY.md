@@ -5,7 +5,7 @@ Plateforme embarquée multi-capteurs Offline-First dédiée à la détection de 
 ## Langage du domaine
 
 **Sonde**:
-Unité d'acquisition portable alimentée en `USB-OTG` (smartphone ou source USB portable) qui échantillonne les capteurs physiques et émet soit des **Trames d'alerte**, soit un **Flux télémétrique**.
+Unité d'acquisition portable alimentée en `USB-OTG` (smartphone ou source USB portable) qui échantillonne les capteurs physiques et émet les **Trames d’alerte** par LoRa et en Série USB.
 _À éviter_: Boîtier, capteur maître, module terrain
 
 **Passerelle**:
@@ -17,11 +17,11 @@ Poste PC local et autonome qui agrège les données de la **Sonde** et de la **P
 _À éviter_: Serveur, backend, cloud, dashboard
 
 **Trame d'alerte**:
-Message binaire compact à haute fiabilité émis par la **Sonde** vers la **Passerelle** pour signaler une détection critique ou un battement de vie à travers des obstacles.
+Message binaire de 24 octets émis par la **Sonde** pour transmettre un indice de détection ou un battement de vie. Il est accessible en USB-OTG et relayé par LoRa via la **Passerelle** vers la **Station**.
 _À éviter_: Message LoRa, paquet brut, notification
 
-**Flux télémétrique**:
-Diffusion locale continue à `10 Hz` émise par la **Sonde** sur liaison Série `USB-OTG` (`115200` bauds) vers l'interface terrain Android pour alimenter l'affichage en direct à courte portée.
+**Flux télémétrique** *(prévu)*:
+Diffusion continue à `10 Hz` envisagée pour l’interface de terrain. Le direct Android actuel suit la cadence des **Trames d’alerte** sur la liaison Série USB-OTG à `115200` bauds.
 _À éviter_: Dump capteur, log continu
 
 **Relevé spatial** *(Évolution future — Roadmap v2)*:

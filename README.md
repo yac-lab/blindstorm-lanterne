@@ -10,14 +10,14 @@
 
 Nous développons une plateforme de détection de présence et d’Écoute structurelle destinée aux interventions sans secteur ni réseau mobile. La **Sonde** analyse ses capteurs et transmet des **Trames d’alerte** à la **Passerelle**. La **Station** les restitue dans l’application Flutter Web.
 
-[Démo interactive BlindStorm sur Cloudflare Pages](https://blindstorm-lanterne.pages.dev)
+[Démo interactive BlindStorm sur Cloudflare Pages](https://blindstorm-lanterne.pages.dev) · [Documentation du projet](docs/README.md)
 
 ## Statut
 
-- **Sonde et Passerelle**. Deux Heltec V4.3 assurent l’acquisition et le relais LoRa 915 MHz à 14 dBm. Le radar HLK-LD2420, l’IMU MPU-6050 et le piézo 35 mm ont coexisté au banc. La Sonde transmet les mêmes Trames d’alerte de 24 octets avec CRC-16 par USB-OTG vers Android et par LoRa vers la Passerelle, reliée en USB à la Station PC.
+- **Sonde et Passerelle**. Deux Heltec V4.3 assurent l’acquisition et le relais LoRa à 915 MHz (14 dBm maximum). La Sonde associe radar, IMU et piézo 35 mm avec étage actif LMC6482AIN. Elle transmet les mêmes Trames d’alerte de 24 octets avec CRC-16 par USB-OTG vers Android et par LoRa vers la Passerelle, reliée en USB à la Station PC. [Assemblage](docs/hw/assemblage.md) · [Diagnostic de la Sonde](docs/hw/diagnostic-sonde.md)
 - **Station**. En Série, elle décode les Trames d’alerte, réessaie le port chaque seconde après débranchement et publie le direct sur le WebSocket local. L’analyse par Sonde suit les pertes, la distance et les frappes. Le journal JSONL se relit avec `station/analysis.py`. En Rejeu, le RandomForest travaille sur une fenêtre de trois secondes.
 - **Application**. Le Web local utilise CanvasKit, Noto Sans et quatre annonces créoles embarqués, sans CDN. L’APK USB-OTG unifié est construit sans permission Internet. Le fonctionnement matériel avec le Moto G Pure reste à valider en séance. Si la Station décroche, le Web se replie en Démo silencieuse et tente la reconnexion. [Essai APK](app/android/ESSAI_APK.md)
-- **Repérage RF passif**. La Sonde écoute les annonces BLE par fenêtres de 1,5 s, avec 10 s entre la fin d’un scan et l’échéance du suivant. En Phase 2, un bouton déclencherait un créneau Wi-Fi passif de 12 s en alternance avec le BLE. [Spécification RF](docs/hw/rf-passive-scan.md)
+- **Repérage RF passif**. La Sonde écoute les annonces BLE par fenêtres de 1,5 s, avec 10 s entre la fin d’un scan et l’échéance du suivant. Un balayage passif BLE puis Wi-Fi est également disponible à la demande, en mode rapide (~12 s) ou complet (~20 s). [Spécification RF](docs/hw/rf-passive-scan.md)
 - **TinyML**. Nous utilisons v1 en direct. Le candidat v2 sans distance a été évalué sur les captures terrain, avec une parité Python ↔ C++ de 712/712 trames. [Rapport v2](docs/ML_V2_CANDIDATE_REPORT.md)
 
 | Métrique vérifiée | Résultat | Périmètre |
@@ -26,7 +26,7 @@ Nous développons une plateforme de détection de présence et d’Écoute struc
 | RandomForest Station | **93,87 %** | Exactitude au banc, validation croisée sur cinq blocs chronologiques |
 | TinyML Sonde v1 | **93,17 %** | Exactitude au banc, même protocole de validation |
 | TinyML Sonde v1 en rejeu | **94,75 %** | 541/571 sur le corpus d’entraînement |
-| Tests natifs C++17 | **45/45 Sonde et 45/45 Passerelle** | Exécutions hôtes documentées dans le rapport v2 |
+| Tests natifs C++17 | **82 Sonde et 82 Passerelle** | Vérification du 24 décembre 2026 à `dcfb0a8`. [Vérifications](docs/presentation-technique/README.md) |
 
 Les exactitudes au banc proviennent d’un seul environnement. La portée LoRa et la détection à travers des décombres restent à mesurer. [Dossier jury](docs/JURY_BRIEFING.md)
 
@@ -108,4 +108,4 @@ Nous avons généré les quatre annonces créoles avec la voix `man3`, puis conv
 
 ## Feuille de route
 
-Nous voulons élargir la collecte à d’autres sujets, pièces et obstacles avec `probe_rawradar`, puis mesurer les faux positifs et les alertes confirmées avant d’envisager le passage à TinyML v2. Nous devons aussi mesurer la portée LoRa et l’autonomie USB-OTG, puis valider au banc le courant de crête avant d’essayer le Wi-Fi passif Phase 2. [Protocole terrain](docs/FIELD_TEST_PROTOCOL.md)
+Nous voulons élargir la collecte à d’autres sujets, pièces et obstacles avec `probe_rawradar`, puis mesurer les faux positifs et les alertes confirmées avant d’envisager le passage à TinyML v2. Restent à mesurer la portée LoRa, l’autonomie USB-OTG et le courant de crête du balayage à la demande sur le Moto G Pure. [Protocole terrain](docs/FIELD_TEST_PROTOCOL.md)

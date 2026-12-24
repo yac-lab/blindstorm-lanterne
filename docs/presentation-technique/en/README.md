@@ -1,5 +1,7 @@
 # BlindStorm — Technical Overview
 
+[Documentation index (French)](../../README.md) · [French version](../README.md)
+
 BlindStorm is a Team Lanterne prototype designed to guide the search for people trapped under rubble when internet access and communications infrastructure are limited. The Probe combines radar observations and structural vibrations, using an inertial sensor to account for its own movement. It sends indications for the operator to interpret.
 
 ## End-to-end architecture
@@ -33,7 +35,7 @@ The Probe decides locally when to produce an Alert Frame and makes the same byte
 
 [Assembly document](../../hw/assemblage.md) · [Native tests](../../../test/native/) · [Station tests](../../../station/test_station.py) · [Application tests](../../../app/test/) · [Verification script](../../../scripts/verify.ps1).
 
-We ran verification for this documentation in a temporary copy of the sources. Both native test suites, all three PlatformIO builds (`probe`, `probe_diag`, `gateway`), the 56 Python tests, the 91 Flutter VM tests, Flutter analysis, and the Web build with its offline audit passed. The assembly guide records measurements for the active stage separately.
+On 24 December 2026 at `dcfb0a8`, both native suites (82 tests per role), all three PlatformIO builds (`probe`, `probe_diag`, `gateway`), the 56 Station tests, the 91 Flutter VM tests, Flutter analysis, and the Web build with its offline audit passed. The 11 guided diagnostic tests ran separately. See the [verification commands](03-deployment-testing-and-demo.md#build-and-verification) and [Probe bench results (French)](../../hw/diagnostic-sonde.md).
 
 ## Limitations
 

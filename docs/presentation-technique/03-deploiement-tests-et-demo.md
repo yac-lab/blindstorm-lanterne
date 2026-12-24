@@ -37,9 +37,15 @@ Le script exécute les contrôles suivants. Le premier échec arrête la suite.
 | Commande par périmètre | Contrôles exécutés |
 | --- | --- |
 | `.\scripts\verify.ps1 -Scope firmware` | Compile et exécute les suites natives avec `BS_NODE_ROLE=1` et `BS_NODE_ROLE=2`, puis lance `pio run -e probe_diag -e probe -e gateway`. |
-| `.\scripts\verify.ps1 -Scope station` | Lance `python -m unittest discover -s station -p "test_*.py"` avec l’interpréteur sélectionné. |
+| `.\scripts\verify.ps1 -Scope station` | Lance `python -m unittest discover -s station -p "test_*.py"` avec l’interpréteur sélectionné. Cette découverte ne descend pas dans `station/tools/`. |
 | `.\scripts\verify.ps1 -Scope app -BuildWeb` | Lance `flutter analyze`, vérifie l’isolation des imports Web et Android et exécute les tests Flutter VM. Compile ensuite via `flutter build web --release --no-web-resources-cdn` et contrôle l’absence de références CDN ciblées ainsi que la présence de CanvasKit local. `-Scope all` inclut ce build. |
 | `.\scripts\verify.ps1 -Scope app -BuildApk` | Ajoute `flutter build apk --release --target-platform android-arm`. L’audit `aapt` vérifie l’ABI `armeabi-v7a`, l’absence de permission Internet et la présence de quatre MP3 stockés sans compression. |
+
+Pour les outils de la Station, lancer aussi la découverte dédiée depuis la racine.
+
+```powershell
+& .\station\.venv\Scripts\python.exe -X utf8 -m unittest discover -s station/tools -p 'test_*.py'
+```
 
 Les suites natives exercent le moteur de fusion, les codecs, les files radio et l’analyse des observations RF avec des entrées de test. La Station couvre notamment le rejeu WebSocket, le multiplexage Série, les retraits de doublons et le journal. Les tests Dart vérifient les contrats, les transitions de source, les commandes et des états d’interface. Le script exclut explicitement les tests annotés `@TestOn('browser')` de la passe VM. Une vérification de l’ensemble câblé et de la radio reste une opération distincte. [Script de vérification](../../scripts/verify.ps1) · [tests natifs](../../test/native/) · [tests Station](../../station/test_station.py) · [tests Dart](../../app/test/).
 
@@ -61,7 +67,7 @@ Le lanceur exige un build Web existant et teste la disponibilité du port Série
 & .\station\.venv\Scripts\python.exe .\station\main.py --mode serial --port COM5 --baud 115200
 ```
 
-Le téléphone se relie directement à la Sonde en USB-OTG avec l’APK. Le port `COM7` cité dans le document d’assemblage correspond à la Sonde branchée à un PC au moment du contrôle. [Lanceur local](../../scripts/start_demo.ps1) · [précontrôle](../../scripts/preflight_jury.ps1) · [arguments de la Station](../../station/main.py) · [document d’assemblage](../hw/assemblage.md).
+Le téléphone se relie directement à la Sonde en USB-OTG avec l’APK. Pour contrôler la Sonde depuis le PC, suivre le [diagnostic cadencé](../hw/diagnostic-sonde.md) avec le profil `probe` et le port détecté pour la Sonde (`COM7` au banc). [Lanceur local](../../scripts/start_demo.ps1) · [précontrôle](../../scripts/preflight_jury.ps1) · [arguments de la Station](../../station/main.py) · [document d’assemblage](../hw/assemblage.md).
 
 ## Démonstration sans matériel
 
@@ -88,7 +94,7 @@ L’option `--no-web-resources-cdn` et le fichier d’amorçage placent CanvasKi
 
 | Cible de livraison | Rôle et niveau de preuve |
 | --- | --- |
-| `main` | Version de production du projet selon le périmètre demandé. Les sources consultées contiennent les chemins d’exécution avec matériel, la Station et le mode Démo de la console. |
-| `demo-jury-preview` | Nom de l’aperçu simulé hors matériel indiqué pour la présentation. Le mode Démo embarqué permet cet usage avec l’artefact statique. La référence Git de ce nom et la configuration qui l’associerait à Cloudflare Pages ne sont pas présentes dans le dépôt local consulté. |
+| `main` | Branche de référence du dépôt pour les parcours avec matériel, la Station et la Démo autonome. |
+| Aperçu public | Démo autonome hébergée, accessible depuis le [README du projet](../../README.md). |
 
-Les scripts du dépôt construisent, vérifient et servent l’artefact en local. La provenance exacte du build publié, son URL, les réglages Cloudflare et la commande de publication ne sont pas établis par ces sources. [Script de build](../../scripts/verify.ps1) · [amorçage Flutter Web](../../app/web/flutter_bootstrap.js) · [ressources embarquées](../../app/pubspec.yaml) · [choix de la source](../../app/lib/feed.dart) · [voix côté Station](../../station/voice_service.py).
+Les scripts du dépôt construisent, vérifient et servent l’artefact en local. Le commit, les réglages et la commande utilisés pour la publication de l’aperçu ne sont pas établis dans le dépôt. [Script de build](../../scripts/verify.ps1) · [amorçage Flutter Web](../../app/web/flutter_bootstrap.js) · [ressources embarquées](../../app/pubspec.yaml) · [choix de la source](../../app/lib/feed.dart) · [voix côté Station](../../station/voice_service.py).

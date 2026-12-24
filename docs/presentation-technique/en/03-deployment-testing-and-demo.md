@@ -37,9 +37,15 @@ The script runs the checks below and stops at the first failure.
 | Scoped command | Checks performed |
 | --- | --- |
 | `.\scripts\verify.ps1 -Scope firmware` | Builds and runs the native suites with `BS_NODE_ROLE=1` and `BS_NODE_ROLE=2`, then runs `pio run -e probe_diag -e probe -e gateway`. |
-| `.\scripts\verify.ps1 -Scope station` | Runs `python -m unittest discover -s station -p "test_*.py"` with the selected interpreter. |
+| `.\scripts\verify.ps1 -Scope station` | Runs `python -m unittest discover -s station -p "test_*.py"` with the selected interpreter. This discovery run does not recurse into `station/tools/`. |
 | `.\scripts\verify.ps1 -Scope app -BuildWeb` | Runs `flutter analyze`, checks Web and Android import isolation, and runs the Flutter VM tests. It then runs `flutter build web --release --no-web-resources-cdn`, checks for CDN references covered by the audit, and verifies that CanvasKit is bundled locally. `-Scope all` includes this build. |
 | `.\scripts\verify.ps1 -Scope app -BuildApk` | Adds `flutter build apk --release --target-platform android-arm`. The `aapt` audit checks the `armeabi-v7a` ABI, the absence of internet permission, and four MP3 files stored without compression. |
+
+Run a separate discovery command from the repository root for the Station tools.
+
+```powershell
+& .\station\.venv\Scripts\python.exe -X utf8 -m unittest discover -s station/tools -p 'test_*.py'
+```
 
 The native suites exercise the fusion engine, codecs, radio queues, and RF observation processing with test inputs. The Station suite covers WebSocket replay, serial multiplexing, deduplication, and the journal. The Dart suite checks protocol contracts, source transitions, commands, and interface states. The script excludes tests annotated with `@TestOn('browser')` from the VM run. The assembled hardware and radio link require a separate check. [Verification script](../../../scripts/verify.ps1) · [Native tests](../../../test/native/) · [Station tests](../../../station/test_station.py) · [Dart tests](../../../app/test/).
 
@@ -61,7 +67,7 @@ The launcher requires an existing Web build and tests whether the serial port an
 & .\station\.venv\Scripts\python.exe .\station\main.py --mode serial --port COM5 --baud 115200
 ```
 
-With the APK, the phone connects directly to the Probe over USB-OTG. The `COM7` port in the assembly document refers to the Probe connected to a PC during the bench check. [Local launcher](../../../scripts/start_demo.ps1) · [Preflight script](../../../scripts/preflight_jury.ps1) · [Station arguments](../../../station/main.py) · [Assembly document](../../hw/assemblage.md).
+With the APK, the phone connects directly to the Probe over USB-OTG. To check the Probe from the PC, follow the [guided diagnostic (French)](../../hw/diagnostic-sonde.md) using the `probe` profile and the Probe’s assigned serial port (`COM7` on the bench). [Local launcher](../../../scripts/start_demo.ps1) · [Preflight script](../../../scripts/preflight_jury.ps1) · [Station arguments](../../../station/main.py) · [Assembly document](../../hw/assemblage.md).
 
 ## Demonstration without hardware
 
@@ -88,7 +94,7 @@ The `--no-web-resources-cdn` flag and the bootstrap file configure relative URLs
 
 | Release target | Role and supporting evidence |
 | --- | --- |
-| `main` | Production version as identified in the documentation brief. The inspected sources include hardware execution paths, the Station, and the console’s Demo mode. |
-| `demo-jury-preview` | Name given to the simulated, hardware-free preview. The bundled Demo mode supports that use with the static build. The inspected local repository contains no Git reference by that name or configuration linking it to Cloudflare Pages. |
+| `main` | Reference branch for operation with hardware, the Station, and the standalone Demo. |
+| Public preview | Hosted standalone Demo, linked from the [project README](../../../README.md). |
 
-The repository scripts build, verify, and serve the artifact locally. These sources do not establish the exact provenance or URL of the published build, the Cloudflare settings, or the publication command. [Build script](../../../scripts/verify.ps1) · [Flutter Web bootstrap](../../../app/web/flutter_bootstrap.js) · [Bundled assets](../../../app/pubspec.yaml) · [Data source selection](../../../app/lib/feed.dart) · [Station voice service](../../../station/voice_service.py).
+The repository scripts build, verify, and serve the artifact locally. The repository does not record the commit, settings, or command used to publish the preview. [Build script](../../../scripts/verify.ps1) · [Flutter Web bootstrap](../../../app/web/flutter_bootstrap.js) · [Bundled assets](../../../app/pubspec.yaml) · [Data source selection](../../../app/lib/feed.dart) · [Station voice service](../../../station/voice_service.py).

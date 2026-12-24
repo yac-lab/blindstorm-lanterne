@@ -10,7 +10,7 @@ Ce document fixe les règles non négociables pour tout code embarqué (`C++17`)
 - `src/hal/` : pilotes matériels (`I2C`, `UART`, `ADC`, `SX1262`, `OLED 0xAE`, `BLE`) enveloppant Arduino / ESP-IDF avec timeouts explicites.
 - `src/main.cpp` : boucle d'orchestration non bloquante reliant `src/hal/` à `src/core/` selon `src/config.h`.
 - `test/native/` : tests unitaires hôtes de `src/core/` exécutables sur PC via `g++`.
-- `station/` : moteur **Station** PC en `Python` (ingestion série USB `Passerelle` / `Sonde`, `RandomForest` `3 s`, synthèse tactique hors ligne `Qwen2.5-0.5B` via `Ollama`, serveur HTTP/WebSocket local et cascade vocale créole *Offline-First*).
+- `station/` : moteur **Station** PC en `Python` (ingestion série USB `Passerelle` / `Sonde`, analyse temporelle, journal JSONL, `RandomForest` en Rejeu (`3 s`), WebSocket local et annonces créoles disponibles hors ligne).
 - `app/` : application unifiée Flutter (`Vue Sonde` en APK Android `armeabi-v7a` `USB-OTG` pour `Moto G Pure` + `Vue Station` en Web statique `--no-web-resources-cdn` + mode rejeu jury).
 
 ---
@@ -51,7 +51,7 @@ Ce document fixe les règles non négociables pour tout code embarqué (`C++17`)
 
 - **Offline-First** : l'application Web locale (`flutter build web --no-web-resources-cdn`) et tous ses assets sont servis localement sans requête CDN externe ; les appels réseau éventuels (synthèse dynamique ElevenLabs N1) possèdent un repli immédiat (`< 50 ms`) sur pack local.
 - **Contrat binaire unique** : le décodeur Python doit refléter exactement les structures (`AlertFrameV2`, `24` octets) et calculs de `CRC-16` validés par les tests `g++` de `src/core/`.
-- **Découplage I/O vs IA** : la lecture série USB (**Passerelle** `LORA_RX` ou **Sonde** `TELEM`) ne doit jamais être bloquée par l'inférence `RandomForest` / `Qwen2.5-0.5B` ou le rendu UI.
+- **Découplage I/O vs IA** : la lecture série USB (**Passerelle** `LORA_RX` ou **Sonde** `TELEM`) ne doit jamais être bloquée par l’analyse, le calcul d’une prédiction, la synthèse vocale ou le rendu de l’interface.
 
 ---
 

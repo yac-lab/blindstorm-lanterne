@@ -101,10 +101,10 @@ Matrice : lignes réelles et colonnes prédites dans l'ordre absent, immobile, m
 
 ## Reproduire
 
-Depuis le worktree dédié, utiliser le Python Station déjà installé dans le dépôt voisin. Le banc écrit par défaut results.json, tableaux.md, radio.svg et tinyml.svg dans un nouveau répertoire temporaire affiché à la fin. L'option --out choisit le répertoire d'export.
+Depuis la racine du dépôt, utiliser l’environnement Python local de la Station. Le banc écrit `results.json`, `tableaux.md`, `radio.svg` et `tinyml.svg` dans un nouveau répertoire temporaire dont il affiche le chemin. L’option `--out` permet de choisir la destination. Les tableaux ci-dessus documentent la campagne du hackathon.
 
 ```powershell
-& '..\2026-lanterne\station\.venv\Scripts\python.exe' .\station\tools\stress_bench.py
+& .\station\.venv\Scripts\python.exe -X utf8 .\station\tools\stress_bench.py
 ```
 
 Références : [briefing jury](JURY_BRIEFING.md), [campagne v2 et parité C++](ML_V2_CANDIDATE_REPORT.md), [ordonnancement](../src/main.cpp), [tour de parole](../src/core/tactical_msg.cpp).
