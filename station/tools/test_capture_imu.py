@@ -241,10 +241,14 @@ class FirmwareContractTests(unittest.TestCase):
             while (std::scanf("%d %d %d", &dx, &dy, &dz) == 3) {
                 bs::core::ProbeEngine e(1U);
                 e.reset(0U);
-                for (uint32_t t = 0U; t < 1000U; t += 10U) { e.feedImuAccel(0, 0, 1000, t); }
+                for (uint32_t t = 0U; t < 1000U; t += 10U) {
+                    e.feedImuAccel(0, 0, 1000, t);
+                    e.feedImuGyro(0, 0, 0, t); // Sonde posée : seul l'accéléromètre décide
+                }
                 for (uint32_t t = 1000U; t <= 1060U; t += 10U) {
                     e.feedImuAccel(static_cast<int16_t>(dx), static_cast<int16_t>(dy),
                                    static_cast<int16_t>(1000 + dz), t);
+                    e.feedImuGyro(0, 0, 0, t);
                 }
                 std::putchar(e.imuState(1060U) == bs::core::ImuState::Moving ? '1' : '0');
             }

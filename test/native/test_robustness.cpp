@@ -35,6 +35,7 @@ RadarReading dynamicReading(uint32_t ts) {
 void settleImu(ProbeEngine& e, uint32_t from_ms, uint32_t duration_ms) {
     for (uint32_t t = from_ms; t <= from_ms + duration_ms; t += 10U) {
         e.feedImuAccel(0, 0, 1000, t);
+        e.feedImuGyro(0, 0, 0, t);
     }
 }
 
@@ -183,14 +184,19 @@ void test_imu_mute_degraded_then_calm_after_resume(bs::test::SuiteContext& ctx) 
     e.feedPiezoPeak(2000U, 2000U);
     const ProbeDecision d = e.evaluate(2000U);
     BS_TEST_CHECK(ctx, d.state == AlertState::Confirmed && d.cls == AlertClass::Presence);
+    AlertFrameV2 f{};
+    BS_TEST_CHECK(ctx, e.poll(2000U, f) && (f.flags & bs::core::kAlertFlagPiezoShock) == 0U);
 
     e.feedImuAccel(0, 0, 1000, 2100U); // reprise : calme imposé, votes effacés
     BS_TEST_CHECK(ctx, e.imuState(2100U) == ImuState::Moving);
     BS_TEST_CHECK(ctx, e.evaluate(2100U).state == AlertState::Idle);
-    settleImu(e, 2110U, 500U);
-    BS_TEST_CHECK(ctx, e.imuState(2610U) == ImuState::Stable);
-    e.feedRadarReading(dynamicReading(2620U), 2620U);
-    BS_TEST_CHECK(ctx, e.evaluate(2620U).state == AlertState::Suspect);
+    e.feedPiezoPeak(0U, 2100U);
+    e.feedPiezoPeak(2000U, 2105U); // la Sonde est peut-être en main : coup ignoré
+    settleImu(e, 2110U, 600U);
+    BS_TEST_CHECK(ctx, e.imuState(2710U) == ImuState::Stable);
+    BS_TEST_CHECK(ctx, e.evaluate(2710U).state == AlertState::Idle);
+    e.feedRadarReading(dynamicReading(2720U), 2720U);
+    BS_TEST_CHECK(ctx, e.evaluate(2720U).state == AlertState::Suspect);
 }
 
 // --- P1 : reprise radar après coupure ---
@@ -210,9 +216,10 @@ void test_radar_resume_clears_old_votes(bs::test::SuiteContext& ctx) {
 // --- P1 : écrêtage piézo exclu des confirmations ---
 void test_piezo_clipped_excluded_from_confirmation(bs::test::SuiteContext& ctx) {
     ProbeEngine e(1U);
-    settleImu(e, 0U, 600U);
+    settleImu(e, 0U, 700U);
     e.feedPiezoWindow(4095U, true, 700U);
     e.feedPiezoWindow(0U, false, 750U);
+    settleImu(e, 710U, 290U);
     e.feedPiezoWindow(4095U, true, 1000U);
     ProbeDecision d = e.evaluate(1000U);
     BS_TEST_CHECK(ctx, d.cls == AlertClass::StructuralKnock && d.state == AlertState::Suspect);
@@ -222,15 +229,20 @@ void test_piezo_clipped_excluded_from_confirmation(bs::test::SuiteContext& ctx) 
     BS_TEST_CHECK(ctx, d.cls == AlertClass::Presence && d.state == AlertState::Suspect);
 
     e.feedPiezoWindow(0U, false, 1050U);
+    settleImu(e, 1010U, 190U);
     e.feedPiezoWindow(1500U, false, 1200U); // coup propre : corroboration une fois mûr
-    BS_TEST_CHECK(ctx, e.evaluate(1350U).state == AlertState::Confirmed);
+    BS_TEST_CHECK(ctx, e.evaluate(1200U).state == AlertState::Suspect);
+    settleImu(e, 1210U, 240U);
+    BS_TEST_CHECK(ctx, e.evaluate(1450U).state == AlertState::Confirmed);
 
     ProbeEngine k(1U);
-    settleImu(k, 0U, 600U);
+    settleImu(k, 0U, 700U);
     k.feedPiezoWindow(1500U, false, 700U);
     k.feedPiezoWindow(0U, false, 750U);
+    settleImu(k, 710U, 290U);
     k.feedPiezoWindow(1500U, false, 1000U);
-    d = k.evaluate(1150U); // second coup mûr
+    settleImu(k, 1010U, 240U);
+    d = k.evaluate(1250U); // second coup mûr
     BS_TEST_CHECK(ctx, d.cls == AlertClass::StructuralKnock && d.state == AlertState::Confirmed);
 }
 

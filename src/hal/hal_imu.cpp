@@ -14,14 +14,11 @@ namespace bs::hal {
 namespace {
 constexpr uint8_t kRegSmplrtDiv = 0x19U;
 constexpr uint8_t kRegConfig = 0x1AU;
+constexpr uint8_t kRegGyroCfg = 0x1BU;
 constexpr uint8_t kRegAccelCfg = 0x1CU;
 constexpr uint8_t kRegAccelOut = 0x3BU;
 constexpr uint8_t kRegPwrMgmt1 = 0x6BU;
-#if BS_DIAG_TEXT
 constexpr uint8_t kBurstBytes = 14U; // 0x3B..0x48 : accélération, température, gyroscope
-#else
-constexpr uint8_t kBurstBytes = 6U; // 0x3B..0x40 : accélération seule
-#endif
 constexpr uint8_t kMaxErrors = 5U;
 constexpr uint32_t kRetryMs = 1000U;
 constexpr uint32_t kRetryMaxMs = 8000U;
@@ -43,6 +40,7 @@ bool ImuMpu6050::initDevice() noexcept {
     return writeReg(kRegPwrMgmt1, 0x00U) &&  // sortie de veille
            writeReg(kRegSmplrtDiv, 0x09U) && // 1 kHz / 10 = 100 Hz (DLPF actif)
            writeReg(kRegConfig, 0x03U) &&    // DLPF ~44 Hz
+           writeReg(kRegGyroCfg, 0x00U) &&   // ±250 °/s, échelle attendue par HandDetector
            writeReg(kRegAccelCfg, 0x00U);    // ±2 g
 }
 
@@ -119,11 +117,9 @@ bool ImuMpu6050::poll(uint32_t now_ms, int16_t& ax_mg, int16_t& ay_mg, int16_t& 
     ax_mg = toMg(static_cast<int16_t>((b[0] << 8) | b[1]));
     ay_mg = toMg(static_cast<int16_t>((b[2] << 8) | b[3]));
     az_mg = toMg(static_cast<int16_t>((b[4] << 8) | b[5]));
-#if BS_DIAG_TEXT
     gyro_.x = static_cast<int16_t>((b[8] << 8) | b[9]); // b[6..7] : température, ignorée
     gyro_.y = static_cast<int16_t>((b[10] << 8) | b[11]);
     gyro_.z = static_cast<int16_t>((b[12] << 8) | b[13]);
-#endif
     return true;
 #else
     (void)now_ms; (void)ax_mg; (void)ay_mg; (void)az_mg;

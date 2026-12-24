@@ -40,7 +40,7 @@ TinyMlResult fallbackFromState(RadarTargetState s) noexcept {
 } // namespace
 
 ProbeEngine::ProbeEngine(uint8_t node_id, const ProbeEngineConfig& config) noexcept
-    : cfg_(config), parser_(0U), node_id_(node_id) {}
+    : cfg_(config), parser_(0U), hand_(config.hand), node_id_(node_id) {}
 
 void ProbeEngine::reset(uint32_t now_ms) noexcept {
     const uint8_t node = node_id_;
@@ -68,15 +68,10 @@ void ProbeEngine::feedRadarReading(const RadarReading& reading, uint32_t now_ms)
 }
 
 void ProbeEngine::clearKnocks() noexcept {
-    knock_count_ = 0U;
-    clean_knock_count_ = 0U;
-    settled_knock_count_ = 0U;
-    settled_clean_count_ = 0U;
-}
-
-void ProbeEngine::invalidateVotes() noexcept {
-    clearRadarTracker();
-    clearKnocks();
+    fresh_count_ = 0U;
+    last_settled_ = Stamp{};
+    last_clean_ = Stamp{};
+    last_pair_ = Stamp{};
 }
 
 void ProbeEngine::feedImuAccel(int16_t ax_mg, int16_t ay_mg, int16_t az_mg,
@@ -87,7 +82,9 @@ void ProbeEngine::feedImuAccel(int16_t ax_mg, int16_t ay_mg, int16_t az_mg,
         // Premier échantillon ou reprise après silence : période de calme imposée.
         last_unstable_ms_ = now_ms;
         jolt_pending_ = false;
-        invalidateVotes();
+        clearRadarTracker();
+        clearKnocks();
+        hand_.reset();
     } else {
         const int32_t motion = absDiff(ax_mg, prev_ax_) + absDiff(ay_mg, prev_ay_) +
                                absDiff(az_mg, prev_az_);
@@ -102,18 +99,25 @@ void ProbeEngine::feedImuAccel(int16_t ax_mg, int16_t ay_mg, int16_t az_mg,
     last_imu_ms_ = now_ms;
 }
 
-// Échantillon IMU au-dessus du seuil : résonance d'un coup compté, secousse qu'un coup
+void ProbeEngine::feedImuGyro(int16_t gx, int16_t gy, int16_t gz, uint32_t now_ms) noexcept {
+    if (!hand_.feed(gx, gy, gz, now_ms)) {
+        return; // bloc de 50 ms en cours
+    }
+    if (hand_.inHand()) {
+        clearKnocks(); // c'était une prise en main, pas des coups
+    } else {
+        settleKnocks(now_ms);
+    }
+}
+
+// Échantillon IMU au-dessus du seuil : vibration d'un coup compté, secousse qu'un coup
 // peut encore expliquer, ou mouvement de la Sonde.
 void ProbeEngine::noteMotion(uint32_t now_ms) noexcept {
-    settleKnocks(now_ms);
     last_motion_ms_ = now_ms;
-    if (knock_count_ > 0U) {
-        knock_settle_ref_ms_ = now_ms; // les coups comptés attendent le retour au calme
-        if ((now_ms - last_knock_ms_) < cfg_.knock_settle_ms) {
-            return; // résonance du coup : pas un mouvement de la Sonde
-        }
+    if (hasKnock() && (now_ms - last_knock_ms_) <= cfg_.hand.ring_ms) {
+        return; // vibration du coup : pas un mouvement de la Sonde
     }
-    if (imuState(now_ms) == ImuState::Stable) {
+    if (motionState(now_ms) == ImuState::Stable) {
         if (!jolt_pending_) {
             jolt_pending_ = true; // tranché par settleJolt() ou par un front piézo
             jolt_ms_ = now_ms;
@@ -121,7 +125,7 @@ void ProbeEngine::noteMotion(uint32_t now_ms) noexcept {
         return;
     }
     last_unstable_ms_ = now_ms;
-    invalidateVotes(); // jamais de Confirmed figé pendant un mouvement
+    clearRadarTracker(); // jamais de présence figée pendant un mouvement
 }
 
 // Secousse en attente qu'aucun coup n'explique plus : la Sonde a bougé.
@@ -129,11 +133,17 @@ void ProbeEngine::settleJolt(uint32_t now_ms) noexcept {
     if (jolt_pending_ && (now_ms - jolt_ms_) > cfg_.knock_jolt_window_ms) {
         jolt_pending_ = false;
         last_unstable_ms_ = last_motion_ms_;
-        invalidateVotes();
+        clearRadarTracker();
     }
 }
 
 ImuState ProbeEngine::imuState(uint32_t now_ms) const noexcept {
+    const ImuState motion = motionState(now_ms);
+    return (motion == ImuState::Stable && hand_.inHand()) ? ImuState::Moving : motion;
+}
+
+// Verdict de l'accéléromètre seul : il arbitre le radar.
+ImuState ProbeEngine::motionState(uint32_t now_ms) const noexcept {
     if (!imu_seen_ || (now_ms - last_imu_ms_) > cfg_.imu_stale_ms) {
         return ImuState::Unavailable;
     }
@@ -164,7 +174,6 @@ void ProbeEngine::setRadarLink(RadarLink link) noexcept {
 
 void ProbeEngine::feedPiezoWindow(uint16_t peak_counts, bool clipped, uint32_t now_ms) noexcept {
     settleJolt(now_ms);
-    settleKnocks(now_ms);
     if (peak_counts > piezo_peak_since_tx_) {
         piezo_peak_since_tx_ = peak_counts;
     }
@@ -174,29 +183,18 @@ void ProbeEngine::feedPiezoWindow(uint16_t peak_counts, bool clipped, uint32_t n
     if (!rising) {
         return;
     }
-    // Sonde en mouvement ou IMU muet : impossible d'exclure un choc de la Sonde elle-même.
-    if (imuState(now_ms) != ImuState::Stable) {
+    hand_.notePiezoFront(now_ms);
+    // Sonde en main ou IMU muet : impossible d'exclure un choc de la Sonde elle-même.
+    if (hand_.inHand() || motionState(now_ms) == ImuState::Unavailable) {
         return;
     }
     // Secousse encore en attente : c'était la vibration de ce coup, pas un mouvement.
     jolt_pending_ = false;
-    if (knock_count_ > 0U && (now_ms - last_knock_ms_) < cfg_.knock_min_gap_ms) {
+    if (hasKnock() && (now_ms - last_knock_ms_) < cfg_.knock_min_gap_ms) {
         return;
     }
-    if (knock_count_ > 0U && (now_ms - first_knock_ms_) > cfg_.knock_window_ms) {
-        clearKnocks();
-    }
-    if (knock_count_ == 0U) {
-        first_knock_ms_ = now_ms;
-    }
-    if (knock_count_ < 255U) {
-        ++knock_count_;
-    }
-    if (!clipped && clean_knock_count_ < 255U) {
-        ++clean_knock_count_;
-    }
+    addFreshKnock(now_ms, !clipped);
     last_knock_ms_ = now_ms;
-    knock_settle_ref_ms_ = now_ms; // compte pour la fusion après knock_settle_ms de calme
     knock_since_tx_ = true;
 }
 
@@ -232,7 +230,8 @@ bool ProbeEngine::processRadar(const RadarReading& reading, uint32_t now_ms) noe
 
     // Init LD2420 en cours, Sonde en mouvement ou secousse pas encore tranchée : aucune
     // lecture ne vote.
-    if (link_ == RadarLink::Booting || jolt_pending_ || imuState(now_ms) == ImuState::Moving) {
+    if (link_ == RadarLink::Booting || jolt_pending_ ||
+        motionState(now_ms) == ImuState::Moving) {
         return true;
     }
 
@@ -276,43 +275,53 @@ bool ProbeEngine::processRadar(const RadarReading& reading, uint32_t now_ms) noe
     return true;
 }
 
-// Coups devenus mûrs (knock_settle_ms sans secousse depuis le dernier coup ou la dernière
-// secousse) : acquis pour la fusion. Appelé avant tout événement qui repousse
-// knock_settle_ref_ms_, le résultat ne dépend donc pas de la cadence d'evaluate().
-void ProbeEngine::settleKnocks(uint32_t now_ms) noexcept {
-    if ((now_ms - knock_settle_ref_ms_) >= cfg_.knock_settle_ms) {
-        settled_knock_count_ = knock_count_;
-        settled_clean_count_ = clean_knock_count_;
+void ProbeEngine::addFreshKnock(uint32_t now_ms, bool clean) noexcept {
+    if (fresh_count_ == kMaxFreshKnocks) {
+        --fresh_count_; // le plus ancien sort
+        for (uint8_t i = 0U; i < fresh_count_; ++i) {
+            fresh_[i] = fresh_[i + 1U];
+        }
     }
+    fresh_[fresh_count_++] = Knock{now_ms, clean};
 }
 
-ProbeEngine::KnockLevel ProbeEngine::knockLevel(uint32_t now_ms) noexcept {
-    if (knock_count_ > 0U && (now_ms - first_knock_ms_) > cfg_.knock_window_ms) {
-        clearKnocks();
+// Coups frais devenus mûrs : acquis pour la fusion. Appelé à chaque bloc du gyroscope, donc
+// indépendant de la cadence d'evaluate().
+void ProbeEngine::settleKnocks(uint32_t now_ms) noexcept {
+    if (hand_.doubtful()) {
+        return; // une prise en main se dessine peut-être : la suite tranchera
     }
-    // Seuls les coups mûrs comptent : un coup frais n'ajoute rien, les coups déjà mûrs
-    // restent acquis.
-    settleKnocks(now_ms);
-    if (settled_clean_count_ >= 2U) {
-        return KnockLevel::Double;
+    const bool calm = hand_.calmBlocks() >= cfg_.knock_calm_blocks;
+    uint8_t done = 0U;
+    while (done < fresh_count_ && (calm || (now_ms - fresh_[done].ms) >= cfg_.knock_burst_ms)) {
+        const Knock& k = fresh_[done++];
+        last_settled_ = Stamp{k.ms, true};
+        if (k.clean) {
+            if (last_clean_.set && (k.ms - last_clean_.ms) <= cfg_.knock_window_ms) {
+                last_pair_ = Stamp{k.ms, true};
+            }
+            last_clean_ = Stamp{k.ms, true};
+        }
     }
-    return (settled_knock_count_ >= 1U) ? KnockLevel::Single : KnockLevel::None;
+    fresh_count_ = static_cast<uint8_t>(fresh_count_ - done);
+    for (uint8_t i = 0U; i < fresh_count_; ++i) {
+        fresh_[i] = fresh_[i + done];
+    }
 }
 
 ProbeDecision ProbeEngine::evaluate(uint32_t now_ms) noexcept {
     settleJolt(now_ms);
-    if (isRadarLost(now_ms)) {
+    // Radar perdu ou Sonde en mouvement : aucune présence figée.
+    if (isRadarLost(now_ms) || motionState(now_ms) == ImuState::Moving) {
         clearRadarTracker();
     }
-    // Sonde en mouvement : décision courante invalidée (aucune alerte figée).
-    if (imuState(now_ms) == ImuState::Moving) {
-        invalidateVotes();
-        return ProbeDecision{};
+    // Un coup frais garde le précédent en mémoire : ils formeront peut-être une paire.
+    if (fresh_count_ == 0U && !isRecent(last_settled_, now_ms)) {
+        clearKnocks();
     }
-    const KnockLevel knock = knockLevel(now_ms);
 
     ProbeDecision d{};
-    if (knock == KnockLevel::Double) {
+    if (isRecent(last_pair_, now_ms)) {
         d.cls = AlertClass::StructuralKnock;
         d.state = AlertState::Confirmed;
         d.confidence_pct = kKnockDoubleConfidencePct;
@@ -327,7 +336,7 @@ ProbeDecision ProbeEngine::evaluate(uint32_t now_ms) noexcept {
     if (radar_state_ == AlertState::Suspect) {
         d.cls = radar_cls_;
         d.confidence_pct = radar_conf_;
-        if (settled_clean_count_ >= 1U) { // Corroboration radar + coup mûr non écrêté
+        if (isRecent(last_clean_, now_ms)) { // Corroboration radar + coup mûr non écrêté
             d.state = AlertState::Confirmed;
             d.confidence_pct = (radar_conf_ > kCorroboratedConfidencePct) ? radar_conf_
                                                                            : kCorroboratedConfidencePct;
@@ -336,7 +345,7 @@ ProbeDecision ProbeEngine::evaluate(uint32_t now_ms) noexcept {
         }
         return d;
     }
-    if (knock == KnockLevel::Single) {
+    if (isRecent(last_settled_, now_ms)) {
         d.cls = AlertClass::StructuralKnock;
         d.state = AlertState::Suspect;
         d.confidence_pct = kKnockSingleConfidencePct;

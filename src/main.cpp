@@ -293,11 +293,12 @@ void feedRadar(const uint8_t* rx, size_t n, uint32_t now_ms) {
 }
 
 // IMU masquée : chaque échantillon réel est remplacé par le dernier relevé d'avant le
-// masquage (variation nulle) ; la Sonde est vue immobile après imu_stable_hold_ms.
+// masquage (variation nulle) ; la Sonde est vue immobile et posée au bout d'une seconde.
 // Sans MPU-6050 (aucun échantillon), rien n'est inventé : l'IMU reste indisponible.
 int16_t g_imu_hold_x = 0;
 int16_t g_imu_hold_y = 0;
 int16_t g_imu_hold_z = 0;
+bs::hal::GyroRaw g_gyro_hold;
 bool g_imu_hold_valid = false;
 
 void feedImu(int16_t ax, int16_t ay, int16_t az, uint32_t now_ms) {
@@ -305,9 +306,11 @@ void feedImu(int16_t ax, int16_t ay, int16_t az, uint32_t now_ms) {
         g_imu_hold_x = ax;
         g_imu_hold_y = ay;
         g_imu_hold_z = az;
+        g_gyro_hold = g_imu.gyro();
         g_imu_hold_valid = true;
     }
     g_engine.feedImuAccel(g_imu_hold_x, g_imu_hold_y, g_imu_hold_z, now_ms);
+    g_engine.feedImuGyro(g_gyro_hold.x, g_gyro_hold.y, g_gyro_hold.z, now_ms);
 }
 
 // Piézo masqué : crête nulle et aucun écrêtage, donc aucun coup ni choc transmis.
