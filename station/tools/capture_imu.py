@@ -1,9 +1,9 @@
 """Capture de l'IMU à 100 Hz par l'USB, pour concevoir le critère « Sonde en main ».
 
 La Sonde doit tourner avec le firmware `probe_diag`. Nous envoyons « DIAG:IMU=1 » : elle
-répond par une ligne « #IMU100 … », puis par une ligne CSV pour chaque échantillon que le
-moteur reçoit. « DIAG:IMU=0 » part toujours à la fin, même après Ctrl+C ou une erreur. Si le
-terminal est fermé brutalement, la Sonde reste en capture : relancer l'outil ou la rebrancher.
+répond par une ligne « #IMU100 … », puis par une ligne CSV pour chaque relevé de l'IMU.
+« DIAG:IMU=0 » part toujours à la fin, même après Ctrl+C ou une erreur. Si le terminal est
+fermé brutalement, la Sonde reste en capture : relancer l'outil ou la rebrancher.
 
 Colonnes ajoutées par l'outil : `scenario`, puis `consigne` (ce que l'opérateur doit faire à cet
 instant ; compter son temps de réaction après chaque bip). Colonnes de la Sonde :

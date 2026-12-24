@@ -313,6 +313,24 @@ void feedImu(int16_t ax, int16_t ay, int16_t az, uint32_t now_ms) {
     g_engine.feedImuGyro(g_gyro_hold.x, g_gyro_hold.y, g_gyro_hold.z, now_ms);
 }
 
+// Seul un relevé vivant va au moteur ; un capteur perdu ou figé est signalé aussitôt.
+void serviceImu(uint32_t now_ms) {
+    int16_t ax = 0;
+    int16_t ay = 0;
+    int16_t az = 0;
+    const bs::hal::ImuPoll result = g_imu.poll(now_ms, ax, ay, az);
+    if (result == bs::hal::ImuPoll::Sample) {
+        feedImu(ax, ay, az, now_ms);
+    } else if (result == bs::hal::ImuPoll::Lost) {
+        g_engine.notifyImuLost();
+    }
+#if BS_DIAG_TEXT
+    if (result == bs::hal::ImuPoll::Sample || result == bs::hal::ImuPoll::Repeated) {
+        g_diag.noteImu(now_ms, ax, ay, az, g_imu.gyro(), g_engine.imuState(now_ms));
+    }
+#endif
+}
+
 // Piézo masqué : crête nulle et aucun écrêtage, donc aucun coup ni choc transmis.
 void feedPiezo(uint16_t peak, bool clipped, uint32_t now_ms) {
     g_engine.feedPiezoWindow(g_mute_piezo ? 0U : peak, clipped && !g_mute_piezo, now_ms);
@@ -453,12 +471,7 @@ void rfScanLoop(uint32_t now_ms) {
     serviceCommands(now_ms); // « SCAN_RF » redondant ignoré ; « MSG: » mis en file
     uint8_t rx[64];
     (void)g_radar.read(rx, sizeof(rx)); // radar en veille : octets jetés
-    int16_t ax = 0;
-    int16_t ay = 0;
-    int16_t az = 0;
-    if (g_imu.poll(now_ms, ax, ay, az)) {
-        feedImu(ax, ay, az, now_ms);
-    }
+    serviceImu(now_ms);
     bs::core::AlertFrameV2 frame;
     uint8_t encoded[bs::core::kAlertFrameSize];
     if (g_engine.poll(now_ms, frame) &&
@@ -651,15 +664,7 @@ void probeLoop(uint32_t now_ms) {
 #endif
     }
 
-    int16_t ax = 0;
-    int16_t ay = 0;
-    int16_t az = 0;
-    if (g_imu.poll(now_ms, ax, ay, az)) {
-        feedImu(ax, ay, az, now_ms);
-#if BS_DIAG_TEXT
-        g_diag.noteImu(now_ms, ax, ay, az, g_imu.gyro(), g_engine.imuState(now_ms));
-#endif
-    }
+    serviceImu(now_ms);
 
     uint16_t peak = 0U;
     bool clipped = false;

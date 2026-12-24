@@ -51,7 +51,8 @@ public:
     }
 
     void noteRadarBytes(size_t n) noexcept { radar_bytes_ += static_cast<uint32_t>(n); }
-    /// Échantillon IMU déjà passé au moteur ; `imu` = verdict du moteur qui en résulte.
+    /// Relevé IMU ; `imu` = verdict du moteur après lui. Un relevé répété y figure aussi,
+    /// sans être passé au moteur : un capteur figé reste ainsi visible.
     void noteImu(uint32_t now_ms, int16_t ax, int16_t ay, int16_t az,
                  const bs::hal::GyroRaw& gyro, bs::core::ImuState imu) noexcept {
         ax_ = ax;

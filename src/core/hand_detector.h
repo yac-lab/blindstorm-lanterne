@@ -3,7 +3,38 @@
 
 #include <stdint.h>
 
+#include "config.h"
+
 namespace bs::core {
+
+// ============================================================================
+// Capteur vivant ou figé, à vérifier avant tout le reste : après une microcoupure, le
+// MPU-6050 revient en veille. Il répond encore sur le bus, mais ses registres ne changent
+// plus (souvent nuls), et la Sonde paraît posée quoi qu'il arrive.
+//
+// Vivant, son bruit change toujours au moins un des six axes : jamais plus de 2 relevés
+// identiques de suite sur 54 000 (captures du 2026-12-24).
+// ============================================================================
+class ImuFreezeWatch {
+public:
+    static constexpr uint8_t kFrozenSamples = bs::hw::kImuPollHz / 2U; // 0,5 s
+
+    enum class Verdict : uint8_t {
+        Live = 0, // relevé différent du précédent : il peut servir
+        Repeated, // identique, ou premier relevé : ne prouve rien, à ne pas transmettre
+        Frozen,   // identique depuis kFrozenSamples relevés : capteur à réinitialiser
+    };
+
+    /// Relevé brut : accélération puis gyroscope.
+    Verdict check(const int16_t (&raw)[6]) noexcept;
+    /// Capteur perdu ou relancé : il doit prouver de nouveau qu'il est vivant.
+    void reset() noexcept { *this = ImuFreezeWatch{}; }
+
+private:
+    int16_t prev_[6] = {0, 0, 0, 0, 0, 0};
+    uint8_t repeats_ = 0U;
+    bool has_prev_ = false;
+};
 
 // ============================================================================
 // « Sonde en main » ou posée, d'après le gyroscope — machine à états pure.

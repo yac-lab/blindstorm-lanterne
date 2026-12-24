@@ -110,6 +110,11 @@ void ProbeEngine::feedImuGyro(int16_t gx, int16_t gy, int16_t gz, uint32_t now_m
     }
 }
 
+void ProbeEngine::notifyImuLost() noexcept {
+    imu_seen_ = false;
+    clearKnocks(); // une prise en main ne pourrait plus les démentir
+}
+
 // Échantillon IMU au-dessus du seuil : vibration d'un coup compté, secousse qu'un coup
 // peut encore expliquer, ou mouvement de la Sonde.
 void ProbeEngine::noteMotion(uint32_t now_ms) noexcept {

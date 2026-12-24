@@ -31,8 +31,8 @@ namespace bs::core {
 //     TinyML. En ASCII, seule « ON »/« OFF » vote ; « Range » met à jour la distance.
 //     Après une coupure radar (> radar_timeout_ms), les anciens votes sont effacés.
 //   - L'accéléromètre arbitre le radar (3 états) : Stable -> il vote ; EnMouvement ->
-//     votes effacés, lectures ignorées ; Indisponible (muet) -> mode radar dégradé (piézo
-//     ignoré). Toute reprise impose imu_stable_hold_ms de calme.
+//     votes effacés, lectures ignorées ; Indisponible (muet ou figé) -> mode radar dégradé
+//     (piézo ignoré). Toute reprise impose imu_stable_hold_ms de calme.
 //     Un coup secoue aussi la Sonde : une secousse après une période calme reste en
 //     attente knock_jolt_window_ms ; un front piézo dans ce délai l'attribue au coup,
 //     sinon c'est un mouvement. La vibration d'un coup compté (hand.ring_ms) n'est pas un
@@ -77,7 +77,7 @@ struct ProbeEngineConfig {
 
 /// État de l'IMU vu par la fusion.
 enum class ImuState : uint8_t {
-    Unavailable = 0, // jamais vu ou muet > imu_stale_ms : mode radar dégradé
+    Unavailable = 0, // jamais vu, muet > imu_stale_ms ou déclaré perdu : radar dégradé
     Moving = 1,      // secousse, Sonde en main ou période de calme après reprise
     Stable = 2,
 };
@@ -106,6 +106,9 @@ public:
     /// Gyroscope brut du même échantillon (±250 °/s), juste après feedImuAccel(). Sans lui,
     /// rien ne prouve que la Sonde est posée : le piézo reste ignoré.
     void feedImuGyro(int16_t gx, int16_t gy, int16_t gz, uint32_t now_ms) noexcept;
+    /// Capteur IMU perdu (bus muet ou valeurs figées) : indisponible tout de suite, jusqu'au
+    /// prochain feedImuAccel().
+    void notifyImuLost() noexcept;
     /// Crête piézo (comptes ADC au-dessus de la ligne de base) d'une fenêtre de 256 points.
     void feedPiezoPeak(uint16_t peak_counts, uint32_t now_ms) noexcept {
         feedPiezoWindow(peak_counts, false, now_ms);

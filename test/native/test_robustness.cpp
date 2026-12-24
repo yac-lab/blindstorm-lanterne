@@ -2,6 +2,7 @@
 #include <string.h>
 
 #include "core/alert_frame.h"
+#include "core/hand_detector.h"
 #include "core/ld2420_bootstrap.h"
 #include "core/ld2420_parser.h"
 #include "core/probe_engine.h"
@@ -13,6 +14,7 @@ using bs::core::AlertClass;
 using bs::core::AlertFrameType;
 using bs::core::AlertFrameV2;
 using bs::core::AlertState;
+using bs::core::ImuFreezeWatch;
 using bs::core::ImuState;
 using bs::core::Ld2420Bootstrap;
 using bs::core::Ld2420Parser;
@@ -199,6 +201,209 @@ void test_imu_mute_degraded_then_calm_after_resume(bs::test::SuiteContext& ctx) 
     BS_TEST_CHECK(ctx, e.evaluate(2720U).state == AlertState::Suspect);
 }
 
+// --- IMU figée (essai au banc du 2026-12-24 : « stable » pendant trois levers) ---
+
+enum class Mpu : uint8_t { AtRest, Handled, Asleep, Stuck };
+
+// MPU-6050 simulé, lu avec les règles de hal_imu.cpp et de serviceImu() : un relevé vivant
+// va au moteur, un relevé répété non ; un capteur figé est déclaré perdu, puis relancé 1 s
+// plus tard. Le radar voit l'opérateur en permanence.
+struct ImuRig {
+    ProbeEngine e{1U};
+    ImuFreezeWatch watch;
+    Mpu mpu = Mpu::AtRest;
+    uint32_t now_ms = 0U;
+    uint32_t retry_ms = 0U;
+    uint32_t losses = 0U;
+    uint32_t radar_gaps = 0U; // instants sans présence confirmée
+    bool knock = false;       // frappe annoncée au moins une fois
+    int16_t raw[6] = {0, 0, 0, 0, 0, 0};
+
+    void tick(uint16_t piezo_peak = 120U) {
+        now_ms += 10U;
+        if (now_ms >= retry_ms) {
+            readImu();
+        }
+        if (now_ms % 100U == 0U) {
+            e.feedRadarReading(dynamicReading(now_ms), now_ms);
+        }
+        e.feedPiezoPeak(piezo_peak, now_ms);
+        const ProbeDecision d = e.evaluate(now_ms);
+        knock = knock || d.cls == AlertClass::StructuralKnock;
+        radar_gaps += (d.state == AlertState::Confirmed) ? 0U : 1U;
+    }
+    void run(uint32_t ms) {
+        for (const uint32_t end = now_ms + ms; now_ms < end;) {
+            tick();
+        }
+    }
+    /// Un contact ou un coup toutes les 300 ms.
+    void runWithShocks(uint32_t ms) {
+        for (const uint32_t end = now_ms + ms; now_ms < end;) {
+            tick((now_ms % 300U == 0U) ? 1400U : 120U);
+        }
+    }
+    ImuState state() const { return e.imuState(now_ms); }
+
+private:
+    void readImu() {
+        const int16_t noise = static_cast<int16_t>((now_ms / 10U) % 7U); // jamais deux fois de suite
+        const int16_t turn = static_cast<int16_t>((now_ms / 10U) * 262U); // 10 °/s d'un bloc à l'autre
+        if (mpu == Mpu::AtRest || mpu == Mpu::Handled) {
+            raw[0] = noise;
+            raw[1] = -3700;
+            raw[2] = 15600;
+            raw[3] = (mpu == Mpu::Handled) ? turn : noise;
+            raw[4] = -140;
+            raw[5] = 70;
+        } else if (mpu == Mpu::Asleep) {
+            for (int16_t& v : raw) {
+                v = 0;
+            }
+        } // Stuck : dernières valeurs conservées
+        const ImuFreezeWatch::Verdict v = watch.check(raw);
+        if (v == ImuFreezeWatch::Verdict::Live) {
+            e.feedImuAccel(static_cast<int16_t>(raw[0] / 16), static_cast<int16_t>(raw[1] / 16),
+                           static_cast<int16_t>(raw[2] / 16), now_ms);
+            e.feedImuGyro(raw[3], raw[4], raw[5], now_ms);
+        } else if (v == ImuFreezeWatch::Verdict::Frozen) {
+            e.notifyImuLost();
+            ++losses;
+            retry_ms = now_ms + 1000U;
+        }
+    }
+};
+
+void test_imu_freeze_watch_limits(bs::test::SuiteContext& ctx) {
+    using Verdict = ImuFreezeWatch::Verdict;
+    ImuFreezeWatch w;
+    int16_t raw[6] = {-30, -3700, 15600, 403, -140, 70};
+    BS_TEST_CHECK(ctx, w.check(raw) == Verdict::Repeated); // un relevé seul ne prouve rien
+    for (int16_t& axis : raw) { // un seul axe qui bouge d'un cran suffit à prouver la vie
+        ++axis;
+        BS_TEST_CHECK(ctx, w.check(raw) == Verdict::Live);
+        for (uint32_t i = 1U; i < 50U; ++i) {
+            BS_TEST_CHECK(ctx, w.check(raw) == Verdict::Repeated);
+        }
+    }
+    BS_TEST_CHECK(ctx, w.check(raw) == Verdict::Frozen); // 50e répétition : 0,5 s à 100 Hz
+    // Relancé mais toujours figé : jamais « vivant », puis de nouveau perdu 0,5 s plus tard.
+    for (uint32_t i = 0U; i < 50U; ++i) {
+        BS_TEST_CHECK(ctx, w.check(raw) == Verdict::Repeated);
+    }
+    BS_TEST_CHECK(ctx, w.check(raw) == Verdict::Frozen);
+}
+
+void test_imu_frozen_is_unavailable_in_half_a_second(bs::test::SuiteContext& ctx) {
+    const Mpu faults[2] = {Mpu::Asleep, Mpu::Stuck}; // registres nuls, puis dernières valeurs
+    for (const Mpu fault : faults) {
+        ImuRig r;
+        r.run(2000U);
+        BS_TEST_CHECK(ctx, r.state() == ImuState::Stable && r.losses == 0U);
+        r.mpu = fault;
+        // En veille, le passage à zéro est encore un changement : 10 ms de plus.
+        r.run((fault == Mpu::Asleep) ? 500U : 490U);
+        BS_TEST_CHECK(ctx, r.state() != ImuState::Unavailable);
+        r.tick();
+        BS_TEST_CHECK(ctx, r.state() == ImuState::Unavailable && r.losses == 1U);
+        // Trame d'alerte : toujours 24 octets, IMU non stable, aucun choc.
+        AlertFrameV2 f{};
+        AlertFrameV2 back{};
+        uint8_t bytes[bs::core::kAlertFrameSize];
+        r.runWithShocks(2500U);
+        BS_TEST_CHECK(ctx, r.e.poll(r.now_ms, f));
+        BS_TEST_CHECK(ctx, bs::core::kAlertFrameSize == 24U);
+        BS_TEST_CHECK(ctx, bs::core::encodeAlertFrame(f, bytes, sizeof(bytes)) ==
+                               bs::core::AlertFrameStatus::Ok);
+        BS_TEST_CHECK(ctx, bs::core::decodeAlertFrame(bytes, sizeof(bytes), back) ==
+                               bs::core::AlertFrameStatus::Ok);
+        BS_TEST_CHECK(ctx, (back.flags & (bs::core::kAlertFlagImuStable |
+                                          bs::core::kAlertFlagPiezoShock)) == 0U);
+        BS_TEST_CHECK(ctx, back.piezo_shock == 1400U); // la mesure, elle, reste transmise
+    }
+}
+
+void test_imu_frozen_blocks_false_knocks(bs::test::SuiteContext& ctx) {
+    // Le capteur se fige avant, pendant ou bien après une prise en main ; des contacts du
+    // boîtier suivent pendant une minute. Aucune frappe, et le radar vote sans interruption.
+    const Mpu faults[2] = {Mpu::Asleep, Mpu::Stuck};
+    const uint32_t held_ms[4] = {0U, 60U, 200U, 3000U};
+    for (const Mpu fault : faults) {
+        for (const uint32_t held : held_ms) {
+            ImuRig r;
+            r.run(2000U);
+            r.mpu = Mpu::Handled;
+            r.runWithShocks(held);
+            r.mpu = fault;
+            r.runWithShocks(1000U);
+            BS_TEST_CHECK(ctx, r.state() == ImuState::Unavailable);
+            r.radar_gaps = 0U;
+            for (uint32_t i = 0U; i < 60U; ++i) {
+                r.runWithShocks(1000U);
+                BS_TEST_CHECK(ctx, r.state() == ImuState::Unavailable);
+            }
+            BS_TEST_CHECK(ctx, !r.knock && r.radar_gaps == 0U);
+            BS_TEST_CHECK(ctx, r.losses >= 40U && r.losses <= 42U); // une relance par 1,5 s
+        }
+    }
+}
+
+void test_imu_restarted_works_again(bs::test::SuiteContext& ctx) {
+    ImuRig r;
+    r.run(2000U);
+    r.mpu = Mpu::Asleep;
+    r.run(510U);
+    BS_TEST_CHECK(ctx, r.state() == ImuState::Unavailable);
+    r.mpu = Mpu::Handled; // relancé 1 s plus tard, Sonde encore en main : piézo ignoré
+    r.run(980U);
+    BS_TEST_CHECK(ctx, r.state() == ImuState::Unavailable);
+    r.runWithShocks(3000U);
+    BS_TEST_CHECK(ctx, r.state() == ImuState::Moving && !r.knock);
+    r.mpu = Mpu::AtRest; // reposée : 1 s de calme, puis deux coups sont confirmés
+    r.run(1100U);
+    BS_TEST_CHECK(ctx, r.state() == ImuState::Stable && r.losses == 1U);
+    r.tick(900U);
+    r.run(790U);
+    r.tick(900U);
+    r.run(400U);
+    const ProbeDecision d = r.e.evaluate(r.now_ms);
+    BS_TEST_CHECK(ctx, d.cls == AlertClass::StructuralKnock && d.state == AlertState::Confirmed);
+    r.run(60000U);
+    BS_TEST_CHECK(ctx, r.state() == ImuState::Stable && r.losses == 1U);
+}
+
+void test_imu_loss_drops_knocks(bs::test::SuiteContext& ctx) {
+    // Frappe confirmée, puis IMU perdue : une prise en main ne pourrait plus la démentir.
+    ImuRig r;
+    r.run(2000U);
+    r.tick(900U);
+    r.run(790U);
+    r.tick(900U);
+    r.run(400U);
+    BS_TEST_CHECK(ctx, r.e.evaluate(r.now_ms).cls == AlertClass::StructuralKnock);
+    r.mpu = Mpu::Stuck;
+    r.run(490U);
+    BS_TEST_CHECK(ctx, r.e.evaluate(r.now_ms).cls == AlertClass::StructuralKnock);
+    r.tick();
+    BS_TEST_CHECK(ctx, r.state() == ImuState::Unavailable);
+    BS_TEST_CHECK(ctx, r.e.evaluate(r.now_ms).cls != AlertClass::StructuralKnock);
+}
+
+void test_imu_lost_right_after_jolt(bs::test::SuiteContext& ctx) {
+    // La Sonde bouge, puis le fil lâche : la secousse encore en attente reste un mouvement.
+    ImuRig r;
+    r.run(2000U);
+    r.e.feedImuAccel(300, -231, 975, r.now_ms);
+    r.e.notifyImuLost();
+    BS_TEST_CHECK(ctx, r.e.evaluate(r.now_ms + 50U).state == AlertState::Confirmed);
+    BS_TEST_CHECK(ctx, r.e.evaluate(r.now_ms + 51U).state == AlertState::Idle);
+    for (uint32_t t = r.now_ms + 100U; t <= r.now_ms + 500U; t += 100U) {
+        r.e.feedRadarReading(dynamicReading(t), t); // IMU indisponible : le radar revote seul
+    }
+    BS_TEST_CHECK(ctx, r.e.imuState(r.now_ms + 500U) == ImuState::Unavailable);
+    BS_TEST_CHECK(ctx, r.e.evaluate(r.now_ms + 500U).state == AlertState::Confirmed);
+}
+
 // --- P1 : reprise radar après coupure ---
 void test_radar_resume_clears_old_votes(bs::test::SuiteContext& ctx) {
     ProbeEngine e(1U);
@@ -380,6 +585,14 @@ int run_robustness_tests() noexcept {
                           test_imu_motion_invalidates_confirmed);
     bs::test::runTestCase(ctx, "robust_imu_mute_degraded_then_calm_after_resume",
                           test_imu_mute_degraded_then_calm_after_resume);
+    bs::test::runTestCase(ctx, "robust_imu_freeze_watch_limits", test_imu_freeze_watch_limits);
+    bs::test::runTestCase(ctx, "robust_imu_frozen_is_unavailable_in_half_a_second",
+                          test_imu_frozen_is_unavailable_in_half_a_second);
+    bs::test::runTestCase(ctx, "robust_imu_frozen_blocks_false_knocks",
+                          test_imu_frozen_blocks_false_knocks);
+    bs::test::runTestCase(ctx, "robust_imu_restarted_works_again", test_imu_restarted_works_again);
+    bs::test::runTestCase(ctx, "robust_imu_loss_drops_knocks", test_imu_loss_drops_knocks);
+    bs::test::runTestCase(ctx, "robust_imu_lost_right_after_jolt", test_imu_lost_right_after_jolt);
     bs::test::runTestCase(ctx, "robust_radar_resume_clears_old_votes", test_radar_resume_clears_old_votes);
     bs::test::runTestCase(ctx, "robust_piezo_clipped_excluded_from_confirmation",
                           test_piezo_clipped_excluded_from_confirmation);

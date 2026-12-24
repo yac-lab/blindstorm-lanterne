@@ -17,6 +17,27 @@ constexpr int64_t squaredLimit(uint16_t mdps) noexcept {
 
 } // namespace
 
+ImuFreezeWatch::Verdict ImuFreezeWatch::check(const int16_t (&raw)[6]) noexcept {
+    bool same = true;
+    for (size_t i = 0U; i < 6U; ++i) {
+        same = same && raw[i] == prev_[i];
+        prev_[i] = raw[i];
+    }
+    if (!has_prev_) {
+        has_prev_ = true;
+        return Verdict::Repeated;
+    }
+    if (!same) {
+        repeats_ = 0U;
+        return Verdict::Live;
+    }
+    if (++repeats_ < kFrozenSamples) {
+        return Verdict::Repeated;
+    }
+    reset();
+    return Verdict::Frozen;
+}
+
 HandDetector::HandDetector(const HandDetectorConfig& config) noexcept
     : cfg_(config), votes_(config.start_votes) {}
 
