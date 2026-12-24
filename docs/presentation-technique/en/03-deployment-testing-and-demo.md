@@ -37,11 +37,11 @@ The script runs the checks below and stops at the first failure.
 | Scoped command | Checks performed |
 | --- | --- |
 | `.\scripts\verify.ps1 -Scope firmware` | Builds and runs the native suites with `BS_NODE_ROLE=1` and `BS_NODE_ROLE=2`, then runs `pio run -e probe_diag -e probe -e gateway`. |
-| `.\scripts\verify.ps1 -Scope station` | Runs `python -m unittest discover -s station -p "test_*.py"` with the selected interpreter. This discovery run does not recurse into `station/tools/`. |
+| `.\scripts\verify.ps1 -Scope station` | Runs `python -m unittest discover -s station -p "test_*.py"` with the selected interpreter, then `python -X utf8 -m unittest discover -s station/tools -p "test_*.py"`, because the first discovery run does not recurse into that folder. |
 | `.\scripts\verify.ps1 -Scope app -BuildWeb` | Runs `flutter analyze`, checks Web and Android import isolation, and runs the Flutter VM tests. It then runs `flutter build web --release --no-web-resources-cdn`, checks for CDN references covered by the audit, and verifies that CanvasKit is bundled locally. `-Scope all` includes this build. |
 | `.\scripts\verify.ps1 -Scope app -BuildApk` | Adds `flutter build apk --release --target-platform android-arm`. The `aapt` audit checks the `armeabi-v7a` ABI, the absence of internet permission, and four MP3 files stored without compression. |
 
-Run a separate discovery command from the repository root for the Station tools.
+To rerun only the Station tools tests, use the dedicated discovery command from the repository root.
 
 ```powershell
 & .\station\.venv\Scripts\python.exe -X utf8 -m unittest discover -s station/tools -p 'test_*.py'

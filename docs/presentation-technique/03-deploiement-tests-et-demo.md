@@ -37,11 +37,11 @@ Le script exécute les contrôles suivants. Le premier échec arrête la suite.
 | Commande par périmètre | Contrôles exécutés |
 | --- | --- |
 | `.\scripts\verify.ps1 -Scope firmware` | Compile et exécute les suites natives avec `BS_NODE_ROLE=1` et `BS_NODE_ROLE=2`, puis lance `pio run -e probe_diag -e probe -e gateway`. |
-| `.\scripts\verify.ps1 -Scope station` | Lance `python -m unittest discover -s station -p "test_*.py"` avec l’interpréteur sélectionné. Cette découverte ne descend pas dans `station/tools/`. |
+| `.\scripts\verify.ps1 -Scope station` | Lance `python -m unittest discover -s station -p "test_*.py"` avec l’interpréteur sélectionné, puis `python -X utf8 -m unittest discover -s station/tools -p "test_*.py"`, car la première découverte ne descend pas dans ce dossier. |
 | `.\scripts\verify.ps1 -Scope app -BuildWeb` | Lance `flutter analyze`, vérifie l’isolation des imports Web et Android et exécute les tests Flutter VM. Compile ensuite via `flutter build web --release --no-web-resources-cdn` et contrôle l’absence de références CDN ciblées ainsi que la présence de CanvasKit local. `-Scope all` inclut ce build. |
 | `.\scripts\verify.ps1 -Scope app -BuildApk` | Ajoute `flutter build apk --release --target-platform android-arm`. L’audit `aapt` vérifie l’ABI `armeabi-v7a`, l’absence de permission Internet et la présence de quatre MP3 stockés sans compression. |
 
-Pour les outils de la Station, lancer aussi la découverte dédiée depuis la racine.
+Pour relancer uniquement les tests des outils de la Station, utiliser la découverte dédiée depuis la racine.
 
 ```powershell
 & .\station\.venv\Scripts\python.exe -X utf8 -m unittest discover -s station/tools -p 'test_*.py'

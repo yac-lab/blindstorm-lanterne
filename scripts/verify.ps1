@@ -46,8 +46,14 @@ try {
     }
 
     if ($Scope -in @("all", "station")) {
-        Run-Step "Tests Python (station + tools)" {
+        Run-Step "Tests Python (station)" {
             & $Python -m unittest discover -s station -p "test_*.py"
+        }
+
+        # station/tools n'a pas de __init__.py : la découverte ci-dessus n'y descend pas.
+        # -X utf8 : ces outils affichent des caractères hors cp1252 (échec si la sortie est redirigée).
+        Run-Step "Tests Python (station/tools)" {
+            & $Python -X utf8 -m unittest discover -s station/tools -p "test_*.py"
         }
     }
 
