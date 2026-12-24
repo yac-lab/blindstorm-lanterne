@@ -44,12 +44,13 @@
 ### Confirmé sur l'Unité #2
 - **`[CONFIRMÉ]` Modèle exact du SoC & PSRAM** : `ESP32-S3R2` (`QFN56`, révision `v0.2`) avec **`2 MB` de PSRAM** (`AP_3v3`) et **`16 MB` de Flash** Quad SPI `80 MHz`.
 - **`[CONFIRMÉ]` Transceiver LoRa** : Semtech **`SX1262`** piloté par `TCXO 1.8 V` (`DIO3`) et switch RF interne sur `DIO2`, opérationnel à **`915.0 MHz`** (`14 dBm`).
-- **`[CONFIRMÉ]` Liaison radio LoRa `915 MHz` bidirectionnelle (`#1 ↔ #2`)** : validée le `2026-12-01` par test Ping-Pong sur table face à l'Unité #1 (`COM7`) à **`10 dBm`** (`SF9`, `BW 125 kHz`, `CR 4/7`, `sync 0x12`, `KCT8103L` actif) : **`10/10`** succès (`RTT` moy `319.90 ms`), `RSSI = 0.00 dBm` (plafond proche table), `SNR` moy **`+11.28 dB`** (`#1 → #2`) et **`+10.85 dB`** (`#2 → #1`).
+- **`[CONFIRMÉ]` Liaison radio LoRa `915 MHz` bidirectionnelle (`#1 ↔ #2`)** : validée le `2026-12-01` par test Ping-Pong sur table face à l'Unité #1 (`COM7`) avec les réglages de cet essai à **`10 dBm`** (`SF9`, `BW 125 kHz`, `CR 4/7`, `sync 0x12`, `KCT8103L` actif) : **`10/10`** succès (`RTT` moy `319.90 ms`), `RSSI = 0.00 dBm` (plafond proche table), `SNR` moy **`+11.28 dB`** (`#1 → #2`) et **`+10.85 dB`** (`#2 → #1`).
 - **`[CONFIRMÉ]` Écran intégré** : OLED monochrome `128×64` répondant à l'adresse `I2C` **`0x3C`** sur `GPIO17` (`SDA`), `GPIO18` (`SCL`), `GPIO21` (`RST`).
 - **`[CONFIRMÉ]` Commande `Vext` de l'OLED** : **`GPIO36` actif `LOW`** (`GPIO36 = LOW` alimente `0x3C` ; `GPIO40 = LOW` seul laisse le bus `I2C` éteint).
 
+- **Règle projet pour `Vext`** : maintenir `GPIO36 = LOW` en permanence et `BS_VEXT_CUT_ALLOWED = 0`. Voir le [pinmap](../pinmap.md).
+
 ### Restant à vérifier physiquement (hors diagnostic logiciel)
-- **`[À CONFIRMER AU MULTIMÈTRE]` Couplage éventuel `Vext` (`GPIO36`) ↔ rail PA** : maintenir `BS_VEXT_CUT_ALLOWED = 0` dans `src/config.h` tant qu'une mesure de tension sur le rail `VFEM` n'a pas confirmé l'indépendance complète vis-à-vis de `GPIO36` (sans impact pour le rôle **Passerelle** alimenté en USB).
 - **`[NON INSPECTÉ VISUELLEMENT]` Accessoires du coffret #2** : câbles `Bat`/`Sol`, barrettes `1×18` et marquage sérigraphié du PCB non photographiés (aucun câblage externe requis pour le rôle **Passerelle**).
 
 ---

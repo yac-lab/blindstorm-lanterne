@@ -28,12 +28,12 @@ The Probe decides locally when to produce an Alert Frame and makes the same byte
 | --- | --- |
 | Acquisition and fusion | HLK-LD2420 radar initialization and readings, MPU-6050 motion gating, piezo-based structural listening, embedded classification, and v2 Alert Frames. |
 | Transport and operator interface | LoRa and serial relay, local WebSocket, Android USB-OTG input, bidirectional tactical messaging, on-demand RF scanning, local replay, and Haitian Creole voice alerts. |
-| Documented physical checks | The assembly document records checks before and after powering the Probe, including continuity, the power rail, piezo bias, and USB port detection on Windows. |
+| Documented physical checks | The assembly guide lists confirmed breadboard positions and measured voltages for the Probe’s active stage. |
 | Software checks | The native C++, Python, and Flutter suites cover codecs, sensor-fusion scenarios, fragmented streams, WebSocket reconnection and state recovery, and commands. The verification script also covers builds and the Web asset audit. |
 
-[Assembly document](../../../DOC%20ASSEMBLAGE.md) · [Native tests](../../../test/native/) · [Station tests](../../../station/test_station.py) · [Application tests](../../../app/test/) · [Verification script](../../../scripts/verify.ps1).
+[Assembly document](../../hw/assemblage.md) · [Native tests](../../../test/native/) · [Station tests](../../../station/test_station.py) · [Application tests](../../../app/test/) · [Verification script](../../../scripts/verify.ps1).
 
-We ran verification for this documentation in a temporary copy of the sources. Both native test suites, all three PlatformIO builds (`probe`, `probe_diag`, `gateway`), the 56 Python tests, the 91 Flutter VM tests, Flutter analysis, and the Web build with its offline audit passed. The physical checks are recorded in the assembly document.
+We ran verification for this documentation in a temporary copy of the sources. Both native test suites, all three PlatformIO builds (`probe`, `probe_diag`, `gateway`), the 56 Python tests, the 91 Flutter VM tests, Flutter analysis, and the Web build with its offline audit passed. The assembly guide records measurements for the active stage separately.
 
 ## Limitations
 

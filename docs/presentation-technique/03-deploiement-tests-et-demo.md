@@ -61,7 +61,7 @@ Le lanceur exige un build Web existant et teste la disponibilité du port Série
 & .\station\.venv\Scripts\python.exe .\station\main.py --mode serial --port COM5 --baud 115200
 ```
 
-Le téléphone se relie directement à la Sonde en USB-OTG avec l’APK. Le port `COM7` cité dans le document d’assemblage correspond à la Sonde branchée à un PC au moment du contrôle. [Lanceur local](../../scripts/start_demo.ps1) · [précontrôle](../../scripts/preflight_jury.ps1) · [arguments de la Station](../../station/main.py) · [document d’assemblage](../../DOC%20ASSEMBLAGE.md).
+Le téléphone se relie directement à la Sonde en USB-OTG avec l’APK. Le port `COM7` cité dans le document d’assemblage correspond à la Sonde branchée à un PC au moment du contrôle. [Lanceur local](../../scripts/start_demo.ps1) · [précontrôle](../../scripts/preflight_jury.ps1) · [arguments de la Station](../../station/main.py) · [document d’assemblage](../hw/assemblage.md).
 
 ## Démonstration sans matériel
 

@@ -28,12 +28,12 @@ La Sonde décide localement quand produire une Trame d’alerte et expose les m�
 | --- | --- |
 | Acquisition et fusion | Initialisation et lecture du radar HLK-LD2420, contrôle du mouvement par le MPU-6050, Écoute structurelle par piézo, classification embarquée et Trames d’alerte v2. |
 | Transmission et restitution | Relais LoRa et Série, WebSocket local, lecture USB-OTG sous Android, messages tactiques bidirectionnels, balayage RF sur demande, rejeu local et annonces en créole haïtien. |
-| Contrôles physiques consignés | Le document d’assemblage relève des contrôles avant et après mise sous tension du montage de la Sonde, dont la continuité, le rail d’alimentation, la polarisation du piézo et la détection du port USB sous Windows. |
+| Contrôles physiques consignés | Le guide d’assemblage donne les repères confirmés et les tensions relevées sur le montage actif de la Sonde. |
 | Contrôles logiciels disponibles | Les suites natives C++, Python et Flutter vérifient notamment les codecs, des scénarios de fusion, les flux fragmentés, la reprise WebSocket et les commandes. Le script couvre aussi les compilations et l’audit des ressources Web. |
 
-[Document d’assemblage](../../DOC%20ASSEMBLAGE.md) · [tests natifs](../../test/native/) · [tests de la Station](../../station/test_station.py) · [tests de l’application](../../app/test/) · [script de vérification](../../scripts/verify.ps1).
+[Document d’assemblage](../hw/assemblage.md) · [tests natifs](../../test/native/) · [tests de la Station](../../station/test_station.py) · [tests de l’application](../../app/test/) · [script de vérification](../../scripts/verify.ps1).
 
-Pour ce dossier, nous avons exécuté la vérification dans une copie temporaire des sources. Les deux suites natives, les trois compilations PlatformIO (`probe`, `probe_diag`, `gateway`), les 56 tests Python, les 91 tests Flutter VM, l’analyse Flutter et le build Web avec audit hors ligne ont réussi. Les contrôles physiques cités proviennent du document d’assemblage.
+Pour ce dossier, nous avons exécuté la vérification dans une copie temporaire des sources. Les deux suites natives, les trois compilations PlatformIO (`probe`, `probe_diag`, `gateway`), les 56 tests Python, les 91 tests Flutter VM, l’analyse Flutter et le build Web avec audit hors ligne ont réussi. Le guide d’assemblage décrit séparément les relevés du montage actif.
 
 ## Limites
 

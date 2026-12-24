@@ -2,7 +2,7 @@
 
 [Index](README.md)
 
-Le document d’assemblage décrit le montage physique de la Sonde et ses contrôles électriques. L’ESP32 QG correspond au rôle Passerelle du firmware. Son montage physique propre est absent du document d’assemblage. Les blocs de la Passerelle ci-dessous sont établis à partir de l’environnement `gateway` et de sa boucle d’exécution. [DOC ASSEMBLAGE.md](../../DOC%20ASSEMBLAGE.md) · [platformio.ini](../../platformio.ini) · [src/main.cpp](../../src/main.cpp).
+Le guide d’assemblage décrit le montage physique de la Sonde avec l’étage actif LMC6482AIN. L’ESP32 QG correspond au rôle Passerelle du firmware. Son montage physique propre est absent du document d’assemblage. Les blocs de la Passerelle ci-dessous sont établis à partir de l’environnement `gateway` et de sa boucle d’exécution. [Guide d’assemblage](../hw/assemblage.md) · [platformio.ini](../../platformio.ini) · [src/main.cpp](../../src/main.cpp).
 
 ## Sonde
 
@@ -10,7 +10,7 @@ Le document d’assemblage décrit le montage physique de la Sonde et ses contr�
 | --- | --- |
 | Heltec WiFi LoRa 32 V4.3, ESP32-S3 | Pilote l’acquisition, exécute la fusion, forme les Trames d’alerte et gère les transports. |
 | Radar HLK-LD2420, 24 GHz | Fournit un signal de présence avec une sortie logique et une liaison UART pour les commandes et observations. Le firmware de fusion décode le flux UART. Il exploite la distance et les énergies radar lorsqu’elles sont disponibles. |
-| Piézo de 35 mm | Convertit les vibrations mécaniques en signal électrique pour l’Écoute structurelle. L’étage analogique polarise le signal et protège l’entrée du convertisseur analogique-numérique contre les excursions et le courant excessif. |
+| Piézo de 35 mm | Convertit les vibrations mécaniques en signal électrique pour l’Écoute structurelle. L’étage actif LMC6482AIN polarise et amplifie le signal avant l’entrée ADC protégée. |
 | IMU MPU-6050 | Fournit les accélérations sur trois axes via I²C. Le firmware s’en sert pour qualifier la stabilité de la Sonde et invalider les observations pendant son mouvement. |
 | LoRa SX1262 et étage RF KCT8103L | Transmet les Trames d’alerte, messages et bilans RF via l’antenne 915 MHz. Reçoit les commandes et messages du QG. |
 | BLE et Wi-Fi de l’ESP32-S3 | Écoute BLE périodique et balayage dédié BLE puis Wi-Fi 2,4 GHz. La fonction SoftAP/UDP est désactivée dans la configuration livrée. |
@@ -29,7 +29,7 @@ flowchart LR
     m -.->|"Rail 3,3 V"| i
 ```
 
-[Assemblage physique](../../DOC%20ASSEMBLAGE.md) · [configuration du firmware](../../src/config.h) · [pilote radar](../../src/hal/hal_radar.cpp) · [pilote IMU](../../src/hal/hal_imu.cpp) · [pilote piézo](../../src/hal/hal_piezo.cpp) · [pilote LoRa](../../src/hal/hal_lora.cpp) · [liaison Android](../../app/lib/platform/probe_link_usb.dart).
+[Assemblage physique](../hw/assemblage.md) · [configuration du firmware](../../src/config.h) · [pilote radar](../../src/hal/hal_radar.cpp) · [pilote IMU](../../src/hal/hal_imu.cpp) · [pilote piézo](../../src/hal/hal_piezo.cpp) · [pilote LoRa](../../src/hal/hal_lora.cpp) · [liaison Android](../../app/lib/platform/probe_link_usb.dart).
 
 ## ESP32 QG — Passerelle
 

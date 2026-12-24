@@ -2,7 +2,7 @@
 
 [Index](README.md)
 
-The assembly document describes the physical build of the Probe and its electrical checks. The HQ ESP32 (ESP32 QG in the French documentation) runs the Gateway firmware role. The assembly document does not cover its physical build. The Gateway blocks below are based on the `gateway` build environment and its firmware loop. [DOC ASSEMBLAGE.md](../../../DOC%20ASSEMBLAGE.md) · [platformio.ini](../../../platformio.ini) · [src/main.cpp](../../../src/main.cpp).
+The assembly guide describes the Probe’s physical build with the active LMC6482AIN stage. The HQ ESP32 (ESP32 QG in the French documentation) runs the Gateway firmware role. The assembly document does not cover its physical build. The Gateway blocks below are based on the `gateway` build environment and its firmware loop. [Assembly guide](../../hw/assemblage.md) · [platformio.ini](../../../platformio.ini) · [src/main.cpp](../../../src/main.cpp).
 
 ## Probe
 
@@ -10,7 +10,7 @@ The assembly document describes the physical build of the Probe and its electric
 | --- | --- |
 | Heltec WiFi LoRa 32 V4.3, ESP32-S3 | Controls acquisition, runs sensor fusion, formats Alert Frames, and manages the communication links. |
 | HLK-LD2420 radar, 24 GHz | Provides a digital presence output and a UART link for commands and observations. The fusion firmware decodes the UART stream and uses range and radar energy readings when available. |
-| 35 mm piezo disc | Converts mechanical vibrations into an electrical signal for structural listening. The analog stage biases the signal and protects the analog-to-digital converter input from voltage excursions and excessive current. |
+| 35 mm piezo disc | Converts mechanical vibrations into an electrical signal for structural listening. The active LMC6482AIN stage biases and amplifies the signal before it reaches the protected ADC input. |
 | MPU-6050 IMU | Provides three-axis acceleration over I²C. The firmware uses it to assess Probe stability and invalidate observations while the Probe moves. |
 | SX1262 LoRa radio and KCT8103L RF front end | Transmits Alert Frames, messages, and RF scan reports through the 915 MHz antenna. Receives commands and messages from HQ. |
 | ESP32-S3 BLE and Wi-Fi | Periodically listens for BLE advertisements and, on demand, scans BLE followed by 2.4 GHz Wi-Fi. The shipped configuration disables SoftAP/UDP. |
@@ -29,7 +29,7 @@ flowchart LR
     m -.->|"3.3 V rail"| i
 ```
 
-[Physical assembly](../../../DOC%20ASSEMBLAGE.md) · [Firmware configuration](../../../src/config.h) · [Radar driver](../../../src/hal/hal_radar.cpp) · [IMU driver](../../../src/hal/hal_imu.cpp) · [Piezo driver](../../../src/hal/hal_piezo.cpp) · [LoRa driver](../../../src/hal/hal_lora.cpp) · [Android link](../../../app/lib/platform/probe_link_usb.dart).
+[Physical assembly](../../hw/assemblage.md) · [Firmware configuration](../../../src/config.h) · [Radar driver](../../../src/hal/hal_radar.cpp) · [IMU driver](../../../src/hal/hal_imu.cpp) · [Piezo driver](../../../src/hal/hal_piezo.cpp) · [LoRa driver](../../../src/hal/hal_lora.cpp) · [Android link](../../../app/lib/platform/probe_link_usb.dart).
 
 ## HQ ESP32 — Gateway
 

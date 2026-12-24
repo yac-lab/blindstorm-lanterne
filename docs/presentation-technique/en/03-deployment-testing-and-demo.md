@@ -61,7 +61,7 @@ The launcher requires an existing Web build and tests whether the serial port an
 & .\station\.venv\Scripts\python.exe .\station\main.py --mode serial --port COM5 --baud 115200
 ```
 
-With the APK, the phone connects directly to the Probe over USB-OTG. The `COM7` port in the assembly document refers to the Probe connected to a PC during the bench check. [Local launcher](../../../scripts/start_demo.ps1) · [Preflight script](../../../scripts/preflight_jury.ps1) · [Station arguments](../../../station/main.py) · [Assembly document](../../../DOC%20ASSEMBLAGE.md).
+With the APK, the phone connects directly to the Probe over USB-OTG. The `COM7` port in the assembly document refers to the Probe connected to a PC during the bench check. [Local launcher](../../../scripts/start_demo.ps1) · [Preflight script](../../../scripts/preflight_jury.ps1) · [Station arguments](../../../station/main.py) · [Assembly document](../../hw/assemblage.md).
 
 ## Demonstration without hardware
 

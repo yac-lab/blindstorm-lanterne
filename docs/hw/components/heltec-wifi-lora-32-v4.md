@@ -128,11 +128,12 @@
 - **`[CONFIRMÉ]` Modèle exact du SoC & mémoire** : `ESP32-S3R2` (`QFN56`, révision `v0.2`, quartz `40 MHz`) avec **`16 MB` de Flash** Quad SPI (`0x68:0x4018`, `80 MHz`) et **`2 MB` de PSRAM** (`AP_3v3`) — lève définitivement le marquage effacé `SX126. . .AM 16MB Flash`.
 - **`[CONFIRMÉ]` Interface USB** : contrôleur natif `USB-Serial/JTAG` (`0x303A:0x1001`, `MAC XX:XX:XX:XX:XX:XX` sur l'Unité #1).
 - **`[CONFIRMÉ]` Transceiver LoRa & PA `915 MHz`** : Semtech **`SX1262`** (`TCXO 1.8 V`, `DIO2` switch RF) + PA **`KCT8103L`** (`GPIO2`/`GPIO5`/`GPIO7`) pleinement opérationnels à **`915.0 MHz`** (`14 dBm`, émission `"BS#1"` + entrée RX sans erreur sur le port `IPEX` supérieur).
-- **`[CONFIRMÉ]` Liaison radio LoRa `915 MHz` bidirectionnelle (`#1 ↔ #2`)** : validée le `2026-12-01` par test Ping-Pong `10/10` à **`10 dBm`** (`SF9`, `BW 125 kHz`, `CR 4/7`, `sync 0x12`) entre l'Unité #1 (`COM7`) et l'Unité #2 (`COM5`) : `RTT` moy `319.90 ms`, `RSSI = 0.00 dBm` (saturation proche table), `SNR` moy **`+11.28 dB`** (`#1 → #2`) et **`+10.85 dB`** (`#2 → #1`).
+- **`[CONFIRMÉ]` Liaison radio LoRa `915 MHz` bidirectionnelle (`#1 ↔ #2`)** : validée le `2026-12-01` par test Ping-Pong `10/10` avec les réglages de cet essai à **`10 dBm`** (`SF9`, `BW 125 kHz`, `CR 4/7`, `sync 0x12`) entre l'Unité #1 (`COM7`) et l'Unité #2 (`COM5`) : `RTT` moy `319.90 ms`, `RSSI = 0.00 dBm` (saturation proche table), `SNR` moy **`+11.28 dB`** (`#1 → #2`) et **`+10.85 dB`** (`#2 → #1`).
 - **`[CONFIRMÉ]` Écran OLED & rail `Vext`** : OLED `128×64` répondant sur **`0x3C`** (`SDA=17`, `SCL=18`, `RST=21`), commandé par **`Vext = GPIO36` actif `LOW`** (`GPIO40` sans effet sur `Vext`).
 
+- **Règle projet pour `Vext`** : maintenir `GPIO36 = LOW` en permanence et `BS_VEXT_CUT_ALLOWED = 0`. Voir le [pinmap](../pinmap.md).
+
 ### Restant à vérifier au multimètre / physiquement avant soudure ou branchement LiPo
-- **`[À CONFIRMER AU MULTIMÈTRE]` Couplage éventuel `Vext` (`GPIO36`) ↔ rail PA `KCT8103L`** : conserver `BS_VEXT_CUT_ALLOWED = 0` dans `src/config.h` tant qu'une mesure au multimètre n'a pas confirmé que `GPIO36 = HIGH` ne coupe pas l'alimentation du FEM.
 - **`[ACHAT ULTÉRIEUR & CONTRÔLE POLARITÉ]` Batterie `LiPo 3.7 V / 3000 mAh` et pont `VBAT`** : aucune batterie n'étant incluse dans les kits V4, vérifier impérativement au multimètre la correspondance des fils rouge/noir du câble `Bat` avec le `+` sérigraphié avant tout branchement LiPo, puis valider la lecture `VBAT` (`GPIO1`/`GPIO37`).
 - **`[À CONFIRMER SI UTILISÉ]` Pastille position 14 (`GPIO46` chevauché par un via)** : non utilisée dans `docs/hw/pinmap.md` (broche de strapping).
 - **`[À VÉRIFIER VISUELLEMENT]` Accord de l'antenne souple d'origine (`868MHz Antenna` sur sachet)** : privilégier les antennes bâton accordées `915 MHz` (`Slinkdsco`) via pigtail `U.FL → SMA` validé au banc.
