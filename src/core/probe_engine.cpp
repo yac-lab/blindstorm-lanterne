@@ -8,8 +8,6 @@ constexpr uint8_t kFallbackConfidencePct = 60U; // Lecture sans énergies de por
 constexpr uint8_t kKnockSingleConfidencePct = 60U;
 constexpr uint8_t kKnockDoubleConfidencePct = 90U;
 constexpr uint8_t kCorroboratedConfidencePct = 90U;
-// Trois périodes IMU sans secousse : la rafale en cours est terminée.
-constexpr uint32_t kMotionBurstGapMs = 3U * (1000U / bs::hw::kImuPollHz);
 
 int32_t absDiff(int16_t a, int16_t b) noexcept {
     const int32_t d = static_cast<int32_t>(a) - static_cast<int32_t>(b);
@@ -104,27 +102,15 @@ void ProbeEngine::feedImuAccel(int16_t ax_mg, int16_t ay_mg, int16_t az_mg,
     last_imu_ms_ = now_ms;
 }
 
-// Échantillon IMU au-dessus du seuil : résonance d'un coup compté, main qui quitte la
-// table après un coup, secousse qu'un coup peut encore expliquer, ou mouvement de la Sonde.
+// Échantillon IMU au-dessus du seuil : résonance d'un coup compté, secousse qu'un coup
+// peut encore expliquer, ou mouvement de la Sonde.
 void ProbeEngine::noteMotion(uint32_t now_ms) noexcept {
     settleKnocks(now_ms);
-    if (!motion_seen_ || (now_ms - last_motion_ms_) > kMotionBurstGapMs) {
-        burst_start_ms_ = now_ms; // nouvelle rafale de secousses
-    }
-    motion_seen_ = true;
     last_motion_ms_ = now_ms;
     if (knock_count_ > 0U) {
         knock_settle_ref_ms_ = now_ms; // les coups comptés attendent le retour au calme
-        const uint32_t since_knock_ms = now_ms - last_knock_ms_;
-        if (since_knock_ms < cfg_.knock_settle_ms) {
+        if ((now_ms - last_knock_ms_) < cfg_.knock_settle_ms) {
             return; // résonance du coup : pas un mouvement de la Sonde
-        }
-        // Rafale brève (main qui quitte la table) : pas un mouvement de la Sonde. Une
-        // manipulation dure plus longtemps, et une rafale commencée avec le coup a déjà
-        // dépassé knock_burst_max_ms à la fin de la résonance.
-        if (since_knock_ms < cfg_.knock_ring_ms &&
-            (now_ms - burst_start_ms_) < cfg_.knock_burst_max_ms) {
-            return;
         }
     }
     if (imuState(now_ms) == ImuState::Stable) {
@@ -190,12 +176,6 @@ void ProbeEngine::feedPiezoWindow(uint16_t peak_counts, bool clipped, uint32_t n
     }
     // Sonde en mouvement ou IMU muet : impossible d'exclure un choc de la Sonde elle-même.
     if (imuState(now_ms) != ImuState::Stable) {
-        return;
-    }
-    // Rafale IMU commencée avant que ce coup puisse l'expliquer : la Sonde bougeait déjà
-    // (lâcher, Sonde reposée qui retape). La secousse en attente reste due.
-    if (motion_seen_ && (now_ms - last_motion_ms_) <= kMotionBurstGapMs &&
-        (now_ms - burst_start_ms_) > cfg_.knock_jolt_window_ms) {
         return;
     }
     // Secousse encore en attente : c'était la vibration de ce coup, pas un mouvement.

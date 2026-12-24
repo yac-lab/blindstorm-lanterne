@@ -34,14 +34,12 @@ namespace bs::core {
 //     Un coup secoue aussi la Sonde : une secousse après une période calme reste en
 //     attente knock_jolt_window_ms ; un front piézo dans ce délai l'attribue au coup,
 //     sinon c'est un mouvement. La résonance d'un coup compté (knock_settle_ms) n'est
-//     pas un mouvement, ni, jusqu'à knock_ring_ms après le coup, une rafale plus brève
-//     que knock_burst_max_ms (main qui quitte la table).
+//     pas un mouvement.
 //   - Piézo : un coup = front montant au-dessus du seuil, espacé d'au moins
 //     kKnockMinGapMs ; une fenêtre écrêtée (rails ADC) n'entre jamais dans une
-//     confirmation. Un front arrivé pendant une rafale IMU commencée plus de
-//     knock_jolt_window_ms avant lui n'est pas un coup (la Sonde bougeait déjà). Un coup
-//     ne compte qu'après knock_settle_ms sans secousse (les coups déjà mûrs restent
-//     acquis) : une manipulation qui démarre par un choc n'atteint jamais Confirmed.
+//     confirmation. Un coup ne compte qu'après knock_settle_ms sans secousse (les coups
+//     déjà mûrs restent acquis) : une manipulation qui démarre par un choc n'atteint
+//     jamais Confirmed.
 //   - Fusion : 2 coups non écrêtés en kKnockWindowMs, ou 1 coup non écrêté + radar
 //     suspect => Confirmed. La première transition vers Confirmed est émise sans
 //     attendre le cooldown ; le cooldown court depuis le départ TX réel.
@@ -60,11 +58,6 @@ struct ProbeEngineConfig {
     // au coup (banc 2026-12-23 : 10 coups sur 12 rejetés comme « Sonde en mouvement »).
     uint32_t knock_jolt_window_ms = 50U;
     uint32_t knock_settle_ms = 150U;       // résonance tolérée puis calme requis par coup
-    // Main qui quitte la table après le coup (banc 2026-12-24 : secousse 150 à 330 ms
-    // après le coup) : rafale brève tolérée jusqu'à knock_ring_ms après le dernier coup
-    // compté. Plus longue, c'est une manipulation de la Sonde.
-    uint32_t knock_ring_ms = 500U;
-    uint32_t knock_burst_max_ms = 100U;
     uint16_t imu_motion_threshold_mg = 80U; // somme |delta| des 3 axes entre échantillons
     uint32_t imu_stable_hold_ms = 500U;    // calme requis avant « stable »
     uint32_t imu_stale_ms = 1000U;         // IMU muet au-delà -> non stable
@@ -153,7 +146,6 @@ private:
     uint32_t knock_settle_ref_ms_ = 0U; // les coups comptés mûrissent knock_settle_ms après
     uint32_t jolt_ms_ = 0U;             // début de la secousse en attente
     uint32_t last_motion_ms_ = 0U;      // dernier échantillon IMU au-dessus du seuil
-    uint32_t burst_start_ms_ = 0U;      // début de la rafale de secousses en cours
     uint32_t last_tx_ms_ = 0U;
     int16_t prev_ax_ = 0;
     int16_t prev_ay_ = 0;
@@ -179,7 +171,6 @@ private:
     bool piezo_above_ = false;
     bool knock_since_tx_ = false;
     bool jolt_pending_ = false; // secousse qu'un front piézo peut encore attribuer à un coup
-    bool motion_seen_ = false;  // au moins une secousse depuis reset()
     bool has_tx_ = false;
 };
 
