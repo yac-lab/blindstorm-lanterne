@@ -6,6 +6,7 @@ Document de référence complet du montage breadboard validé avant et après mi
 > 1. **Toujours débrancher le câble USB-C** avant de déplacer, retirer ou replanter un fil ou un composant.
 > 2. **Antenne `915 MHz` obligatoire :** ne jamais alimenter la Heltec V4.3 sans son antenne vissée sur le connecteur SMA (risque de destruction de l'étage RF).
 > 3. **Broche `j62` (`5V`) strictement vide :** le radar `HLK-LD2420` et le `MPU-6050` fonctionnent en **`3.3 V` strict** (max `3.6 V` pour le radar).
+> 4. **Antenne `915 MHz` et pigtail loin du piézo :** toujours les placer du côté opposé à l'étage `LMC6482AIN` (zone `13`–`22`) et aux fils du piézo, sur breadboard, plaque perforée et en démo. Sinon les salves LoRa sont redressées en faux chocs (~`900`–`1000` comptes) qui relancent eux-mêmes l'émission : boucle auto-entretenue, quel que soit le seuil.
 
 ---
 
@@ -160,6 +161,6 @@ Mesurer **hors breadboard** sur surface isolante, sans toucher les pattes avec l
 
 1. **Débrancher l'USB-C immédiatement.**
 2. Replanter le fil ou le composant d'après les tableaux ci-dessus (attention au sens des diodes `1N4148` et à bien garder une `100 kΩ` sur `+` et l'autre sur `-`).
-3. Vérifier visuellement : antenne `915 MHz` vissée, `j62` (`5V`) vide, raccord `0 Ω` isolé, face antennes du radar (`3V3` sur `+`, `GND` sur `-`).
+3. Vérifier visuellement : antenne `915 MHz` vissée et, avec son pigtail, du côté opposé à la zone `13`–`22` et aux fils du piézo, `j62` (`5V`) vide, raccord `0 Ω` isolé, face antennes du radar (`3V3` sur `+`, `GND` sur `-`).
 4. Refaire les **2 tests express hors tension** : **aucun bip** entre `+` et `-`, puis **`~80 kΩ`** (entre `55` et `105 kΩ`) sur **`a49`** en calibre `200k Ω`.
 5. Rebrancher l'USB-C et confirmer **`~3.34 V`** sur le rail `+` et **`~1.69 V`** sur **`a49`** en calibre `20 V⎓`.
