@@ -33,6 +33,7 @@ app/android/local.properties
 *.gguf
 *.bin
 station/assets/cache/
+.cache_fatiman_v2/
 
 # Brouillons locaux
 .scratch/
@@ -46,12 +47,6 @@ data/sessions/
 # Artefacts Playwright MCP (captures, journaux)
 .playwright-mcp/
 
-.cache_fatiman_v2/
-.playwright-mcp/
-.wrangler/
-.claude/
-
-.cache_fatiman_v2/
-.playwright-mcp/
-.wrangler/
-.claude/
+# Paramètres et copies de travail locaux de Claude Code
+/.claude/settings.local.json
+/.claude/worktrees/
