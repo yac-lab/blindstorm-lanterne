@@ -32,7 +32,9 @@
 // Sonde : lit en entrée les lignes « MSG:<texte> » + LF du téléphone (trame FE 4D) et
 // recopie en sortie les trames FE 4E valides reçues du QG.
 // Les deux radios restent en réception continue hors émission (tour de parole LoRa).
-// Exception : env `probe_diag` (-DBS_DIAG_TEXT=1) = lignes texte de diagnostic, sans binaire.
+// Exception : env `probe_diag` (-DBS_DIAG_TEXT=1) = lignes texte de diagnostic, sans binaire ;
+// « DIAG:IMU=1 » + LF les remplace par une capture CSV de l'IMU à 100 Hz, « DIAG:IMU=0 »
+// l'arrête (voir diag_text.h et station/tools/capture_imu.py).
 // Balayage RF à la demande (voir core/rf_scan_frame.h) : la Sonde accepte aussi
 // « SCAN_RF[:FAST|:FULL] » sur l'USB et la trame FE 50 du QG ; elle écrit le bilan FE 4F
 // (16 o) sur l'USB et l'émet 2 fois en LoRa. La Passerelle traduit « SCAN_RF:FAST|FULL »
@@ -231,6 +233,11 @@ void feedMuteCommand(uint8_t byte, uint32_t now_ms) {
     }
     g_mute_last_byte_ms = now_ms;
     if (byte == static_cast<uint8_t>('\n')) {
+#if BS_DIAG_TEXT
+        if (!g_mute_overflow) {
+            g_diag.onCommand(g_mute_line, g_mute_len);
+        }
+#endif
         applyMuteLine();
         g_mute_len = 0U;
         g_mute_overflow = false;
@@ -647,7 +654,7 @@ void probeLoop(uint32_t now_ms) {
     if (g_imu.poll(now_ms, ax, ay, az)) {
         feedImu(ax, ay, az, now_ms);
 #if BS_DIAG_TEXT
-        g_diag.noteImu(ax, ay, az);
+        g_diag.noteImu(now_ms, ax, ay, az, g_imu.gyro(), g_engine.imuState(now_ms));
 #endif
     }
 
@@ -655,6 +662,9 @@ void probeLoop(uint32_t now_ms) {
     bool clipped = false;
     if (g_piezo.poll(micros(), peak, clipped)) {
         feedPiezo(peak, clipped, now_ms);
+#if BS_DIAG_TEXT
+        g_diag.notePiezo(peak, clipped);
+#endif
     }
 
     serviceCommands(now_ms);
@@ -794,6 +804,10 @@ void gatewayLoop(uint32_t now_ms) {
 } // namespace
 
 void setup() {
+#if BS_DIAG_TEXT
+    // Capture IMU (~4,4 ko/s) : ~230 ms de marge si le PC tarde à lire (256 octets : ~50 ms).
+    Serial.setTxBufferSize(1024U);
+#endif
     Serial.begin(115200);
     Serial.setTxTimeoutMs(0U); // ne jamais bloquer si aucun hôte USB n'est connecté
     bs::hal::boardInit();
