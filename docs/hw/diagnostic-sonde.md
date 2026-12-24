@@ -37,11 +37,10 @@ Un repos autour de `900` comptes accompagné de `CHOC!` répétés suggère un c
 
 ## Captures de référence et rejeu
 
-- [piezo_apres_lmc.csv](../../piezo_apres_lmc.csv) atteint un maximum strict de `182` comptes sur les 11 trames marquées `repos`.
-- La validation finale du moteur à `dcfb0a8`, `piezo_seuil_450_v5.csv`, contient 15 trames de repos. Moyenne `140,4`, maximum `158`, marge `450 / 158 ≈ ×2,85`. Le rejeu confirme un repos valide, `5/5` tapotements et `5/5` coups nets détectés, et `1/3` doubles frappes `CONFIRMED`.
+La [fiche de preuves piézo](../../data/piezo_bench/README.md) rassemble le montage et les résultats des trois captures. Le maximum est de `182` comptes au repos après ajout de l’ampli. Pour la validation finale du seuil `450`, le repos est de `140,4` comptes en moyenne et de `158` au maximum (marge `×2,85`).
 
-`--replay` recalcule le bilan à partir du CSV sans ouvrir de port série ni écrire dans la capture. Exemple si la capture v5 est disponible à la racine locale :
+`--replay` recalcule le bilan à partir du CSV sans ouvrir de port série ni écrire dans la capture. Depuis la racine du dépôt :
 
 ```powershell
-& .\station\.venv\Scripts\python.exe .\station\tools\check_probe.py --replay .\piezo_seuil_450_v5.csv
+& .\station\.venv\Scripts\python.exe -X utf8 .\station\tools\check_probe.py --replay .\data\piezo_bench\piezo_seuil_450_v5.csv
 ```

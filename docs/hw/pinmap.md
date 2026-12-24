@@ -19,7 +19,7 @@
 - **Seuil firmware `450` comptes** : crête au-dessus de la ligne de base à partir de laquelle le moteur peut compter un choc, sous réserve de ses règles de stabilité et de temporisation.
 - **Avertissement PC `ECRETE?` à `≥ 1750` comptes** : indice calculé par `check_probe.py` sur la crête transmise.
 - **Écrêtage ADC dans le firmware** : détecté sur les échantillons bruts proches des rails ADC. Le coup écrêté est exclu de la confirmation. La Trame d’alerte de `24` octets ne transmet pas ce verdict.
-- **Mesures au repos** : `182` comptes au maximum dans [piezo_apres_lmc.csv](../../piezo_apres_lmc.csv). Pour la validation finale `piezo_seuil_450_v5.csv`, moyenne `140,4`, maximum `158`, marge `450 / 158 ≈ ×2,85`. Voir le [diagnostic](diagnostic-sonde.md) pour le rejeu et ses limites.
+- **Mesures au repos** : `182` comptes au maximum après ajout de l’ampli. Pour la validation finale du seuil `450`, moyenne `140,4`, maximum `158`, marge `450 / 158 ≈ ×2,85`. Voir les [captures et le rejeu](../../data/piezo_bench/README.md).
 - **Limite IMU** : la Sonde doit être posée sur une surface stable (idéalement rigide). Tenue immobile en main, des contacts sur le boîtier peuvent déclencher une frappe.
 
 ---

@@ -12,7 +12,8 @@
 
 - [Assemblage de la Sonde](hw/assemblage.md) pour le montage actif, les repères de breadboard et le placement de l’antenne.
 - [Brochage et règles électriques](hw/pinmap.md) · [inventaire et fiches des composants](hw/inventory.md).
-- [Diagnostic cadencé](hw/diagnostic-sonde.md) pour vérifier la Sonde posée, interpréter le bilan et rejouer une capture. Les chiffres de référence et leurs limites sont consignés dans ce guide.
+- [Diagnostic cadencé](hw/diagnostic-sonde.md) pour vérifier la Sonde posée et interpréter le bilan.
+- [Captures de référence du piézo](../data/piezo_bench/README.md) pour retrouver les mesures au repos et rejouer la validation du seuil `450`.
 - [Protocole terrain](FIELD_TEST_PROTOCOL.md) pour collecter de nouvelles trames radar. [Repérage RF passif](hw/rf-passive-scan.md) pour le BLE périodique et le balayage à la demande.
 
 ## Preuves et décisions

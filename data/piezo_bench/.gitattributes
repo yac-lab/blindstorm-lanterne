@@ -1,0 +1,2 @@
+# Conserver les octets de la capture v5 pour reproduire son empreinte SHA-256.
+piezo_seuil_450_v5.csv -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol

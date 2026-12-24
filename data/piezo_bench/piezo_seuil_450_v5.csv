@@ -1,0 +1,513 @@
+t_s,phase,seq,type,piezo,flags,radar_state,dist_cm,ble,class,state,confidence,etape,geste,libelle,essai,fenetre,t_bip
+0.44,pause,1901,1,134,3,1,32,1,1,1,67,,,,,connexion,
+1.06,pause,1902,1,135,3,1,52,1,2,2,99,,,,,attente,
+1.68,pause,1903,1,122,3,1,52,1,1,2,67,,,,,attente,
+2.29,pause,1904,1,142,3,1,52,1,1,1,67,,,,,attente,
+2.69,pause,1905,1,143,3,1,52,1,2,2,99,,,,,attente,
+3.10,pause,1906,1,141,3,1,76,1,2,2,99,,,,,attente,
+3.71,pause,1907,1,141,3,1,82,1,1,1,67,,,,,attente,
+4.12,pause,1908,1,136,3,1,80,1,1,2,67,,,,,attente,
+4.93,pause,1909,1,132,3,1,65,1,1,2,67,,,,,attente,
+5.54,pause,1910,1,141,3,1,65,1,1,2,67,,,,,attente,
+5.94,pause,1911,1,127,3,1,65,1,2,2,99,,,,,attente,
+6.75,pause,1912,1,128,3,1,65,1,2,2,99,,,,,attente,
+7.36,pause,1913,1,146,3,1,65,1,2,1,99,,,,,attente,
+7.56,pause,1914,1,90,3,1,65,1,2,2,99,,,,,attente,
+7.97,pause,1915,1,127,3,1,65,1,2,2,99,,,,,attente,
+8.38,pause,1916,1,142,3,1,65,1,1,2,67,,,,,attente,
+8.99,pause,1917,1,130,3,1,65,1,2,2,99,,,,,attente,
+9.59,pause,1918,1,147,3,1,65,1,1,2,67,,,,,attente,
+10.00,pause,1919,1,113,3,1,65,1,2,1,99,,,,,attente,
+10.00,pause,1920,1,40,3,1,65,1,2,2,99,,,,,attente,
+10.62,pause,1921,1,140,3,1,65,1,1,1,67,,,,,attente,
+10.62,pause,1922,1,66,3,1,65,1,1,2,67,,,,,attente,
+11.03,pause,1923,1,138,3,1,65,1,2,2,99,,,,,attente,
+11.86,pause,1924,1,140,3,1,65,1,2,2,99,,,,,attente,
+12.47,pause,1925,1,148,3,1,65,1,2,1,99,,,,,attente,
+12.47,pause,1926,1,43,3,1,65,1,2,2,99,,,,,attente,
+13.08,pause,1927,1,154,3,1,65,1,2,2,99,,,,,attente,
+13.70,pause,1928,1,161,3,1,65,2,2,2,99,,,,,attente,
+14.32,pause,1929,1,143,3,1,65,2,2,2,99,,,,,attente,
+14.94,pause,1930,1,147,3,1,65,2,2,2,99,,,,,attente,
+15.56,pause,1931,1,133,3,1,65,2,2,2,99,,,,,attente,
+16.17,pause,1932,1,125,3,1,65,2,2,2,99,,,,,attente,
+16.81,pause,1933,1,141,3,1,65,2,2,1,99,,,,,attente,
+17.02,pause,1934,1,169,3,1,58,2,1,2,67,,,,,attente,
+18.04,pause,1935,1,131,3,1,63,2,2,1,99,,,,,attente,
+18.65,pause,1936,1,148,3,1,65,2,1,1,67,,,,,attente,
+18.85,pause,1937,1,56,3,1,57,2,1,2,67,,,,,decompte,
+19.26,pause,1938,1,159,3,1,43,2,1,2,67,,,,,decompte,
+19.87,pause,1939,1,1498,11,1,43,2,1,2,67,,,,,decompte,
+20.49,pause,1940,1,130,3,1,46,2,2,2,99,,,,,decompte,
+20.69,pause,1941,1,44,3,1,45,2,1,2,90,,,,,decompte,
+21.10,pause,1942,1,166,3,1,46,2,1,2,67,,,,,decompte,
+21.92,pause,1943,1,145,3,1,68,2,1,2,67,,,,,decompte,
+22.53,pause,1944,1,149,3,1,90,2,1,2,98,,,,,decompte,
+23.15,pause,1945,1,140,3,1,147,2,1,1,100,,,,,decompte,
+23.15,pause,1946,1,46,3,1,151,2,1,2,100,,,,,decompte,
+23.76,pause,1947,1,135,3,1,180,2,1,1,100,,,,,decompte,
+23.76,pause,1948,1,40,3,1,185,2,1,2,100,,,,,decompte,
+25.80,repos,1949,2,132,3,1,273,2,0,0,0,,,,,repos,
+27.83,repos,1950,2,135,3,1,273,2,0,0,0,,,,,repos,
+29.87,repos,1951,2,138,3,1,273,2,0,0,0,,,,,repos,
+31.89,repos,1952,2,127,3,1,273,2,0,0,0,,,,,repos,
+33.74,repos,1953,2,132,3,1,273,2,0,0,0,,,,,repos,
+35.78,repos,1954,2,146,3,1,281,2,0,0,0,,,,,repos,
+37.82,repos,1955,2,135,1,1,281,0,0,0,0,,,,,repos,
+39.85,repos,1956,2,136,1,1,281,0,0,0,0,,,,,repos,
+41.89,repos,1957,2,138,1,1,281,0,0,0,0,,,,,repos,
+43.93,repos,1958,2,148,1,1,281,0,0,0,0,,,,,repos,
+45.76,repos,1959,2,151,1,1,281,0,0,0,0,,,,,repos,
+47.80,repos,1960,2,158,1,1,281,0,0,0,0,,,,,repos,
+49.84,repos,1961,2,131,1,1,281,0,0,0,0,,,,,repos,
+51.89,repos,1962,2,158,1,1,281,0,0,0,0,,,,,repos,
+53.92,repos,1963,2,141,1,1,281,0,0,0,0,,,,,repos,
+55.84,pause,1964,2,153,1,1,277,0,0,0,0,,,,,decision,
+57.68,pause,1965,1,127,1,1,220,0,1,1,100,,,,,decision,
+58.29,pause,1966,1,146,1,1,209,0,1,1,100,,,,,decision,
+58.70,pause,1967,1,148,1,1,199,0,1,2,100,,,,,decision,
+59.51,pause,1968,1,155,1,1,157,0,1,1,100,,,,,decision,
+59.71,pause,1969,1,144,3,1,144,1,1,2,100,,,,,decision,
+60.32,pause,1970,1,114,3,1,116,1,1,2,100,,,,,decision,
+60.73,pause,1971,1,131,3,1,97,1,1,2,98,,,,,decision,
+61.34,pause,1972,1,145,3,1,95,1,1,2,98,,,,,decision,
+61.95,pause,1973,1,147,3,1,85,1,1,1,98,,,,,decision,
+62.15,pause,1974,1,85,3,1,77,1,1,2,67,,,,,decision,
+62.76,pause,1975,1,143,3,1,79,1,2,1,99,,,,,decision,
+62.76,pause,1976,1,137,3,1,79,1,2,2,99,,,,,decision,
+63.17,pause,1977,1,121,3,1,79,1,1,2,67,,,,,decision,
+63.58,pause,1978,1,146,3,1,79,1,2,2,99,,,,,decision,
+64.19,pause,1979,1,143,3,1,78,1,1,2,67,,,,,decision,
+64.60,pause,1980,1,130,3,1,78,1,1,1,67,,,,,decision,
+65.01,pause,1981,1,145,3,1,62,1,2,2,99,,,,,decision,
+65.41,pause,1982,1,139,3,1,66,1,1,2,67,,,,,decision,
+65.82,pause,1983,1,132,3,1,73,1,2,1,99,,,,,decision,
+66.43,pause,1984,1,159,3,1,73,1,1,1,67,,,,,decision,
+66.64,pause,1985,1,36,3,1,73,1,1,2,67,,,,,decision,
+67.05,pause,1986,1,138,3,1,82,1,1,2,67,,,,,decision,
+67.66,pause,1987,1,141,3,1,85,1,2,1,99,,,,,decision,
+67.86,pause,1988,1,142,3,1,91,1,1,2,100,,,,,decision,
+68.47,pause,1989,1,109,3,1,91,1,1,2,98,,,,,decision,
+68.88,pause,1990,1,134,3,1,91,1,1,2,98,,,,,decision,
+69.49,pause,1991,1,147,3,1,91,1,1,2,100,,,,,decision,
+70.10,pause,1992,1,174,3,1,91,1,1,2,98,,,,,decision,
+70.72,pause,1993,1,149,3,1,91,1,1,2,100,,,,,decision,
+71.53,pause,1994,1,141,3,1,91,1,1,2,100,,,,,decision,
+72.14,pause,1995,1,137,3,1,91,2,1,2,100,,,,,decision,
+72.75,pause,1996,1,152,3,1,91,2,1,2,98,,,,,decision,
+73.37,pause,1997,1,163,3,1,86,2,1,2,98,,,,,decision,
+74.01,pause,1998,1,135,3,1,83,2,1,2,67,,,,,decision,
+74.63,pause,1999,1,140,3,1,74,2,1,1,67,,,,,decision,
+74.63,pause,2000,1,68,3,1,64,2,1,2,67,,,,,decision,
+75.25,pause,2001,1,136,3,1,55,2,1,2,67,,,,,decision,
+75.87,pause,2002,1,136,3,1,56,2,1,2,67,,,,,decision,
+76.48,pause,2003,1,141,3,1,39,2,2,1,99,,,,,decision,
+77.10,pause,2004,1,141,3,1,39,2,1,1,67,,,,,decision,
+77.30,pause,2005,1,144,3,1,39,2,1,2,67,,,,,decision,
+77.72,pause,2006,1,133,3,1,39,2,2,2,99,,,,,decision,
+77.92,pause,2007,1,145,3,1,39,2,1,2,67,,,,,decision,
+78.33,pause,2008,1,130,3,1,39,2,2,2,99,,,,,decision,
+78.94,pause,2009,1,148,3,1,39,2,1,1,67,,,,,decision,
+78.94,pause,2010,1,68,3,1,39,2,1,2,67,,,,,decision,
+79.35,pause,2011,1,150,3,1,39,2,2,2,99,,,,,decision,
+79.76,pause,2012,1,156,3,1,39,2,1,2,67,,,,,decision,
+80.17,pause,2013,1,125,3,1,39,2,1,1,67,,,,,decision,
+80.78,test,2014,1,153,3,1,39,2,1,2,67,1,tap,Tapotement léger 1/5,1,prep,
+81.39,test,2015,1,140,3,1,39,2,1,2,67,1,tap,Tapotement léger 1/5,1,prep,
+82.20,test,2016,1,134,3,1,39,2,2,1,99,1,tap,Tapotement léger 1/5,1,prep,
+82.20,test,2017,1,143,3,1,39,2,2,2,99,1,tap,Tapotement léger 1/5,1,prep,
+82.81,test,2018,1,141,3,1,7,2,2,2,99,1,tap,Tapotement léger 1/5,1,prep,
+83.42,test,2019,1,137,3,1,7,2,2,2,99,1,tap,Tapotement léger 1/5,1,prep,
+84.03,test,2020,1,138,3,1,7,2,2,2,99,1,tap,Tapotement léger 1/5,1,prep,
+84.64,test,2021,1,148,3,1,7,2,2,2,99,1,tap,Tapotement léger 1/5,1,prep,
+85.25,test,2022,1,170,3,1,7,2,2,2,99,1,tap,Tapotement léger 1/5,1,prep,
+85.86,test,2023,1,139,3,1,7,2,2,2,99,1,tap,Tapotement léger 1/5,1,prep,
+86.27,test,2024,1,163,3,1,7,2,1,2,67,1,tap,Tapotement léger 1/5,1,prep,
+86.68,test,2025,1,143,3,1,7,2,2,2,99,1,tap,Tapotement léger 1/5,1,prep,
+87.09,test,2026,1,144,3,1,7,2,2,2,99,1,tap,Tapotement léger 1/5,1,prep,
+87.29,test,2027,1,140,3,1,14,2,1,2,67,1,tap,Tapotement léger 1/5,1,prep,
+87.90,test,2028,1,117,3,1,21,2,1,2,67,1,tap,Tapotement léger 1/5,1,prep,
+88.31,test,2029,1,140,3,1,20,2,1,2,67,1,tap,Tapotement léger 1/5,1,prep,
+88.92,test,2030,1,146,3,1,20,2,1,1,67,1,tap,Tapotement léger 1/5,1,prep,
+89.53,test,2031,1,152,3,1,20,2,2,1,99,1,tap,Tapotement léger 1/5,1,prep,
+89.74,test,2032,1,63,3,1,20,2,2,2,99,1,tap,Tapotement léger 1/5,1,prep,
+90.35,test,2033,1,837,11,1,18,2,2,1,99,1,tap,Tapotement léger 1/5,1,prep,
+90.35,test,2034,1,1434,3,1,18,2,1,2,90,1,tap,Tapotement léger 1/5,1,prep,
+90.76,test,2035,1,424,3,1,17,2,2,2,99,1,tap,Tapotement léger 1/5,1,action,90.35
+90.96,test,2036,1,112,3,1,13,2,1,2,90,1,tap,Tapotement léger 1/5,1,action,90.35
+91.16,test,2037,1,136,3,1,13,2,2,2,99,1,tap,Tapotement léger 1/5,1,action,90.35
+91.16,test,2038,1,121,3,1,13,2,1,2,90,1,tap,Tapotement léger 1/5,1,action,90.35
+91.57,test,2039,1,107,3,1,13,2,2,2,99,1,tap,Tapotement léger 1/5,1,action,90.35
+91.77,test,2040,1,155,3,1,13,2,1,2,90,1,tap,Tapotement léger 1/5,1,action,90.35
+91.77,test,2041,1,131,3,1,13,2,2,2,99,1,tap,Tapotement léger 1/5,1,action,90.35
+92.38,test,2042,1,1129,11,1,13,2,1,2,90,1,tap,Tapotement léger 1/5,1,action,90.35
+92.38,test,2043,1,0,3,1,13,2,3,2,90,1,tap,Tapotement léger 1/5,1,action,90.35
+93.41,test,2044,1,2197,11,1,9,2,1,1,67,1,tap,Tapotement léger 1/5,1,action,90.35
+94.02,test,2045,1,128,3,1,25,2,1,1,67,1,tap,Tapotement léger 1/5,1,action,90.35
+94.02,test,2046,1,44,3,1,25,2,1,2,67,1,tap,Tapotement léger 1/5,1,action,90.35
+94.92,test,2047,1,140,3,1,25,2,1,2,67,1,tap,Tapotement léger 1/5,1,grace,90.35
+95.33,test,2048,1,152,3,1,25,2,1,1,67,1,tap,Tapotement léger 1/5,1,grace,90.35
+95.53,test,2049,1,163,3,1,25,1,2,2,99,1,tap,Tapotement léger 1/5,1,grace,90.35
+95.94,test,2050,1,141,3,1,25,1,2,2,99,2,tap,Tapotement léger 2/5,1,prep,
+96.55,test,2051,1,141,3,1,25,1,1,1,67,2,tap,Tapotement léger 2/5,1,prep,
+96.75,test,2052,1,154,3,1,25,1,1,2,67,2,tap,Tapotement léger 2/5,1,prep,
+97.77,test,2053,1,137,3,1,32,1,2,1,99,2,tap,Tapotement léger 2/5,1,prep,
+98.39,test,2054,1,148,3,1,33,1,2,1,99,2,tap,Tapotement léger 2/5,1,prep,
+99.00,test,2055,1,166,3,1,33,1,1,1,67,2,tap,Tapotement léger 2/5,1,prep,
+99.00,test,2056,1,41,3,1,33,1,1,2,67,2,tap,Tapotement léger 2/5,1,prep,
+99.62,test,2057,1,156,3,1,33,1,2,1,99,2,tap,Tapotement léger 2/5,1,prep,
+100.02,test,2058,1,143,3,1,33,1,2,2,99,2,tap,Tapotement léger 2/5,1,prep,
+101.04,test,2059,1,156,3,1,27,1,1,1,67,2,tap,Tapotement léger 2/5,1,action,100.64
+101.04,test,2060,1,137,3,1,27,1,1,2,67,2,tap,Tapotement léger 2/5,1,action,100.64
+101.44,test,2061,1,141,3,1,27,1,2,2,99,2,tap,Tapotement léger 2/5,1,action,100.64
+102.26,test,2062,1,1731,11,1,27,1,3,2,90,2,tap,Tapotement léger 2/5,1,action,100.64
+102.87,test,2063,1,1879,11,1,21,1,3,2,90,2,tap,Tapotement léger 2/5,1,action,100.64
+103.48,test,2064,1,139,3,1,33,1,3,2,90,2,tap,Tapotement léger 2/5,1,action,100.64
+104.10,test,2065,1,135,3,1,33,1,3,2,90,2,tap,Tapotement léger 2/5,1,action,100.64
+104.70,test,2066,1,143,3,1,33,1,3,2,90,2,tap,Tapotement léger 2/5,1,action,100.64
+105.21,test,2067,1,60,3,1,33,1,2,2,99,2,tap,Tapotement léger 2/5,1,grace,100.64
+105.41,test,2068,1,145,3,1,33,1,2,2,99,2,tap,Tapotement léger 2/5,1,grace,100.64
+106.02,test,2069,1,153,3,1,33,1,2,2,99,3,tap,Tapotement léger 3/5,1,prep,
+106.22,test,2070,1,136,3,1,33,1,1,2,67,3,tap,Tapotement léger 3/5,1,prep,
+106.43,test,2071,1,117,3,1,12,1,2,2,99,3,tap,Tapotement léger 3/5,1,prep,
+107.04,test,2072,1,137,3,1,34,1,1,2,67,3,tap,Tapotement léger 3/5,1,prep,
+107.86,test,2073,1,145,3,1,19,2,1,2,67,3,tap,Tapotement léger 3/5,1,prep,
+108.47,test,2074,1,231,3,1,19,2,2,1,99,3,tap,Tapotement léger 3/5,1,prep,
+108.47,test,2075,1,34,3,1,19,2,2,2,99,3,tap,Tapotement léger 3/5,1,prep,
+109.08,test,2076,1,185,3,1,19,2,1,1,67,3,tap,Tapotement léger 3/5,1,prep,
+109.29,test,2077,1,149,3,1,19,2,1,2,67,3,tap,Tapotement léger 3/5,1,prep,
+109.69,test,2078,1,128,3,1,17,2,2,1,99,3,tap,Tapotement léger 3/5,1,prep,
+109.90,test,2079,1,170,3,1,17,2,1,2,67,3,tap,Tapotement léger 3/5,1,prep,
+110.30,test,2080,1,117,3,1,17,2,2,2,99,3,tap,Tapotement léger 3/5,1,prep,
+110.91,test,2081,1,141,3,1,17,2,2,2,99,3,tap,Tapotement léger 3/5,1,prep,
+111.53,test,2082,1,170,3,1,17,2,2,1,99,3,tap,Tapotement léger 3/5,1,action,110.91
+112.14,test,2083,1,154,3,1,17,2,2,1,99,3,tap,Tapotement léger 3/5,1,action,110.91
+112.34,test,2084,1,184,3,1,17,2,2,2,99,3,tap,Tapotement léger 3/5,1,action,110.91
+112.95,test,2085,1,142,3,1,17,2,2,1,99,3,tap,Tapotement léger 3/5,1,action,110.91
+112.95,test,2086,1,48,3,1,17,2,2,2,99,3,tap,Tapotement léger 3/5,1,action,110.91
+113.16,test,2087,1,1056,11,1,17,2,1,2,90,3,tap,Tapotement léger 3/5,1,action,110.91
+113.36,test,2088,1,455,11,1,17,2,2,2,99,3,tap,Tapotement léger 3/5,1,action,110.91
+113.36,test,2089,1,0,3,1,17,2,3,2,90,3,tap,Tapotement léger 3/5,1,action,110.91
+114.17,test,2090,1,140,3,1,12,2,3,2,90,3,tap,Tapotement léger 3/5,1,action,110.91
+114.78,test,2091,1,139,3,1,12,2,3,2,90,3,tap,Tapotement léger 3/5,1,action,110.91
+115.48,test,2092,1,146,3,1,12,2,3,2,90,3,tap,Tapotement léger 3/5,1,grace,110.91
+115.89,test,2093,1,149,3,1,12,2,3,2,90,3,tap,Tapotement léger 3/5,1,grace,110.91
+116.30,test,2094,1,149,3,1,12,2,2,2,99,4,tap,Tapotement léger 4/5,1,prep,
+117.11,test,2095,1,141,3,1,12,2,2,2,99,4,tap,Tapotement léger 4/5,1,prep,
+117.93,test,2096,1,150,3,1,12,2,2,2,99,4,tap,Tapotement léger 4/5,1,prep,
+118.54,test,2097,1,150,3,1,12,2,2,1,99,4,tap,Tapotement léger 4/5,1,prep,
+118.75,test,2098,1,141,3,1,58,2,1,2,67,4,tap,Tapotement léger 4/5,1,prep,
+119.15,test,2099,1,105,3,1,61,2,1,2,67,4,tap,Tapotement léger 4/5,1,prep,
+119.76,test,2100,1,144,3,1,61,2,1,2,67,4,tap,Tapotement léger 4/5,1,prep,
+120.37,test,2101,1,139,3,1,61,2,1,1,67,4,tap,Tapotement léger 4/5,1,prep,
+120.98,test,2102,1,127,3,1,60,2,1,2,67,4,tap,Tapotement léger 4/5,1,prep,
+121.59,test,2103,1,125,3,1,60,2,1,2,67,4,tap,Tapotement léger 4/5,1,action,121.18
+122.21,test,2104,1,141,3,1,60,2,1,1,67,4,tap,Tapotement léger 4/5,1,action,121.18
+122.81,test,2105,1,124,3,1,56,2,1,1,67,4,tap,Tapotement léger 4/5,1,action,121.18
+123.02,test,2106,1,52,3,1,56,2,1,2,67,4,tap,Tapotement léger 4/5,1,action,121.18
+123.43,test,2107,1,142,3,1,37,2,1,1,67,4,tap,Tapotement léger 4/5,1,action,121.18
+123.63,test,2108,1,52,3,1,37,2,1,2,67,4,tap,Tapotement léger 4/5,1,action,121.18
+124.46,test,2109,1,992,11,1,14,2,2,1,99,4,tap,Tapotement léger 4/5,1,action,121.18
+124.67,test,2110,1,132,3,1,14,2,2,2,99,4,tap,Tapotement léger 4/5,1,action,121.18
+125.07,test,2111,1,108,3,1,14,2,1,2,67,4,tap,Tapotement léger 4/5,1,action,121.18
+125.78,test,2112,1,131,3,1,14,2,1,2,67,4,tap,Tapotement léger 4/5,1,grace,121.18
+126.19,test,2113,1,148,3,1,14,2,1,1,67,4,tap,Tapotement léger 4/5,1,grace,121.18
+126.39,test,2114,1,42,3,1,14,2,1,2,67,4,tap,Tapotement léger 4/5,1,grace,121.18
+127.00,test,2115,1,139,3,1,15,2,1,1,67,5,tap,Tapotement léger 5/5,1,prep,
+127.41,test,2116,1,141,3,1,15,2,2,2,99,5,tap,Tapotement léger 5/5,1,prep,
+127.82,test,2117,1,134,3,1,15,2,1,2,67,5,tap,Tapotement léger 5/5,1,prep,
+128.63,test,2118,1,135,3,1,16,2,2,2,99,5,tap,Tapotement léger 5/5,1,prep,
+129.44,test,2119,1,127,3,1,16,2,1,1,67,5,tap,Tapotement léger 5/5,1,prep,
+129.85,test,2120,1,129,3,1,16,2,2,2,99,5,tap,Tapotement léger 5/5,1,prep,
+130.66,test,2121,1,142,3,1,16,2,2,1,99,5,tap,Tapotement léger 5/5,1,prep,
+131.28,test,2122,1,140,3,1,21,2,1,1,67,5,tap,Tapotement léger 5/5,1,prep,
+131.88,test,2123,1,135,3,1,18,2,1,2,67,5,tap,Tapotement léger 5/5,1,action,131.48
+132.09,test,2124,1,121,3,1,19,2,2,2,99,5,tap,Tapotement léger 5/5,1,action,131.48
+132.49,test,2125,1,126,3,1,21,2,1,1,67,5,tap,Tapotement léger 5/5,1,action,131.48
+132.90,test,2126,1,135,3,1,24,2,1,2,67,5,tap,Tapotement léger 5/5,1,action,131.48
+134.33,test,2127,1,221,3,1,10,2,1,1,67,5,tap,Tapotement léger 5/5,1,action,131.48
+134.54,test,2128,1,126,3,1,10,2,1,2,67,5,tap,Tapotement léger 5/5,1,action,131.48
+135.36,test,2129,1,174,3,1,8,2,1,1,67,5,tap,Tapotement léger 5/5,1,action,131.48
+135.36,test,2130,1,48,3,1,7,2,1,2,67,5,tap,Tapotement léger 5/5,1,action,131.48
+136.06,test,2131,1,454,11,1,7,2,2,2,99,5,tap,Tapotement léger 5/5,1,grace,131.48
+136.06,test,2132,1,69,3,1,13,2,1,2,90,5,tap,Tapotement léger 5/5,1,grace,131.48
+136.27,test,2133,1,133,3,1,18,2,2,2,99,5,tap,Tapotement léger 5/5,1,grace,131.48
+136.27,test,2134,1,118,3,1,18,2,1,2,90,5,tap,Tapotement léger 5/5,1,grace,131.48
+137.29,test,2135,1,151,3,1,21,2,1,2,67,6,knock,Coup net 1/5,1,prep,
+137.49,test,2136,1,140,3,1,21,2,2,2,99,6,knock,Coup net 1/5,1,prep,
+138.10,test,2137,1,128,3,1,21,2,1,2,90,6,knock,Coup net 1/5,1,prep,
+138.31,test,2138,1,122,3,1,21,2,2,2,99,6,knock,Coup net 1/5,1,prep,
+138.31,test,2139,1,119,3,1,21,2,1,2,90,6,knock,Coup net 1/5,1,prep,
+139.12,test,2140,1,193,3,1,21,2,1,1,67,6,knock,Coup net 1/5,1,prep,
+139.33,test,2141,1,151,3,1,21,2,2,2,99,6,knock,Coup net 1/5,1,prep,
+140.35,test,2142,1,126,3,1,25,2,1,2,67,6,knock,Coup net 1/5,1,prep,
+140.75,test,2143,1,165,3,1,26,2,2,2,99,6,knock,Coup net 1/5,1,prep,
+141.57,test,2144,1,156,3,1,23,2,1,1,67,6,knock,Coup net 1/5,1,prep,
+141.77,test,2145,1,43,3,1,23,2,1,2,67,6,knock,Coup net 1/5,1,prep,
+142.18,test,2146,1,130,3,1,34,2,1,1,67,6,knock,Coup net 1/5,1,prep,
+142.18,test,2147,1,0,3,1,34,2,1,2,67,6,knock,Coup net 1/5,1,prep,
+142.97,test,2148,1,133,3,1,39,2,1,2,67,6,knock,Coup net 1/5,1,prep,
+143.59,test,2149,1,137,3,1,41,2,1,2,67,6,knock,Coup net 1/5,1,prep,
+144.20,test,2150,1,138,3,1,57,2,1,2,67,6,knock,Coup net 1/5,1,prep,
+144.61,test,2151,1,152,3,1,56,2,2,2,99,6,knock,Coup net 1/5,1,prep,
+145.43,test,2152,1,149,3,1,34,2,2,2,99,6,knock,Coup net 1/5,1,prep,
+145.84,test,2153,1,147,3,1,30,2,1,2,67,6,knock,Coup net 1/5,1,prep,
+146.66,test,2154,1,153,3,1,36,2,1,2,67,6,knock,Coup net 1/5,1,prep,
+147.27,test,2155,1,141,3,1,36,2,1,2,67,6,knock,Coup net 1/5,1,action,146.86
+147.89,test,2156,1,138,3,1,27,2,1,2,67,6,knock,Coup net 1/5,1,action,146.86
+148.50,test,2157,1,129,3,1,22,2,1,1,67,6,knock,Coup net 1/5,1,action,146.86
+148.71,test,2158,1,68,3,1,22,2,1,2,67,6,knock,Coup net 1/5,1,action,146.86
+149.12,test,2159,1,1544,11,1,19,2,1,2,67,6,knock,Coup net 1/5,1,action,146.86
+149.73,test,2160,1,139,3,1,21,2,1,1,67,6,knock,Coup net 1/5,1,action,146.86
+150.34,test,2161,1,151,3,1,28,2,2,1,99,6,knock,Coup net 1/5,1,action,146.86
+150.75,test,2162,1,144,3,1,28,2,2,2,99,6,knock,Coup net 1/5,1,action,146.86
+151.45,test,2163,1,112,3,1,32,2,1,2,67,6,knock,Coup net 1/5,1,grace,146.86
+151.66,test,2164,1,150,3,1,34,2,2,2,99,6,knock,Coup net 1/5,1,grace,146.86
+152.27,test,2165,1,179,3,1,34,2,2,1,99,7,knock,Coup net 2/5,1,prep,
+152.47,test,2166,1,65,3,1,34,2,2,2,99,7,knock,Coup net 2/5,1,prep,
+152.88,test,2167,1,147,3,1,40,2,2,1,99,7,knock,Coup net 2/5,1,prep,
+153.09,test,2168,1,51,3,1,43,2,2,2,99,7,knock,Coup net 2/5,1,prep,
+153.50,test,2169,1,132,3,1,51,2,1,1,67,7,knock,Coup net 2/5,1,prep,
+153.90,test,2170,1,138,3,1,49,2,2,2,99,7,knock,Coup net 2/5,1,prep,
+154.52,test,2171,1,136,3,1,59,2,1,2,67,7,knock,Coup net 2/5,1,prep,
+155.54,test,2172,1,133,3,1,58,1,1,2,67,7,knock,Coup net 2/5,1,prep,
+156.15,test,2173,1,146,3,1,58,1,2,1,99,7,knock,Coup net 2/5,1,prep,
+156.35,test,2174,1,148,3,1,53,1,1,2,67,7,knock,Coup net 2/5,1,prep,
+157.57,test,2175,1,137,3,1,53,1,1,1,67,7,knock,Coup net 2/5,1,action,157.17
+157.57,test,2176,1,138,3,1,53,1,2,2,99,7,knock,Coup net 2/5,1,action,157.17
+158.18,test,2177,1,127,3,1,51,1,1,2,67,7,knock,Coup net 2/5,1,action,157.17
+158.59,test,2178,1,186,3,1,57,1,1,2,67,7,knock,Coup net 2/5,1,action,157.17
+159.20,test,2179,1,142,3,1,36,1,1,2,67,7,knock,Coup net 2/5,1,action,157.17
+159.82,test,2180,1,138,3,1,15,1,2,1,99,7,knock,Coup net 2/5,1,action,157.17
+160.63,test,2181,1,1298,11,1,11,1,2,1,99,7,knock,Coup net 2/5,1,action,157.17
+161.24,test,2182,1,157,3,1,18,1,2,1,99,7,knock,Coup net 2/5,1,action,157.17
+161.76,test,2183,1,142,3,1,18,1,1,2,67,7,knock,Coup net 2/5,1,grace,157.17
+161.97,test,2184,1,105,3,1,18,1,1,2,67,7,knock,Coup net 2/5,1,grace,157.17
+162.37,test,2185,1,148,3,1,18,1,1,1,67,7,knock,Coup net 2/5,1,grace,157.17
+162.79,test,2186,1,129,3,1,18,1,1,2,67,8,knock,Coup net 3/5,1,prep,
+163.60,test,2187,1,136,3,1,18,1,1,2,67,8,knock,Coup net 3/5,1,prep,
+164.01,test,2188,1,140,3,1,18,1,2,2,99,8,knock,Coup net 3/5,1,prep,
+164.83,test,2189,1,195,3,1,18,1,2,2,99,8,knock,Coup net 3/5,1,prep,
+165.64,test,2190,1,140,3,1,18,1,1,1,67,8,knock,Coup net 3/5,1,prep,
+165.64,test,2191,1,45,3,1,8,1,1,2,67,8,knock,Coup net 3/5,1,prep,
+166.06,test,2192,1,133,3,1,4,1,2,2,99,8,knock,Coup net 3/5,1,prep,
+166.88,test,2193,1,135,3,1,4,1,2,1,99,8,knock,Coup net 3/5,1,prep,
+167.08,test,2194,1,154,3,1,4,2,2,2,99,8,knock,Coup net 3/5,1,prep,
+167.49,test,2195,1,121,3,1,5,2,2,2,99,8,knock,Coup net 3/5,1,prep,
+168.10,test,2196,1,184,3,1,5,2,2,1,99,8,knock,Coup net 3/5,1,action,167.49
+168.10,test,2197,1,76,3,1,5,2,2,2,99,8,knock,Coup net 3/5,1,action,167.49
+168.71,test,2198,1,141,3,1,5,2,1,1,67,8,knock,Coup net 3/5,1,action,167.49
+168.71,test,2199,1,0,3,1,5,2,1,2,67,8,knock,Coup net 3/5,1,action,167.49
+169.32,test,2200,1,132,3,1,13,2,2,1,99,8,knock,Coup net 3/5,1,action,167.49
+169.72,test,2201,1,133,3,1,14,2,1,2,67,8,knock,Coup net 3/5,1,action,167.49
+170.54,test,2202,1,1432,11,1,24,2,1,2,67,8,knock,Coup net 3/5,1,action,167.49
+171.15,test,2203,1,138,3,1,31,2,1,2,67,8,knock,Coup net 3/5,1,action,167.49
+172.06,test,2204,1,149,3,1,17,2,1,2,67,8,knock,Coup net 3/5,1,grace,167.49
+172.06,test,2205,1,37,3,1,17,2,2,2,99,8,knock,Coup net 3/5,1,grace,167.49
+172.06,test,2206,1,149,3,1,17,2,1,2,90,8,knock,Coup net 3/5,1,grace,167.49
+172.47,test,2207,1,135,3,1,17,2,2,2,99,8,knock,Coup net 3/5,1,grace,167.49
+172.47,test,2208,1,66,3,1,17,2,1,2,90,8,knock,Coup net 3/5,1,grace,167.49
+173.08,test,2209,1,145,3,1,17,2,2,2,99,9,knock,Coup net 4/5,1,prep,
+173.70,test,2210,1,134,3,1,17,2,2,1,99,9,knock,Coup net 4/5,1,prep,
+173.90,test,2211,1,133,3,1,17,2,2,2,99,9,knock,Coup net 4/5,1,prep,
+174.31,test,2212,1,139,3,1,17,2,2,1,99,9,knock,Coup net 4/5,1,prep,
+174.72,test,2213,1,125,3,1,17,2,2,2,99,9,knock,Coup net 4/5,1,prep,
+175.33,test,2214,1,136,3,1,17,2,1,2,67,9,knock,Coup net 4/5,1,prep,
+175.94,test,2215,1,132,3,1,17,2,2,2,99,9,knock,Coup net 4/5,1,prep,
+176.76,test,2216,1,135,3,1,17,2,2,2,99,9,knock,Coup net 4/5,1,prep,
+177.37,test,2217,1,140,3,1,15,2,1,1,67,9,knock,Coup net 4/5,1,prep,
+177.57,test,2218,1,135,3,1,15,2,1,2,67,9,knock,Coup net 4/5,1,prep,
+178.18,test,2219,1,134,3,1,14,2,1,2,67,9,knock,Coup net 4/5,1,action,177.77
+178.79,test,2220,1,141,3,1,11,2,2,1,99,9,knock,Coup net 4/5,1,action,177.77
+179.20,test,2221,1,1524,11,1,9,2,1,2,67,9,knock,Coup net 4/5,1,action,177.77
+180.01,test,2222,1,143,3,1,23,2,1,1,67,9,knock,Coup net 4/5,1,action,177.77
+180.01,test,2223,1,66,3,1,27,2,1,2,67,9,knock,Coup net 4/5,1,action,177.77
+180.62,test,2224,1,146,3,1,29,2,2,1,99,9,knock,Coup net 4/5,1,action,177.77
+180.83,test,2225,1,145,3,1,30,2,1,2,67,9,knock,Coup net 4/5,1,action,177.77
+181.23,test,2226,1,112,3,1,30,2,1,1,67,9,knock,Coup net 4/5,1,action,177.77
+181.44,test,2227,1,131,3,1,30,2,1,2,67,9,knock,Coup net 4/5,1,action,177.77
+182.34,test,2228,1,127,3,1,30,2,2,1,99,9,knock,Coup net 4/5,1,grace,177.77
+182.55,test,2229,1,149,3,1,29,2,2,1,99,9,knock,Coup net 4/5,1,grace,177.77
+182.75,test,2230,1,149,3,1,29,2,1,2,67,9,knock,Coup net 4/5,1,grace,177.77
+183.16,test,2231,1,124,3,1,29,2,2,2,99,10,knock,Coup net 5/5,1,prep,
+183.77,test,2232,1,133,3,1,29,2,1,1,67,10,knock,Coup net 5/5,1,prep,
+184.17,test,2233,1,135,3,1,16,2,1,2,67,10,knock,Coup net 5/5,1,prep,
+184.99,test,2234,1,131,3,1,16,2,1,1,67,10,knock,Coup net 5/5,1,prep,
+184.99,test,2235,1,41,3,1,16,2,1,2,67,10,knock,Coup net 5/5,1,prep,
+185.61,test,2236,1,139,3,1,13,2,1,1,67,10,knock,Coup net 5/5,1,prep,
+185.81,test,2237,1,139,3,1,13,2,2,2,99,10,knock,Coup net 5/5,1,prep,
+186.82,test,2238,1,133,3,1,13,2,2,1,99,10,knock,Coup net 5/5,1,prep,
+187.43,test,2239,1,127,3,1,13,2,1,1,67,10,knock,Coup net 5/5,1,prep,
+187.84,test,2240,1,136,3,1,13,2,2,2,99,10,knock,Coup net 5/5,1,prep,
+188.66,test,2241,1,138,3,1,13,2,1,1,67,10,knock,Coup net 5/5,1,action,188.05
+188.86,test,2242,1,69,3,1,13,2,1,2,67,10,knock,Coup net 5/5,1,action,188.05
+189.27,test,2243,1,130,3,1,13,2,2,1,99,10,knock,Coup net 5/5,1,action,188.05
+189.68,test,2244,1,146,3,1,14,2,1,2,67,10,knock,Coup net 5/5,1,action,188.05
+190.09,test,2245,1,125,3,1,15,2,1,2,67,10,knock,Coup net 5/5,1,action,188.05
+190.70,test,2246,1,137,3,1,15,2,2,1,99,10,knock,Coup net 5/5,1,action,188.05
+190.90,test,2247,1,145,3,1,14,2,1,2,67,10,knock,Coup net 5/5,1,action,188.05
+191.31,test,2248,1,1081,11,1,12,2,1,1,67,10,knock,Coup net 5/5,1,action,188.05
+191.92,test,2249,1,142,3,1,16,2,1,1,67,10,knock,Coup net 5/5,1,action,188.05
+192.63,test,2250,1,151,3,1,16,2,1,2,67,10,knock,Coup net 5/5,1,grace,188.05
+193.23,test,2251,1,145,3,1,16,2,1,1,67,10,knock,Coup net 5/5,1,grace,188.05
+193.64,test,2252,1,147,3,1,16,2,1,2,67,11,double,Double frappe 1/3,1,prep,
+194.05,test,2253,1,142,3,1,16,2,2,2,99,11,double,Double frappe 1/3,1,prep,
+194.46,test,2254,1,116,3,1,16,2,2,2,99,11,double,Double frappe 1/3,1,prep,
+195.07,test,2255,1,148,3,1,16,2,2,2,99,11,double,Double frappe 1/3,1,prep,
+195.69,test,2256,1,133,3,1,16,2,2,2,99,11,double,Double frappe 1/3,1,prep,
+196.29,test,2257,1,136,3,1,16,2,2,2,99,11,double,Double frappe 1/3,1,prep,
+196.90,test,2258,1,140,3,1,16,2,2,2,99,11,double,Double frappe 1/3,1,prep,
+197.52,test,2259,1,129,3,1,14,2,1,2,67,11,double,Double frappe 1/3,1,prep,
+198.13,test,2260,1,140,3,1,18,2,2,1,99,11,double,Double frappe 1/3,1,prep,
+198.54,test,2261,1,144,3,1,14,2,1,2,67,11,double,Double frappe 1/3,1,prep,
+199.35,test,2262,1,137,3,1,14,2,2,2,99,11,double,Double frappe 1/3,1,prep,
+199.76,test,2263,1,137,3,1,14,2,1,2,67,11,double,Double frappe 1/3,1,prep,
+200.57,test,2264,1,143,3,1,13,2,1,2,67,11,double,Double frappe 1/3,1,prep,
+201.18,test,2265,1,142,3,1,13,2,2,2,99,11,double,Double frappe 1/3,1,prep,
+202.00,test,2266,1,148,3,1,13,2,2,1,99,11,double,Double frappe 1/3,1,prep,
+202.20,test,2267,1,147,3,1,13,2,2,2,99,11,double,Double frappe 1/3,1,prep,
+203.10,test,2268,1,156,3,1,13,2,1,1,67,11,double,Double frappe 1/3,1,prep,
+203.31,test,2269,1,66,3,1,12,2,1,2,67,11,double,Double frappe 1/3,1,prep,
+203.73,test,2270,1,144,3,1,8,2,1,2,67,11,double,Double frappe 1/3,1,action,203.31
+204.34,test,2271,1,149,3,1,14,2,2,1,99,11,double,Double frappe 1/3,1,action,203.31
+204.76,test,2272,1,132,3,1,15,2,1,2,67,11,double,Double frappe 1/3,1,action,203.31
+205.78,test,2273,1,1302,11,1,14,2,1,2,67,11,double,Double frappe 1/3,1,action,203.31
+205.98,test,2274,1,120,3,1,15,2,2,2,99,11,double,Double frappe 1/3,1,action,203.31
+206.19,test,2275,1,113,3,1,8,2,1,2,90,11,double,Double frappe 1/3,1,action,203.31
+207.20,test,2276,1,1285,11,1,18,2,1,1,67,11,double,Double frappe 1/3,1,action,203.31
+207.41,test,2277,1,138,3,1,18,2,1,2,67,11,double,Double frappe 1/3,1,action,203.31
+208.32,test,2278,1,159,3,1,18,2,1,2,67,11,double,Double frappe 1/3,1,grace,203.31
+208.93,test,2279,1,163,3,1,18,2,2,1,99,12,double,Double frappe 2/3,1,prep,
+208.93,test,2280,1,79,3,1,18,2,2,2,99,12,double,Double frappe 2/3,1,prep,
+209.54,test,2281,1,144,3,1,18,2,1,1,67,12,double,Double frappe 2/3,1,prep,
+209.95,test,2282,1,126,3,1,18,2,1,2,67,12,double,Double frappe 2/3,1,prep,
+210.35,test,2283,1,134,3,1,18,2,2,2,99,12,double,Double frappe 2/3,1,prep,
+210.56,test,2284,1,146,3,1,18,2,1,2,67,12,double,Double frappe 2/3,1,prep,
+211.37,test,2285,1,133,3,1,24,2,1,2,67,12,double,Double frappe 2/3,1,prep,
+211.98,test,2286,1,141,3,1,24,2,1,2,67,12,double,Double frappe 2/3,1,prep,
+212.59,test,2287,1,149,3,1,24,2,2,1,99,12,double,Double frappe 2/3,1,prep,
+212.80,test,2288,1,149,3,1,24,2,2,2,99,12,double,Double frappe 2/3,1,prep,
+213.41,test,2289,1,112,3,1,24,2,1,1,67,12,double,Double frappe 2/3,1,prep,
+213.41,test,2290,1,139,3,1,24,2,1,2,67,12,double,Double frappe 2/3,1,prep,
+214.02,test,2291,1,113,3,1,24,2,1,1,67,12,double,Double frappe 2/3,1,action,213.61
+214.02,test,2292,1,38,3,1,24,2,1,2,67,12,double,Double frappe 2/3,1,action,213.61
+214.43,test,2293,1,133,3,1,24,2,2,2,99,12,double,Double frappe 2/3,1,action,213.61
+215.25,test,2294,1,133,3,1,22,2,2,1,99,12,double,Double frappe 2/3,1,action,213.61
+215.45,test,2295,1,994,11,1,15,2,1,2,67,12,double,Double frappe 2/3,1,action,213.61
+215.86,test,2296,1,116,3,1,11,2,2,2,99,12,double,Double frappe 2/3,1,action,213.61
+215.86,test,2297,1,44,3,1,11,2,1,2,90,12,double,Double frappe 2/3,1,action,213.61
+216.26,test,2298,1,1048,11,1,12,2,3,2,90,12,double,Double frappe 2/3,1,action,213.61
+217.08,test,2299,1,142,3,1,18,2,3,2,90,12,double,Double frappe 2/3,1,action,213.61
+217.69,test,2300,1,141,3,1,18,2,3,2,90,12,double,Double frappe 2/3,1,action,213.61
+218.20,test,2301,1,159,3,1,18,2,1,1,67,12,double,Double frappe 2/3,1,grace,213.61
+218.40,test,2302,1,47,3,1,18,2,1,2,67,12,double,Double frappe 2/3,1,grace,213.61
+218.81,test,2303,1,165,3,1,18,2,2,1,99,12,double,Double frappe 2/3,1,grace,213.61
+219.01,test,2304,1,157,3,1,18,2,2,2,99,13,double,Double frappe 3/3,1,prep,
+219.64,test,2305,1,133,3,1,18,2,1,1,67,13,double,Double frappe 3/3,1,prep,
+219.84,test,2306,1,147,3,1,18,2,2,2,99,13,double,Double frappe 3/3,1,prep,
+220.46,test,2307,1,139,3,1,18,2,1,2,67,13,double,Double frappe 3/3,1,prep,
+221.48,test,2308,1,134,3,1,26,2,2,1,99,13,double,Double frappe 3/3,1,prep,
+221.89,test,2309,1,129,3,1,26,2,2,2,99,13,double,Double frappe 3/3,1,prep,
+222.70,test,2310,1,143,3,1,26,2,2,2,99,13,double,Double frappe 3/3,1,prep,
+223.31,test,2311,1,148,3,1,26,2,2,2,99,13,double,Double frappe 3/3,1,prep,
+223.92,test,2312,1,149,3,1,26,2,2,2,99,13,double,Double frappe 3/3,1,prep,
+224.53,test,2313,1,142,3,1,26,2,2,2,99,13,double,Double frappe 3/3,1,action,223.92
+225.15,test,2314,1,142,3,1,26,2,1,1,67,13,double,Double frappe 3/3,1,action,223.92
+225.76,test,2315,1,142,3,1,26,2,2,1,99,13,double,Double frappe 3/3,1,action,223.92
+225.96,test,2316,1,139,3,1,21,2,1,2,67,13,double,Double frappe 3/3,1,action,223.92
+226.58,test,2317,1,1360,11,1,15,2,1,2,67,13,double,Double frappe 3/3,1,action,223.92
+226.98,test,2318,1,139,3,1,9,2,1,1,67,13,double,Double frappe 3/3,1,action,223.92
+227.39,test,2319,1,1010,11,1,10,2,1,2,67,13,double,Double frappe 3/3,1,action,223.92
+227.59,test,2320,1,136,3,1,14,2,2,2,99,13,double,Double frappe 3/3,1,action,223.92
+227.59,test,2321,1,134,3,1,14,2,1,2,90,13,double,Double frappe 3/3,1,action,223.92
+227.80,test,2322,1,55,3,1,18,2,2,2,99,13,double,Double frappe 3/3,1,action,223.92
+228.51,test,2323,1,139,3,1,19,2,1,2,90,13,double,Double frappe 3/3,1,grace,223.92
+228.91,test,2324,1,142,3,1,19,2,1,2,67,13,double,Double frappe 3/3,1,grace,223.92
+229.53,test,2325,1,136,3,1,19,2,2,2,99,14,radar,Radar,1,prep,
+230.14,test,2326,1,140,3,1,19,2,2,2,99,14,radar,Radar,1,prep,
+230.75,test,2327,1,133,3,1,19,2,2,2,99,14,radar,Radar,1,prep,
+231.16,test,2328,1,122,3,1,20,2,1,2,67,14,radar,Radar,1,prep,
+231.98,test,2329,1,142,3,1,34,2,1,2,67,14,radar,Radar,1,prep,
+232.79,test,2330,1,137,3,1,52,2,1,2,67,14,radar,Radar,1,prep,
+233.41,test,2331,1,149,3,1,73,2,1,2,67,14,radar,Radar,1,prep,
+234.02,test,2332,1,159,3,1,79,2,1,2,67,14,radar,Radar,1,prep,
+234.63,test,2333,1,142,3,1,108,2,1,2,100,14,radar,Radar,1,prep,
+235.25,test,2334,1,141,3,1,130,2,1,2,100,14,radar,Radar,1,prep,
+235.86,test,2335,1,134,3,1,141,2,1,2,100,14,radar,Radar,1,prep,
+236.47,test,2336,1,138,3,1,138,2,1,1,100,14,radar,Radar,1,prep,
+236.88,test,2337,1,132,3,1,140,2,1,2,100,14,radar,Radar,1,prep,
+237.70,test,2338,1,152,3,1,135,2,1,2,100,14,radar,Radar,1,prep,
+238.31,test,2339,1,167,3,1,134,2,1,1,100,14,radar,Radar,1,prep,
+238.72,test,2340,1,154,3,1,134,2,1,2,100,14,radar,Radar,1,prep,
+239.53,test,2341,1,138,3,1,119,2,1,2,100,14,radar,Radar,1,action,239.12
+240.14,test,2342,1,138,3,1,115,2,1,1,100,14,radar,Radar,1,action,239.12
+240.34,test,2343,1,129,3,1,116,2,1,2,100,14,radar,Radar,1,action,239.12
+240.95,test,2344,1,124,3,1,116,2,1,1,100,14,radar,Radar,1,action,239.12
+240.95,test,2345,1,141,3,1,110,2,1,2,100,14,radar,Radar,1,action,239.12
+241.56,test,2346,1,104,3,1,105,2,1,1,100,14,radar,Radar,1,action,239.12
+241.97,test,2347,1,146,3,1,97,2,1,2,98,14,radar,Radar,1,action,239.12
+242.78,test,2348,1,150,3,1,117,2,1,1,100,14,radar,Radar,1,action,239.12
+243.70,test,2349,1,133,3,1,125,2,1,1,100,14,radar,Radar,1,grace,239.12
+243.70,test,2350,1,56,3,1,125,2,1,2,100,14,radar,Radar,1,grace,239.12
+243.90,test,2351,1,130,3,1,123,2,1,2,100,14,radar,Radar,1,grace,239.12
+244.51,test,2352,1,138,3,1,121,2,1,2,100,15,imu_lift,IMU soulevée,1,prep,
+245.33,test,2353,1,145,3,1,128,2,1,1,100,15,imu_lift,IMU soulevée,1,prep,
+245.33,test,2354,1,48,3,1,127,2,1,2,100,15,imu_lift,IMU soulevée,1,prep,
+245.94,test,2355,1,129,3,1,119,2,1,2,100,15,imu_lift,IMU soulevée,1,prep,
+246.56,test,2356,1,163,3,1,83,2,1,2,67,15,imu_lift,IMU soulevée,1,prep,
+247.17,test,2357,1,144,3,1,64,2,1,2,67,15,imu_lift,IMU soulevée,1,prep,
+247.77,test,2358,1,173,3,1,58,2,1,2,67,15,imu_lift,IMU soulevée,1,prep,
+248.39,test,2359,1,160,3,1,61,2,1,1,67,15,imu_lift,IMU soulevée,1,prep,
+248.39,test,2360,1,72,3,1,62,2,1,2,67,15,imu_lift,IMU soulevée,1,prep,
+248.99,test,2361,1,149,3,1,36,2,1,2,67,15,imu_lift,IMU soulevée,1,prep,
+249.60,test,2362,1,140,3,1,16,2,2,1,99,15,imu_lift,IMU soulevée,1,prep,
+250.21,test,2363,1,162,3,1,7,2,1,2,67,15,imu_lift,IMU soulevée,1,prep,
+250.82,test,2364,1,189,3,1,7,2,1,2,67,15,imu_lift,IMU soulevée,1,prep,
+251.43,test,2365,1,153,3,1,7,2,1,1,67,15,imu_lift,IMU soulevée,1,prep,
+251.64,test,2366,1,313,3,1,6,2,1,2,67,15,imu_lift,IMU soulevée,1,prep,
+252.25,test,2367,1,146,3,1,6,2,1,1,67,15,imu_lift,IMU soulevée,1,prep,
+252.86,test,2368,1,139,3,1,6,2,2,1,99,15,imu_lift,IMU soulevée,1,prep,
+253.47,test,2369,1,153,3,1,6,2,2,1,99,15,imu_lift,IMU soulevée,1,prep,
+253.67,test,2370,1,131,3,1,6,2,2,2,99,15,imu_lift,IMU soulevée,1,prep,
+254.08,test,2371,1,138,3,1,6,2,2,1,99,15,imu_lift,IMU soulevée,1,prep,
+254.90,test,2372,1,132,3,1,6,2,1,1,67,15,imu_lift,IMU soulevée,1,action,254.49
+254.90,test,2373,1,144,3,1,6,2,1,2,67,15,imu_lift,IMU soulevée,1,action,254.49
+255.92,test,2374,1,138,3,1,15,2,1,2,67,15,imu_lift,IMU soulevée,1,action,254.49
+256.53,test,2375,1,1955,11,1,15,2,2,1,99,15,imu_lift,IMU soulevée,1,action,254.49
+256.53,test,2376,1,854,3,1,15,2,1,2,90,15,imu_lift,IMU soulevée,1,action,254.49
+256.73,test,2377,1,581,3,1,15,2,2,2,99,15,imu_lift,IMU soulevée,1,action,254.49
+256.73,test,2378,1,387,3,1,15,2,1,2,90,15,imu_lift,IMU soulevée,1,action,254.49
+256.93,test,2379,1,822,11,1,15,2,3,2,90,15,imu_lift,IMU soulevée,1,action,254.49
+257.75,test,2380,1,574,11,1,15,2,3,2,90,15,imu_lift,IMU soulevée,1,action,254.49
+259.94,test,2381,2,769,10,1,15,2,0,0,0,15,imu_lift,IMU soulevée,2,prep,
+260.97,test,2382,1,906,3,1,16,2,1,1,67,15,imu_lift,IMU soulevée,2,prep,
+261.17,test,2383,1,146,3,1,20,2,1,2,67,15,imu_lift,IMU soulevée,2,prep,
+261.99,test,2384,1,150,3,1,60,2,1,1,67,15,imu_lift,IMU soulevée,2,prep,
+262.61,test,2385,1,161,3,1,65,2,2,1,99,15,imu_lift,IMU soulevée,2,prep,
+262.81,test,2386,1,142,3,1,65,2,1,2,67,15,imu_lift,IMU soulevée,2,prep,
+263.42,test,2387,1,124,3,1,59,2,2,1,99,15,imu_lift,IMU soulevée,2,prep,
+263.63,test,2388,1,182,3,1,35,2,1,2,67,15,imu_lift,IMU soulevée,2,prep,
+264.24,test,2389,1,573,11,1,6,2,2,2,99,15,imu_lift,IMU soulevée,2,prep,
+264.45,test,2390,1,132,3,1,6,2,1,2,90,15,imu_lift,IMU soulevée,2,prep,
+264.66,test,2391,1,120,3,1,6,2,2,2,99,15,imu_lift,IMU soulevée,2,prep,
+264.86,test,2392,1,159,3,1,6,2,1,2,90,15,imu_lift,IMU soulevée,2,prep,
+265.27,test,2393,1,124,3,1,6,2,2,2,99,15,imu_lift,IMU soulevée,2,action,264.86
+265.27,test,2394,1,124,3,1,6,2,1,2,90,15,imu_lift,IMU soulevée,2,action,264.86
+265.47,test,2395,1,138,3,1,6,2,2,2,99,15,imu_lift,IMU soulevée,2,action,264.86
+267.93,test,2396,2,651,2,1,6,2,0,0,0,15,imu_lift,IMU soulevée,2,action,264.86
+268.75,test,2397,1,1586,3,1,6,2,1,1,67,15,imu_lift,IMU soulevée,2,action,264.86
+268.96,test,2398,1,338,3,1,6,2,1,2,67,15,imu_lift,IMU soulevée,2,action,264.86
+269.87,test,2399,1,135,3,1,6,2,1,2,67,15,imu_lift,IMU soulevée,2,grace,264.86
+271.51,test,2400,1,589,3,1,6,2,1,1,67,16,imu_rest,IMU reposée,1,prep,
+271.71,test,2401,1,782,11,1,6,2,1,2,67,16,imu_rest,IMU reposée,1,prep,
+272.94,test,2402,1,159,3,1,6,2,2,1,99,16,imu_rest,IMU reposée,1,prep,
+273.14,test,2403,1,115,3,1,6,2,2,2,99,16,imu_rest,IMU reposée,1,prep,
+274.17,test,2404,1,146,3,1,6,2,2,1,99,16,imu_rest,IMU reposée,1,prep,
+274.58,test,2405,1,129,3,1,6,2,2,2,99,16,imu_rest,IMU reposée,1,prep,
+275.60,test,2406,1,151,3,1,6,2,2,2,99,16,imu_rest,IMU reposée,1,action,275.20
+276.01,test,2407,1,129,3,1,6,2,2,2,99,16,imu_rest,IMU reposée,1,action,275.20
+278.26,test,2408,2,1347,2,1,11,2,0,0,0,16,imu_rest,IMU reposée,1,action,275.20
+279.79,test,2409,1,1044,3,1,13,2,1,1,67,16,imu_rest,IMU reposée,1,grace,275.20
+280.20,test,2410,1,151,3,1,13,2,1,1,67,16,imu_rest,IMU reposée,1,grace,275.20
+280.40,test,2411,1,138,3,1,13,2,1,2,67,16,imu_rest,IMU reposée,1,grace,275.20
+281.34,pause,2412,1,266,3,1,13,2,2,1,99,,,,,fini,
