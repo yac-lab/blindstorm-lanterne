@@ -69,6 +69,18 @@ ThemeData tacticalTheme() {
       iconColor: cyan,
       collapsedIconColor: muted,
     ),
+    chipTheme: ChipThemeData(
+      backgroundColor: background,
+      selectedColor: cyan.withValues(alpha: .16),
+      checkmarkColor: cyan,
+      side: const BorderSide(color: border),
+      labelStyle: TextStyle(
+        fontFamily: 'NotoSans',
+        color: WidgetStateColor.resolveWith(
+          (states) => states.contains(WidgetState.selected) ? cyan : ink,
+        ),
+      ),
+    ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
         side: const BorderSide(color: border),
@@ -120,6 +132,25 @@ String formatTimestamp(DateTime time) {
   return '${_two(local.day)}/${_two(local.month)}/${local.year} · ${clockTime(time)}';
 }
 
+/// Heure seule le jour même, précédée du jour sinon : « 23/12 09:32:10 ».
+String momentText(DateTime time, DateTime now) {
+  final at = time.toLocal();
+  final today = now.toLocal();
+  final sameDay =
+      at.year == today.year && at.month == today.month && at.day == today.day;
+  return sameDay
+      ? clockTime(time)
+      : '${_two(at.day)}/${_two(at.month)} ${clockTime(time)}';
+}
+
+/// Durée lisible : « 12 s », « 3 min 5 s », « 1 h 2 min ».
+String durationText(Duration duration) {
+  final seconds = duration.inSeconds;
+  if (seconds < 60) return '$seconds s';
+  if (seconds < 3600) return '${seconds ~/ 60} min ${seconds % 60} s';
+  return '${seconds ~/ 3600} h ${seconds % 3600 ~/ 60} min';
+}
+
 /// Couches du scope pour une lecture et sa décision lissée. Le LD2420 ne mesure
 /// qu’une distance radiale : aucune couche ne place une cible à gauche ou à
 /// droite.
@@ -165,8 +196,8 @@ class ScopeLayers {
 
 /// Surveillance de la liaison Série, calculée côté interface sans toucher au
 /// flux : âge de la dernière trame, silence au-delà de [staleAfter], trames
-/// manquantes déduites des trous de `seq` (radio LoRa ou file de la Sonde) et
-/// décision lissée à afficher.
+/// manquantes déduites des trous de `seq` (radio LoRa ou file de la Sonde),
+/// décision lissée à afficher et dernière lecture reçue.
 class LinkMonitor extends ChangeNotifier {
   LinkMonitor({DateTime Function()? clock}) : _clock = clock ?? DateTime.now;
 
@@ -184,8 +215,17 @@ class LinkMonitor extends ChangeNotifier {
   int _received = 0;
   int _missing = 0;
   bool _live = false;
+  Object? _source;
+  Reading? _lastReading;
+  DateTime? _lastReadingAt;
 
   bool get live => _live;
+
+  /// Dernière lecture reçue de la source affichée, et son heure. Elles
+  /// survivent à une coupure, jamais à un changement de source : ce sont des
+  /// valeurs passées, à dater à l’écran.
+  Reading? get lastReading => _lastReading;
+  DateTime? get lastReadingAt => _lastReadingAt;
 
   DateTime get now => _clock();
 
@@ -207,25 +247,40 @@ class LinkMonitor extends ChangeNotifier {
   }
 
   /// Nous observons chaque mise à jour du flux ; âge et pertes ne concernent
-  /// qu’une liaison réelle.
-  void update(Reading? reading, {required bool live}) {
+  /// qu’une liaison réelle. [source] identifie la source affichée.
+  void update(Reading? reading, {required bool live, Object? source}) {
+    if (source != _source) {
+      _source = source;
+      _lastReading = null;
+      _lastReadingAt = null;
+    }
     if (live != _live) {
       _live = live;
       _reset();
+    }
+    if (!identical(reading, _reading)) {
+      _reading = reading;
+      reading == null ? _smoother.reset() : _add(reading);
+    }
+    // Les âges affichés avancent chaque seconde, même pendant une coupure.
+    if (live || _lastReading != null) {
+      _ticker ??= Timer.periodic(
+        const Duration(seconds: 1),
+        (_) => notifyListeners(),
+      );
+    } else {
       _ticker?.cancel();
-      _ticker = live
-          ? Timer.periodic(const Duration(seconds: 1), (_) => notifyListeners())
-          : null;
+      _ticker = null;
     }
-    if (identical(reading, _reading)) return;
-    _reading = reading;
-    if (reading == null) {
-      _smoother.reset();
-      return;
-    }
-    _smoother.add(reading, _clock());
-    if (!live) return;
-    _lastAt = _clock();
+  }
+
+  void _add(Reading reading) {
+    final now = _clock();
+    _smoother.add(reading, now);
+    _lastReading = reading;
+    _lastReadingAt = now;
+    if (!_live) return;
+    _lastAt = now;
     final seq = reading.seq;
     if (seq == null) return;
     final last = _lastSeq;
@@ -259,9 +314,72 @@ class LinkMonitor extends ChangeNotifier {
   }
 }
 
+/// Voyant de liaison : une onde part à chaque nouvelle Trame reçue.
+class PulseDot extends StatefulWidget {
+  const PulseDot({
+    required this.color,
+    required this.reading,
+    required this.live,
+    super.key,
+  });
+  final Color color;
+  final Reading? reading;
+
+  /// Liaison ouverte et vivante ; le voyant reste fixe sinon.
+  final bool live;
+
+  @override
+  State<PulseDot> createState() => _PulseDotState();
+}
+
+class _PulseDotState extends State<PulseDot>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController pulse;
+
+  @override
+  void initState() {
+    super.initState();
+    pulse = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 900),
+      value: 1,
+    );
+  }
+
+  @override
+  void didUpdateWidget(PulseDot oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.live &&
+        widget.reading != null &&
+        !identical(widget.reading, oldWidget.reading) &&
+        !MediaQuery.disableAnimationsOf(context)) {
+      pulse.forward(from: 0);
+    }
+  }
+
+  @override
+  void dispose() {
+    pulse.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => SizedBox.square(
+    dimension: 14,
+    child: RepaintBoundary(
+      child: CustomPaint(
+        painter: _PulsePainter(
+          color: widget.color,
+          pulse: widget.live ? pulse : null,
+        ),
+      ),
+    ),
+  );
+}
+
 /// Pastille de connexion : voyant pulsant à chaque nouvelle trame, âge de la
 /// dernière trame et trames manquantes, d’après le [LinkMonitor] partagé.
-class LiveBadge extends StatefulWidget {
+class LiveBadge extends StatelessWidget {
   const LiveBadge({
     required this.label,
     required this.reading,
@@ -277,44 +395,7 @@ class LiveBadge extends StatefulWidget {
   final String? fault;
 
   @override
-  State<LiveBadge> createState() => _LiveBadgeState();
-}
-
-class _LiveBadgeState extends State<LiveBadge>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController pulse;
-
-  @override
-  void initState() {
-    super.initState();
-    pulse = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 900),
-      value: 1,
-    );
-  }
-
-  @override
-  void didUpdateWidget(LiveBadge oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.link.live &&
-        widget.reading != null &&
-        !identical(widget.reading, oldWidget.reading) &&
-        !MediaQuery.disableAnimationsOf(context)) {
-      pulse.forward(from: 0);
-    }
-  }
-
-  @override
-  void dispose() {
-    pulse.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final link = widget.link;
-    final fault = widget.fault;
     final live = link.live && fault == null;
     final age = link.age;
     final stale = fault != null || age == null || link.stale;
@@ -327,11 +408,11 @@ class _LiveBadgeState extends State<LiveBadge>
         ? fault
         : age == null
         ? 'LIVE · en attente'
-        : '${stale ? 'SILENCE' : 'LIVE'} · ${age.inSeconds} s$lossText';
+        : '${stale ? 'SILENCE' : 'LIVE'} · ${durationText(age)}$lossText';
     return Semantics(
       label: !live
-          ? (fault == null ? widget.label : '${widget.label}, liaison coupée')
-          : '${widget.label}, ${stale ? 'aucune trame récente' : 'connectée'}, dernière trame il y a ${age?.inSeconds ?? '—'} secondes'
+          ? (fault == null ? label : '$label, liaison coupée')
+          : '$label, ${stale ? 'aucune trame récente' : 'connectée'}, dernière trame il y a ${age?.inSeconds ?? '—'} secondes'
                 '${loss == null ? '' : ', ${loss.toStringAsFixed(0)} % de trames manquantes'}',
       excludeSemantics: true,
       child: Container(
@@ -343,21 +424,11 @@ class _LiveBadgeState extends State<LiveBadge>
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            SizedBox.square(
-              dimension: 14,
-              child: RepaintBoundary(
-                child: CustomPaint(
-                  painter: _PulsePainter(
-                    color: dot,
-                    pulse: live && !stale ? pulse : null,
-                  ),
-                ),
-              ),
-            ),
+            PulseDot(color: dot, reading: reading, live: live && !stale),
             const SizedBox(width: 8),
             Flexible(
               child: Text(
-                widget.label,
+                label,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
@@ -509,19 +580,62 @@ class _ImuIndicatorState extends State<ImuIndicator> {
 }
 
 class Surface extends StatelessWidget {
-  const Surface({required this.child, this.edge, super.key});
+  const Surface({
+    required this.child,
+    this.edge,
+    this.padding = const EdgeInsets.all(18),
+    super.key,
+  });
   final Widget child;
   final Color? edge;
+  final EdgeInsets padding;
 
   @override
   Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.all(18),
+    padding: padding,
     decoration: BoxDecoration(
       color: panel,
       border: Border.all(color: edge ?? border),
       borderRadius: BorderRadius.circular(8),
     ),
     child: child,
+  );
+}
+
+/// Texte sur une seule ligne, réduit plutôt que replié s’il est trop large,
+/// sans changer la hauteur occupée : rien ne se déplace quand il change.
+class FitLine extends StatelessWidget {
+  const FitLine(this.text, {required this.style, this.suffix, super.key});
+  final String text;
+  final TextStyle style;
+
+  /// Précision ajoutée à la suite, en gris.
+  final String? suffix;
+
+  @override
+  Widget build(BuildContext context) => Stack(
+    alignment: Alignment.centerLeft,
+    children: [
+      ExcludeSemantics(child: Text(' ', style: style)),
+      FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: Alignment.centerLeft,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(text, style: style),
+            if (suffix case final suffix?)
+              Text(
+                suffix,
+                style: style.copyWith(
+                  color: muted,
+                  fontWeight: FontWeight.w400,
+                ),
+              ),
+          ],
+        ),
+      ),
+    ],
   );
 }
 
@@ -540,6 +654,29 @@ class SectionTitle extends StatelessWidget {
         letterSpacing: .5,
       ),
     ),
+  );
+}
+
+/// Invitation à ouvrir un panneau (« Historique (12) › »). La zone tactile est
+/// celle de la carte qui la contient.
+class PanelLink extends StatelessWidget {
+  const PanelLink(this.text, {super.key});
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Text(
+        text,
+        style: const TextStyle(
+          color: cyan,
+          fontSize: 12,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+      const Icon(Icons.chevron_right, color: cyan, size: 16),
+    ],
   );
 }
 
@@ -570,9 +707,10 @@ class StatusBadge extends StatelessWidget {
 }
 
 class Metric extends StatelessWidget {
-  const Metric(this.label, this.value, {super.key});
+  const Metric(this.label, this.value, {this.color, super.key});
   final String label;
   final String value;
+  final Color? color;
 
   @override
   Widget build(BuildContext context) => Column(
@@ -582,7 +720,11 @@ class Metric extends StatelessWidget {
       const SizedBox(height: 4),
       Text(
         value,
-        style: const TextStyle(fontSize: 23, fontWeight: FontWeight.w600),
+        style: TextStyle(
+          color: color,
+          fontSize: 23,
+          fontWeight: FontWeight.w600,
+        ),
       ),
     ],
   );
@@ -1193,15 +1335,15 @@ class AssessmentSummary extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final a = assessment;
-    final episodes = a.knockEpisodes;
+    final knocks = a.knockEpisodes;
     final period = a.knockPeriodS;
     final (knock, knockColor) = a.knockRegular && period != null
         ? ('Régulières · ~${decimal(period, 1)} s', amber)
-        : episodes == 0
+        : knocks == 0
         ? ('Aucune', muted)
         : (
-            '$episodes épisode${episodes > 1 ? 's' : ''} · '
-                'rythme ${episodes < 3 ? 'non établi' : 'irrégulier'}',
+            '$knocks frappe${knocks > 1 ? 's' : ''} · '
+                'rythme ${knocks < 3 ? 'non établi' : 'irrégulier'}',
             ink,
           );
     final slope = a.distSlope;

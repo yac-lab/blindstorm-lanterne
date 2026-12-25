@@ -12,6 +12,205 @@ const qgColor = emerald;
 /// réception radio.
 const qgDeliveryNote = 'Transmis à la Passerelle · sans AR radio';
 
+/// Retour d’envoi à montrer, et `true` s’il est ambre : d’abord ce qui empêche
+/// d’envoyer, sinon la dernière transmission.
+(String?, bool) operatorFeedback(BlindStormFeed feed) {
+  if (feed.probeSelected) {
+    if (!feed.probeOpen) {
+      return ('Port USB fermé · ouvrez la Sonde pour transmettre.', true);
+    }
+    if (feed.rfScanActive) {
+      return (
+        'Balayage RF en cours · LoRa en veille, envoi possible après le bilan.',
+        true,
+      );
+    }
+    if (feed.operatorSending) return ('Écriture USB en cours…', false);
+  } else {
+    if (!feed.stationActive) {
+      return ('Station injoignable · envoi impossible.', true);
+    }
+    if (!feed.stationSerialConnected) {
+      return ('Passerelle déconnectée · envoi impossible.', true);
+    }
+    if (feed.rfScanActive) {
+      return ('Balayage RF en cours · la Sonde n’écoute pas la LoRa.', true);
+    }
+  }
+  return (feed.operatorStatus, feed.operatorFailed);
+}
+
+/// Messages rapides de la Vue Opérateur, dans le sens de la source : au QG
+/// depuis une Sonde USB-OTG, à la Sonde depuis une Station en Série. Dernier
+/// message reçu, quatre envois en un geste et retour du dernier envoi ; la
+/// messagerie complète (fil, texte libre) s’ouvre à la demande.
+class QuickMessages extends StatelessWidget {
+  const QuickMessages({
+    required this.feed,
+    required this.onOpen,
+    this.count = 1,
+    this.scale = 1,
+    super.key,
+  });
+  final BlindStormFeed feed;
+  final VoidCallback onOpen;
+
+  /// Messages reçus visibles ; leur place est réservée.
+  final int count;
+  final double scale;
+
+  @override
+  Widget build(BuildContext context) {
+    final toQg = feed.probeSelected;
+    final ready = toQg ? feed.canSendOperatorMessage : feed.canSendToProbe;
+    final received = feed.operatorMessages
+        .where((message) => message.fromQg == toQg)
+        .take(count)
+        .toList();
+    final (status, failed) = operatorFeedback(feed);
+    final quick = [
+      for (final text in toQg ? quickOperatorMessages : quickStationMessages)
+        Expanded(
+          child: OutlinedButton(
+            onPressed: !ready
+                ? null
+                : toQg
+                ? () => feed.sendOperatorMessage(text)
+                : () => feed.sendToProbe(text),
+            style: OutlinedButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+            ),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(text, style: TextStyle(fontSize: 13 * scale)),
+            ),
+          ),
+        ),
+    ];
+    return Surface(
+      padding: EdgeInsets.fromLTRB(12 * scale, 0, 12 * scale, 8 * scale),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // Titre et dernier message ouvrent la messagerie complète.
+          Material(
+            type: MaterialType.transparency,
+            child: InkWell(
+              onTap: onOpen,
+              child: Padding(
+                padding: EdgeInsets.only(top: 10 * scale, bottom: 6),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: SectionTitle(
+                            toQg ? 'Messages au QG' : 'Messages à la Sonde',
+                          ),
+                        ),
+                        const PanelLink('Messagerie LoRa'),
+                      ],
+                    ),
+                    for (var i = 0; i < count; i++)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: _received(
+                          i < received.length ? received[i] : null,
+                          latest: i == 0,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          for (var i = 0; i < quick.length; i += 2)
+            Padding(
+              padding: EdgeInsets.only(top: i == 0 ? 0 : 6),
+              child: Row(
+                children: [quick[i], const SizedBox(width: 8), quick[i + 1]],
+              ),
+            ),
+          const SizedBox(height: 5),
+          Semantics(
+            liveRegion: true,
+            // Une seule ligne : un retour long est entier dans la messagerie.
+            child: Text(
+              status ?? 'Envoi en un geste, sans accusé de réception radio.',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: failed
+                    ? amber
+                    : status == null
+                    ? muted
+                    : toQg
+                    ? cyan
+                    : qgColor,
+                fontSize: 12,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Message reçu (heure, émetteur, texte), ou sa place vide.
+  Widget _received(OperatorMessage? message, {required bool latest}) {
+    final empty = !latest
+        ? ' '
+        : feed.probeSelected
+        ? 'Aucune consigne du QG · écoute LoRa active.'
+        : feed.stationSerialConnected
+        ? 'Aucun message terrain reçu · écoute LoRa active.'
+        : 'Aucun message terrain reçu · liaison coupée.';
+    final color = feed.probeSelected ? qgColor : cyan;
+    return Semantics(
+      liveRegion: latest,
+      child: Container(
+        padding: const EdgeInsets.only(left: 9),
+        decoration: BoxDecoration(
+          border: Border(
+            left: BorderSide(
+              color: message == null
+                  ? (latest ? border : Colors.transparent)
+                  : latest
+                  ? color
+                  : color.withValues(alpha: .4),
+              width: 3,
+            ),
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            FitLine(
+              message == null
+                  ? empty
+                  : '${message.fromQg ? 'QG' : 'Sonde ${message.nodeId}'} · '
+                        '${clockTime(message.time)}',
+              style: TextStyle(
+                color: message == null ? muted : color,
+                fontSize: 12 * scale,
+              ),
+            ),
+            FitLine(
+              message?.text ?? ' ',
+              style: TextStyle(
+                color: latest ? ink : ink.withValues(alpha: .8),
+                fontSize: 15 * scale,
+                fontWeight: latest ? FontWeight.w600 : FontWeight.w400,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 /// Étiquette compacte du sens d’un message (`QG › SONDE`, `SONDE › QG`) : la
 /// flèche « → » manque à la police embarquée.
 class DirectionTag extends StatelessWidget {
@@ -144,51 +343,28 @@ class _ComposeField extends StatelessWidget {
 
 /// Vue Sonde (APK USB-OTG) : consignes reçues du QG et message court au QG,
 /// relayé par la Sonde en LoRa.
-class OperatorComposer extends StatefulWidget {
-  const OperatorComposer({required this.feed, super.key});
+class OperatorComposer extends StatelessWidget {
+  const OperatorComposer({required this.feed, required this.draft, super.key});
   final BlindStormFeed feed;
+
+  /// Saisie en cours, gardée par la console quand le panneau est refermé.
+  final TextEditingController draft;
 
   /// Consignes du QG visibles dans la carte.
   static const threadCount = 3;
 
-  @override
-  State<OperatorComposer> createState() => _OperatorComposerState();
-}
-
-class _OperatorComposerState extends State<OperatorComposer> {
-  final _text = TextEditingController();
-
-  BlindStormFeed get feed => widget.feed;
-
   Future<void> _send(String text, {bool clear = false}) async {
     final sent = await feed.sendOperatorMessage(text);
-    if (sent && clear && mounted) _text.clear();
-  }
-
-  @override
-  void dispose() {
-    _text.dispose();
-    super.dispose();
+    if (sent && clear) draft.clear();
   }
 
   @override
   Widget build(BuildContext context) {
     final ready = feed.canSendOperatorMessage;
-    final closed = !feed.probeOpen;
-    final status = closed
-        ? 'Port USB fermé · ouvrez la Sonde pour transmettre.'
-        : feed.rfScanActive
-        ? 'Balayage RF en cours · LoRa en veille, envoi possible après le bilan.'
-        : feed.operatorSending
-        ? 'Écriture USB en cours…'
-        : feed.operatorStatus;
-    final failed =
-        closed ||
-        feed.rfScanActive ||
-        (!feed.operatorSending && feed.operatorFailed);
+    final (status, failed) = operatorFeedback(feed);
     final orders = feed.operatorMessages
         .where((message) => message.fromQg)
-        .take(OperatorComposer.threadCount)
+        .take(threadCount)
         .toList();
     return Surface(
       child: Column(
@@ -233,9 +409,9 @@ class _OperatorComposerState extends State<OperatorComposer> {
           const SizedBox(height: 14),
           _ComposeField(
             fieldKey: const ValueKey('operator-text'),
-            controller: _text,
+            controller: draft,
             label: 'Message court',
-            enabled: !closed,
+            enabled: feed.probeOpen,
             ready: ready,
             buttonLabel: feed.operatorCoolingDown ? 'Patientez' : 'Envoyer',
             color: cyan,
@@ -313,8 +489,15 @@ class _QgOrderRow extends StatelessWidget {
 /// Vue Station (QG) : fil LoRa bidirectionnel (Sonde → QG reçus en direct,
 /// QG → Sonde transmis à la Passerelle) et bloc d’envoi vers la Sonde.
 class FieldMessagesPanel extends StatefulWidget {
-  const FieldMessagesPanel({required this.feed, super.key});
+  const FieldMessagesPanel({
+    required this.feed,
+    required this.draft,
+    super.key,
+  });
   final BlindStormFeed feed;
+
+  /// Saisie en cours, gardée par la console quand le panneau est refermé.
+  final TextEditingController draft;
 
   /// Messages visibles sans dépliage.
   static const compactCount = 5;
@@ -357,7 +540,7 @@ class _FieldMessagesPanelState extends State<FieldMessagesPanel> {
           ),
           if (feed.canComposeToProbe) ...[
             const SizedBox(height: 14),
-            _StationComposer(feed: feed),
+            _StationComposer(feed: feed, draft: widget.draft),
           ],
           if (messages.isEmpty)
             Padding(
@@ -397,40 +580,19 @@ class _FieldMessagesPanelState extends State<FieldMessagesPanel> {
 }
 
 /// Bloc compact d’envoi QG → Sonde (Station en Série uniquement).
-class _StationComposer extends StatefulWidget {
-  const _StationComposer({required this.feed});
+class _StationComposer extends StatelessWidget {
+  const _StationComposer({required this.feed, required this.draft});
   final BlindStormFeed feed;
-
-  @override
-  State<_StationComposer> createState() => _StationComposerState();
-}
-
-class _StationComposerState extends State<_StationComposer> {
-  final _text = TextEditingController();
-
-  BlindStormFeed get feed => widget.feed;
+  final TextEditingController draft;
 
   void _send(String text, {bool clear = false}) {
-    if (feed.sendToProbe(text) && clear) _text.clear();
-  }
-
-  @override
-  void dispose() {
-    _text.dispose();
-    super.dispose();
+    if (feed.sendToProbe(text) && clear) draft.clear();
   }
 
   @override
   Widget build(BuildContext context) {
     final ready = feed.canSendToProbe;
-    final offline = !feed.stationSerialConnected;
-    final status = !feed.stationActive
-        ? 'Station injoignable · envoi impossible.'
-        : offline
-        ? 'Passerelle déconnectée · envoi impossible.'
-        : feed.rfScanActive
-        ? 'Balayage RF en cours · la Sonde n’écoute pas la LoRa.'
-        : feed.operatorStatus;
+    final (status, failed) = operatorFeedback(feed);
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
@@ -467,9 +629,9 @@ class _StationComposerState extends State<_StationComposer> {
           const SizedBox(height: 12),
           _ComposeField(
             fieldKey: const ValueKey('station-text'),
-            controller: _text,
+            controller: draft,
             label: 'Consigne courte',
-            enabled: !offline,
+            enabled: feed.stationSerialConnected,
             ready: ready,
             buttonLabel: feed.operatorCoolingDown
                 ? 'Patientez'
@@ -479,11 +641,7 @@ class _StationComposerState extends State<_StationComposer> {
           ),
           if (status != null) ...[
             const SizedBox(height: 6),
-            _SendStatus(
-              status,
-              failed: offline || feed.rfScanActive || feed.operatorFailed,
-              okColor: qgColor,
-            ),
+            _SendStatus(status, failed: failed, okColor: qgColor),
           ],
         ],
       ),

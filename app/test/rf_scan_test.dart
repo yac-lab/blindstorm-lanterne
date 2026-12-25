@@ -13,6 +13,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/console.dart' hide expectNoLayoutError;
 import 'support/fakes.dart';
 import 'support/frames.dart';
 
@@ -430,6 +431,7 @@ void main() {
           addTearDown(feed.dispose);
           await tester.pumpWidget(host(feed));
           await tester.pump();
+          await openDiagnostic(tester);
           expect(find.text('Balayage RF (BLE + Wi-Fi)'), findsOneWidget);
           expect(find.text('Aucun bilan RF reçu.'), findsOneWidget);
 
@@ -492,14 +494,15 @@ void main() {
             findsOneWidget,
           );
           expect(find.text('EN COURS'), findsOneWidget);
-          expect(
-            find.text('Balayage RF en cours · la Sonde n’écoute pas la LoRa.'),
-            findsOneWidget,
-          );
           final fast = tester.widget<FilledButton>(
             find.byKey(const ValueKey('rf-scan-fast')),
           );
           expect(fast.onPressed, isNull);
+          await openOperator(tester);
+          expect(
+            find.text('Balayage RF en cours · la Sonde n’écoute pas la LoRa.'),
+            findsOneWidget,
+          );
           expectNoLayoutError(tester);
           await drain(tester);
         },
@@ -515,18 +518,21 @@ void main() {
           addTearDown(feed.dispose);
           await tester.pumpWidget(host(feed));
           await tester.pump();
+          await openDiagnostic(tester);
           expect(find.text('PRÊT'), findsOneWidget);
 
           await tester.ensureVisible(find.text(RfScanMode.full.label));
           await tester.tap(find.text(RfScanMode.full.label));
           await tester.pump();
           expect(decoded(probe.written.single), 'SCAN_RF:FULL\n');
+          await openOperator(tester);
           expect(
             find.text(
               'Balayage RF en cours · LoRa en veille, envoi possible après le bilan.',
             ),
             findsOneWidget,
           );
+          await openDiagnostic(tester);
 
           probe.deliver(
             rfScanBytes(
@@ -562,6 +568,7 @@ void main() {
       addTearDown(feed.dispose);
       await tester.pumpWidget(host(feed));
       await tester.pump();
+      await openDiagnostic(tester);
       expect(find.byType(RfScanPanel), findsNothing);
       await drain(tester);
     });

@@ -1,3 +1,4 @@
+import 'package:blindstorm/decision_panel.dart';
 import 'package:blindstorm/display_state.dart';
 import 'package:blindstorm/feed.dart';
 import 'package:blindstorm/main.dart';
@@ -6,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/console.dart';
 import 'support/fakes.dart';
 
 class FixtureFeed extends BlindStormFeed {
@@ -124,6 +126,7 @@ void main() {
     final feed = FixtureFeed()..reading = sample(ble: null);
     addTearDown(feed.dispose);
     await tester.pumpWidget(host(feed));
+    await openDiagnostic(tester);
     expect(find.text('RF · veille'), findsOneWidget);
     expect(find.text('Source & connexion'), findsNothing);
 
@@ -151,6 +154,7 @@ void main() {
       ..reading = sample();
     addTearDown(feed.dispose);
     await tester.pumpWidget(host(feed));
+    await openDiagnostic(tester);
     expect(find.textContaining('LIVE ·'), findsOneWidget);
     expect(find.text('IMU · Sonde immobile'), findsOneWidget);
     feed.publish(sample(flags: 0));
@@ -176,11 +180,9 @@ void main() {
         addTearDown(feed.dispose);
         await tester.pumpWidget(host(feed));
         await tester.pump();
-        expect(find.byType(RadarScope), findsOneWidget);
-        expect(find.text('Source & connexion'), findsNothing);
-        expect(find.text('DÉMO · REJEU LOCAL'), findsOneWidget);
-        expect(find.text('Décision'), findsOneWidget);
-        expect(find.text('DONNÉES REJOUÉES'), findsOneWidget);
+        expect(find.byType(DecisionPanel), findsOneWidget);
+        expect(find.byType(RadarScope), findsNothing);
+        expect(find.text('Démonstration · données rejouées'), findsOneWidget);
         await tester.tap(find.text('Activer le son'));
         await tester.pump();
         expect(feed.soundRequests, 1);
@@ -190,14 +192,17 @@ void main() {
         expect(feed.soundEnabled, isFalse);
         expect(feed.player.stops, greaterThan(0));
         expect(find.text('Activer le son'), findsOneWidget);
+        await openDiagnostic(tester);
+        expect(find.byType(RadarScope), findsOneWidget);
         expect(find.byType(GateProfile), findsOneWidget);
-        await tester.ensureVisible(find.text('Télémétrie avancée'));
-        await tester.tap(find.text('Télémétrie avancée'));
-        await tester.pumpAndSettle();
+        expect(find.text('DÉMO · REJEU LOCAL'), findsOneWidget);
         expect(find.text('Capteurs Sonde'), findsOneWidget);
-        expect(find.text('Journal des événements'), findsOneWidget);
+        expect(find.text('Source & connexion'), findsNothing);
+        await openSource(tester);
+        expect(inDialog(find.text('Source & connexion')), findsOneWidget);
         await tester.pumpWidget(host(feed, scale: 1.5));
         await tester.pumpAndSettle();
+        expectNoLayoutError(tester, 'texte × 1,5');
         await tester.pumpWidget(const SizedBox());
       },
     );
@@ -214,19 +219,17 @@ void main() {
         ..reading = sample();
       addTearDown(feed.dispose);
       await tester.pumpWidget(host(feed));
-      expect(find.text('STATION · SÉRIE'), findsOneWidget);
-      expect(find.text('RF · 2 appareils BLE'), findsOneWidget);
-      expect(find.text('Écho non confirmé · environ 2,5 m'), findsOneWidget);
       expect(find.text('En attente d’une alerte confirmée'), findsOneWidget);
-      final replay = find.ancestor(
-        of: find.byIcon(Icons.play_circle_outline),
-        matching: find.byWidgetPredicate((widget) => widget is TextButton),
-      );
+      final replay = find.widgetWithText(OutlinedButton, 'Réécouter');
       expect(
-        tester.widget<TextButton>(replay).onPressed,
+        tester.widget<OutlinedButton>(replay).onPressed,
         isNull,
         reason: 'réécoute visible, inactive sans annonce',
       );
+      await openDiagnostic(tester);
+      expect(find.text('STATION · SÉRIE'), findsOneWidget);
+      expect(find.text('RF · 2 appareils BLE'), findsOneWidget);
+      expect(find.text('Écho non confirmé · environ 2,5 m'), findsOneWidget);
       feed.publish(sample(shock: 120));
       await tester.pump();
       feed.publish(sample(flags: 4));
@@ -255,13 +258,12 @@ void main() {
       }, asset: 'assets/audio/static.mp3');
       feed.soundEnabled = true;
       feed.publish(confirmed);
-      await tester.pump();
+      await openOperator(tester);
       expect(
         tester.widget<Text>(find.text('Prezans konfime.')).style!.color,
         alertRed,
       );
-      await tester.ensureVisible(find.text('Réécouter l’annonce'));
-      await tester.tap(find.text('Réécouter l’annonce'));
+      await tester.tap(replay);
       expect(feed.replayRequests, 1);
       await tester.pumpWidget(const SizedBox());
     },
@@ -299,6 +301,49 @@ void main() {
     expect(link.lossPct, isNull);
   });
 
+  testWidgets('La dernière lecture survit à une coupure et reste datée', (
+    tester,
+  ) async {
+    var now = DateTime(2026, 12, 5, 20);
+    final link = LinkMonitor(clock: () => now);
+    var ticks = 0;
+    link.addListener(() => ticks++);
+    final reading = sample();
+    link.update(reading, live: true, source: 'Station');
+    expect((link.lastReading, link.lastReadingAt), (reading, now));
+    final received = now;
+
+    // Coupure : l’âge des valeurs continue d’avancer à l’écran.
+    link.update(null, live: false, source: 'Station');
+    now = now.add(const Duration(seconds: 3));
+    await tester.pump(const Duration(seconds: 3));
+    expect(ticks, 3);
+    expect((link.lastReading, link.lastReadingAt), (reading, received));
+    expect(link.age, isNull, reason: 'aucune liaison');
+
+    // Autre source : plus rien de l’ancienne, et plus de minuterie.
+    link.update(null, live: false, source: 'Démo');
+    expect((link.lastReading, link.lastReadingAt), (null, null));
+    await tester.pump(const Duration(seconds: 3));
+    expect(ticks, 3);
+    link.dispose();
+  });
+
+  test('Durées et heures : courtes, et datées si ce n’est pas aujourd’hui', () {
+    expect(
+      [
+        const Duration(milliseconds: 6900),
+        const Duration(seconds: 59),
+        const Duration(seconds: 185),
+        const Duration(hours: 1, minutes: 2, seconds: 59),
+      ].map(durationText),
+      ['6 s', '59 s', '3 min 5 s', '1 h 2 min'],
+    );
+    final time = DateTime(2026, 12, 23, 9, 5, 7);
+    expect(momentText(time, DateTime(2026, 12, 23, 23, 59)), '09:05:07');
+    expect(momentText(time, DateTime(2026, 12, 24)), '23/12 09:05:07');
+  });
+
   testWidgets('Nous signalons une liaison muette sans figer l’alerte', (
     tester,
   ) async {
@@ -314,7 +359,7 @@ void main() {
     feed.voice = VoiceAlert({'alert_id': 3, 'text': 'Prezans konfime.'});
     addTearDown(feed.dispose);
     await tester.pumpWidget(host(feed, link: link));
-    expect(find.text('Alerte confirmée'), findsWidgets);
+    expect(find.text('Alerte confirmée'), findsOneWidget);
     expect(
       tester.widget<Text>(find.text('Prezans konfime.')).style!.color,
       alertRed,
@@ -323,20 +368,24 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     expect(find.text('Sonde muette'), findsOneWidget);
     expect(find.text('depuis 7 s'), findsOneWidget);
-    expect(find.text('SONDE MUETTE'), findsOneWidget);
-    expect(find.text('Alerte confirmée'), findsOneWidget, reason: 'légende');
-    expect(find.textContaining('Dernière alerte'), findsOneWidget);
-    expect(find.text('20:00:00 · Présence immobile'), findsOneWidget);
-    expect(find.text('RF · veille'), findsOneWidget);
-    expect(find.text('IMU · inconnue'), findsOneWidget);
-    expect(find.textContaining('SILENCE · 7 s'), findsOneWidget);
+    expect(find.text('Sonde muette depuis 7 s'), findsOneWidget);
+    expect(find.text('Alerte confirmée'), findsNothing);
+    expect(find.text('Dernières alertes'), findsOneWidget);
+    expect(find.text('20:00:00'), findsOneWidget);
+    expect(find.text(' · Présence immobile'), findsOneWidget);
     expect(
       tester.widget<Text>(find.text('Prezans konfime.')).style!.color,
       isNot(alertRed),
     );
+    await openDiagnostic(tester);
+    expect(find.text('SONDE MUETTE'), findsOneWidget);
+    expect(find.text('RF · veille'), findsOneWidget);
+    expect(find.text('IMU · inconnue'), findsOneWidget);
+    expect(find.textContaining('SILENCE · 7 s'), findsOneWidget);
+    await openOperator(tester);
     feed.publish(sample(seq: 2));
     await tester.pump();
-    expect(find.text('Rien détecté'), findsNWidgets(2)); // décision + légende
+    expect(find.text('Rien détecté'), findsOneWidget);
     expect(find.text('Sonde muette'), findsNothing);
     await tester.pumpWidget(const SizedBox());
     link.dispose();
@@ -382,6 +431,7 @@ void main() {
       }, DateTime.now());
     addTearDown(feed.dispose);
     await tester.pumpWidget(host(feed));
+    await openDiagnostic(tester);
     expect(find.text('2 · pic 4'), findsOneWidget);
     expect(find.text('ANALYSE TEMPORELLE · 30 S · STATION'), findsOneWidget);
     expect(find.text('Régulières · ~3,0 s'), findsOneWidget);
@@ -400,7 +450,7 @@ void main() {
     );
     feed.publish(sample(state: 'confirmed', seq: 43));
     await tester.pump();
-    expect(find.text('2 épisodes · rythme non établi'), findsOneWidget);
+    expect(find.text('2 frappes · rythme non établi'), findsOneWidget);
     expect(find.text('Inconnue'), findsOneWidget);
     feed.assessment = Assessment({
       ...assessmentData(),
@@ -436,12 +486,12 @@ void main() {
     }, asset: 'assets/audio/static.mp3');
     addTearDown(feed.dispose);
     await tester.pumpWidget(host(feed, link: link));
-    expect(find.text('Son coupé · aucune lecture automatique'), findsOneWidget);
-    expect(find.text('Réactiver le son et réécouter'), findsOneWidget);
+    expect(find.text('alerte en cours · son coupé'), findsOneWidget);
+    expect(find.text('Réactiver le son\net réécouter'), findsOneWidget);
     await tester.tap(find.text('Activer le son'));
     await tester.pump();
     expect(feed.lastReplay, isTrue);
-    expect(find.text('Son coupé · aucune lecture automatique'), findsNothing);
+    expect(find.text('alerte en cours'), findsOneWidget);
     await tester.tap(find.text('Couper le son'));
     await tester.pump();
     expect(feed.soundEnabled, isFalse);
@@ -455,10 +505,7 @@ void main() {
     feed.publish(sample(seq: 44));
     await tester.pump();
     expect(announcement(), ink.withValues(alpha: .7));
-    expect(
-      find.text('Annonce précédente · plus d’alerte en cours'),
-      findsOneWidget,
-    );
+    expect(find.text('précédente · plus d’alerte en cours'), findsOneWidget);
     await tester.tap(find.text('Activer le son'));
     await tester.pump();
     expect(feed.lastReplay, isFalse);
@@ -482,15 +529,16 @@ void main() {
         ..assessment = Assessment(assessmentData(), DateTime.now());
       addTearDown(feed.dispose);
       await tester.pumpWidget(host(feed, scale: scale));
+      expect(find.byType(DecisionPanel), findsOneWidget);
+      expectNoLayoutError(tester, 'Vue Opérateur');
+      await openDiagnostic(tester);
       expect(find.text('SONDE · USB-OTG'), findsOneWidget);
-      expect(find.text('Décision'), findsOneWidget);
       expect(find.text('RF · 2 appareils BLE'), findsOneWidget);
-      await tester.ensureVisible(find.text('Télémétrie avancée'));
-      await tester.tap(find.text('Télémétrie avancée'));
-      await tester.pumpAndSettle();
       expect(find.text('Diagnostic USB-OTG'), findsOneWidget);
-      expect(find.textContaining('Ouvrir Sonde'), findsOneWidget);
-      expect(tester.takeException(), isNull);
+      expectNoLayoutError(tester, 'Vue Diagnostic');
+      await openSource(tester);
+      expect(inDialog(find.textContaining('Ouvrir Sonde')), findsOneWidget);
+      expectNoLayoutError(tester, 'Source');
       await tester.pumpWidget(const SizedBox());
     });
   }

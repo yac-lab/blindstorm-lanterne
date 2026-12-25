@@ -1,144 +1,16 @@
-import 'dart:async';
-
 import 'package:blindstorm/decision_panel.dart';
 import 'package:blindstorm/display_state.dart';
 import 'package:blindstorm/feed.dart';
-import 'package:blindstorm/main.dart';
 import 'package:blindstorm/sensor_mute.dart';
 import 'package:blindstorm/tactical.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/console.dart';
 import 'support/fakes.dart';
 import 'support/frames.dart';
 
 const ranged = 'Rien détecté (portée d’environ 1 m)';
-
-/// Plus longue annonce créole de la Station (classe `static`).
-const announcement =
-    'Atansyon! Sanble gen yon moun imobil detekte nan zòn nan. Verifye ak prekosyon.';
-
-/// Console complète sur un flux réel, avec une horloge commune au flux, à la
-/// surveillance de liaison et à l’écran.
-class Bench {
-  Bench(this.tester, {this.probe}) {
-    feed = BlindStormFeed(
-      player: FakeVoicePlayer(),
-      probe: probe ?? FakeProbeLink(supported: false),
-      connector: (_) {
-        final socket = FakeSocket();
-        sockets.add(socket);
-        return socket;
-      },
-      clock: () => now,
-      stationSupported: probe == null,
-    );
-    link = LinkMonitor(clock: () => now);
-  }
-
-  final WidgetTester tester;
-  final FakeProbeLink? probe;
-  final sockets = <FakeSocket>[];
-  late final BlindStormFeed feed;
-  late final LinkMonitor link;
-  var now = DateTime(2026, 12, 24, 9);
-  int _seq = 0;
-
-  FakeSocket get socket => sockets.last;
-
-  Future<void> open(Size size, {double scale = 1}) async {
-    await tester.binding.setSurfaceSize(size);
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: tacticalTheme(),
-        localizationsDelegates: GlobalMaterialLocalizations.delegates,
-        supportedLocales: const [Locale('fr')],
-        builder: (context, child) => MediaQuery(
-          data: MediaQuery.of(context).copyWith(
-            disableAnimations: true,
-            textScaler: TextScaler.linear(scale),
-          ),
-          child: child!,
-        ),
-        home: Console(feed: feed, link: link),
-      ),
-    );
-    await tester.pump();
-  }
-
-  Future<void> close() async {
-    await tester.pumpWidget(const SizedBox());
-    feed.dispose();
-    link.dispose();
-    await tester.binding.setSurfaceSize(null);
-  }
-
-  /// Remet un événement au flux, puis dessine l’écran qui en résulte.
-  Future<void> settle() async {
-    await tester.pump();
-    await tester.pump();
-  }
-
-  Future<void> connect({bool gateway = true}) async {
-    feed.connect('ws://127.0.0.1:8765');
-    socket.emit('status', {'scenario': null, 'serial_connected': gateway});
-    await settle();
-  }
-
-  /// Trame reçue par la Station, [after] la précédente.
-  Future<void> frame({
-    String state = 'idle',
-    String classification = 'static',
-    int flags = 0x01,
-    int? dist = 100,
-    Duration after = const Duration(seconds: 1),
-  }) async {
-    await wait(after);
-    socket.emit(
-      'telemetry',
-      serialData(
-        classification: state == 'idle' ? 'absent' : classification,
-        state: state,
-        flags: flags,
-        dist: dist,
-        seq: ++_seq,
-      ),
-    );
-    await settle();
-  }
-
-  /// Alerte confirmée, journalisée comme par la Station.
-  Future<void> alert({String classification = 'static'}) async {
-    await frame(state: 'confirmed', classification: classification);
-    socket
-      ..emit('alert', {
-        ...serialData(classification: classification, state: 'confirmed'),
-        'alert_id': _seq,
-      }, timestampMs: now.millisecondsSinceEpoch)
-      ..emit('voice', {
-        'alert_id': _seq,
-        'language': 'ht',
-        'text': announcement,
-        'mime': 'audio/mpeg',
-        'audio_base64': 'QUJD',
-      });
-    await settle();
-  }
-
-  Future<void> wait(Duration duration) async {
-    now = now.add(duration);
-    await tester.pump(duration);
-  }
-
-  Future<void> cut() async {
-    unawaited(socket.incoming.close());
-    await settle();
-  }
-
-  double top(Finder finder) => tester.getTopLeft(finder).dy;
-}
 
 Finder inPanel(Finder finder) =>
     find.descendant(of: find.byType(DecisionPanel), matching: finder);
@@ -156,22 +28,9 @@ void expectPanel(String title, String qualifier, [String? what, String? why]) {
   );
 }
 
-void expectNoLayoutError(WidgetTester tester, String reason) {
-  final error = tester.takeException();
-  expect(error, isNull, reason: '$reason : $error');
-}
-
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  // Largeurs réelles : la police de test est bien plus large que NotoSans. Les
-  // captures de Démo sont lues ici, hors du temps simulé : chaque console les a
-  // sous la main et pourrait les rejouer.
-  setUpAll(() async {
-    await rootBundle.loadString('assets/radar_replay.json');
-    await (FontLoader(
-      'NotoSans',
-    )..addFont(rootBundle.load('assets/fonts/NotoSans.ttf'))).load();
-  });
+  setUpAll(loadConsoleAssets);
 
   testWidgets('Textes par état : en clair, sans pourcentage ni certitude', (
     tester,
@@ -182,7 +41,7 @@ void main() {
       'Aucune source',
       'rien n’est mesuré',
       'Station non connectée',
-      'Choisissez « Station locale » dans « Télémétrie avancée ».',
+      'Touchez « Source » en haut, puis « Station locale ».',
     );
 
     await bench.connect(gateway: false);
@@ -239,7 +98,7 @@ void main() {
       'Écoute structurelle · choc détecté',
       'Au moins deux coups nets rapprochés.',
     );
-    expect(find.text('Dernière alerte · 2 au journal'), findsOneWidget);
+    expect(find.text('Historique (2)'), findsOneWidget);
 
     for (var i = 0; i < 6; i++) {
       await bench.frame(flags: 0);
@@ -256,6 +115,48 @@ void main() {
       'Le capteur radar ne répond plus',
     );
     expectNoLayoutError(tester, 'textes');
+    await bench.close();
+  });
+
+  testWidgets('Frappes régulières : signalées, jamais avec « aucun indice »', (
+    tester,
+  ) async {
+    final bench = Bench(tester);
+    await bench.open(const Size(375, 812));
+    await bench.connect();
+    await bench.frame();
+    final knocks = inPanel(find.textContaining('Frappes régulières'));
+    Future<void> assess({bool regular = true}) async {
+      bench.socket.emit('assessment', assessmentData(regular: regular));
+      await bench.settle();
+    }
+
+    await assess(regular: false);
+    expect(knocks, findsNothing);
+    await assess();
+    expect(tester.widget<Text>(knocks).style!.color, amber);
+    expectPanel(
+      'Rien détecté',
+      '(portée d’environ 1 m)',
+      'Frappes récentes à vérifier',
+    );
+    expect(inPanel(find.textContaining('Aucun indice')), findsNothing);
+    await bench.alert(classification: 'structural_knock');
+    expectPanel(
+      'Alerte confirmée',
+      'en cours',
+      'Écoute structurelle · choc détecté',
+    );
+    expect(knocks, findsOneWidget);
+    expect(
+      inPanel(find.textContaining('environ 1 m')),
+      findsNothing,
+      reason: 'le piézo ne mesure aucune distance',
+    );
+
+    // Une Sonde qui bouge fabrique elle-même des chocs.
+    await bench.frame(flags: 0);
+    expect(knocks, findsNothing);
     await bench.close();
   });
 
@@ -284,23 +185,21 @@ void main() {
     idle(1);
     await tester.pump();
     expectPanel('Rien détecté', '(portée d’environ 1 m)');
-    expect(
-      rippleTone(
-        tester.widget<RadarScope>(find.byType(RadarScope)).decision.verdict,
-      ).$1,
-      emerald,
-    );
+    await bench.showDiagnostic();
+    Verdict scope() =>
+        tester.widget<RadarScope>(find.byType(RadarScope)).decision.verdict;
+    expect(rippleTone(scope()).$1, emerald);
 
     await bench.feed.setSensorMute(ProbeSensor.radar.wire, true);
     idle(2);
     await tester.pump();
+    expect(scope(), Verdict.waiting, reason: 'ondes grises');
+    await bench.showOperator();
     expectPanel(
       'Mesure partielle',
       'Radar coupé',
       'Rien détecté par les capteurs actifs',
     );
-    final scope = tester.widget<RadarScope>(find.byType(RadarScope));
-    expect(scope.decision.verdict, Verdict.waiting, reason: 'ondes grises');
 
     // Débranchée : la raison n’est écrite qu’une fois à l’écran.
     probe.unplug();
@@ -308,7 +207,7 @@ void main() {
     expectPanel(
       'Sonde débranchée',
       'lecture arrêtée',
-      'Aucune mesure : état réel inconnu',
+      'État réel inconnu depuis 09:00:00',
     );
     expect(find.textContaining('Rebranchez-la'), findsOneWidget);
     expectNoLayoutError(tester, 'USB-OTG');
@@ -327,22 +226,22 @@ void main() {
       expectPanel(
         'Station injoignable',
         'reconnexion automatique',
-        'Aucune mesure : état réel inconnu',
+        'État réel inconnu depuis 09:00:01',
       );
-      expect(find.text('STATION · SÉRIE'), findsOneWidget);
-      expect(find.text('COUPÉE'), findsOneWidget);
-      expect(find.text('LIAISON COUPÉE'), findsOneWidget);
-      expect(find.textContaining('DÉMO'), findsNothing);
+      expect(find.textContaining('Démonstration'), findsNothing);
       expect(find.text('Lancer la démonstration'), findsNothing);
       expect(find.text(announcement), findsOneWidget);
-      expect(find.text('09:00:01 · Présence immobile'), findsOneWidget);
-      expect(
-        find.text('Annonce précédente · état actuel inconnu'),
-        findsOneWidget,
-      );
+      expect(find.text('09:00:01'), findsOneWidget);
+      expect(find.text(' · Présence immobile'), findsOneWidget);
+      expect(find.text('précédente · état actuel inconnu'), findsOneWidget);
       await bench.wait(const Duration(seconds: 1));
       if (!bench.socket.closed) await bench.cut();
     }
+    await bench.showDiagnostic();
+    expect(find.text('STATION · SÉRIE'), findsOneWidget);
+    expect(find.text('COUPÉE'), findsOneWidget);
+    expect(find.text('LIAISON COUPÉE'), findsOneWidget);
+    expect(find.textContaining('DÉMO'), findsNothing);
     expectNoLayoutError(tester, 'Station coupée');
     await bench.close();
   });
@@ -360,11 +259,14 @@ void main() {
     expectPanel(
       'Sonde muette',
       'depuis 6 s',
-      'Aucune mesure : état réel inconnu',
+      'État réel inconnu depuis 09:00:01',
     );
-    expect(find.text('09:00:01 · Présence immobile'), findsOneWidget);
-    expect(find.text('Dernière alerte · 1 au journal'), findsOneWidget);
+    expect(find.text('Sonde muette depuis 6 s'), findsOneWidget);
+    expect(find.text(' · Présence immobile'), findsOneWidget);
+    expect(find.text('Historique (1)'), findsOneWidget);
+    await bench.showDiagnostic();
     expect(find.text('SONDE MUETTE'), findsOneWidget);
+    await bench.showOperator();
     await bench.frame();
     expectPanel('Rien détecté', '(portée d’environ 1 m)');
     await bench.close();
@@ -381,15 +283,20 @@ void main() {
     bench.socket.emit('error', {'code': 'serial_lost'});
     await bench.settle();
     expectPanel('Passerelle absente', 'reconnexion automatique');
+    await bench.showDiagnostic();
     expect(tester.widget<Text>(find.text('COUPÉE')).style!.color, amber);
     expect(find.text('IMU · inconnue'), findsOneWidget);
     expect(find.text(BlindStormFeed.gatewayLostMessage), findsNothing);
 
     await bench.cut();
     expect(find.text(BlindStormFeed.stationLostMessage), findsNothing);
+    await openSource(tester);
     bench.feed.connect('http://exemple');
     await bench.settle();
-    expect(find.textContaining('Saisissez une URL WebSocket'), findsOneWidget);
+    expect(
+      inDialog(find.textContaining('Saisissez une URL WebSocket')),
+      findsOneWidget,
+    );
     expect(bench.feed.sourceState, SourceState.stationLost);
     await bench.close();
   });
@@ -400,18 +307,20 @@ void main() {
     const notice =
         'Enregistrement de la session arrêté · Disque plein. '
         'Mesures et alertes continuent.';
+    final reason = find.text('Disque plein');
     final bench = Bench(tester);
     await bench.open(const Size(375, 812));
     await bench.connect();
     await bench.alert();
-    expect(find.text(notice), findsNothing);
+    expect(reason, findsNothing);
     bench.socket.emit('status', {
       'scenario': null,
       'serial_connected': true,
       'journal_error': 'Disque plein',
     });
     await bench.settle();
-    expect(tester.widget<Text>(find.text(notice)).style!.color, amber);
+    expect(tester.widget<Text>(reason).style!.color, amber);
+    expect(find.text('Sonde reliée'), findsOneWidget);
     expectPanel('Alerte confirmée', 'en cours', 'Présence immobile');
     await bench.frame(state: 'confirmed');
     expectPanel('Alerte confirmée', 'en cours', 'Présence immobile');
@@ -421,18 +330,23 @@ void main() {
       ..emit('error', {'code': 'serial_lost'})
       ..emit('error', {'code': 'type_futur'});
     await bench.settle();
-    expect(find.text(notice), findsOneWidget);
+    expect(reason, findsOneWidget);
+    await bench.showDiagnostic();
+    expect(reason, findsOneWidget, reason: 'ligne d’état des deux vues');
+    expect(tester.widget<Text>(find.text(notice)).style!.color, amber);
     expect(find.text('La Station a signalé une erreur.'), findsOneWidget);
     expectNoLayoutError(tester, 'Deux avis');
 
     // Station relancée : elle enregistre à nouveau, l’avis disparaît.
     await bench.cut();
+    expect(reason, findsNothing);
     expect(find.text(notice), findsNothing);
     await bench.wait(const Duration(seconds: 3));
     bench.socket.emit('status', {'scenario': null, 'serial_connected': true});
     await bench.settle();
+    expect(reason, findsNothing);
+    await bench.showOperator();
     expectPanel('Sonde en attente', 'aucune Trame reçue');
-    expect(find.text(notice), findsNothing);
     await bench.close();
   });
 
@@ -441,109 +355,26 @@ void main() {
   ) async {
     final bench = Bench(tester);
     await bench.open(const Size(375, 812));
+    const replayed = 'Démonstration · données rejouées';
     await bench.wait(const Duration(seconds: 30));
-    expect(find.textContaining('DÉMO'), findsNothing);
-    await tester.ensureVisible(find.text('Lancer la démonstration'));
+    expect(find.text(replayed), findsNothing);
+    expect(find.text('Source'), findsOneWidget);
     await tester.tap(find.text('Lancer la démonstration'));
     await bench.wait(const Duration(milliseconds: 200));
+    expect(find.text(replayed), findsOneWidget);
+    expect(find.text('Démo'), findsOneWidget);
+    await bench.showDiagnostic();
+    expect(find.text(replayed), findsOneWidget);
     expect(find.text('DÉMO · REJEU LOCAL'), findsOneWidget);
-    expect(find.text('DONNÉES REJOUÉES'), findsOneWidget);
+    expect(find.text('ACTUELLES'), findsNothing);
     expect(find.byType(GateProfile), findsOneWidget);
-    await tester.ensureVisible(find.text('Arrêter la démonstration'));
+    await bench.showOperator();
     await tester.tap(find.text('Arrêter la démonstration'));
     await tester.pump();
-    expect(find.text('DONNÉES REJOUÉES'), findsNothing);
+    expect(find.text(replayed), findsNothing);
     expectPanel('Aucune source', 'rien n’est mesuré');
     await bench.close();
   });
-
-  for (final size in const [
-    Size(360, 740),
-    Size(375, 812),
-    Size(768, 1024),
-    Size(900, 800),
-    Size(1200, 800),
-    Size(1440, 900),
-  ]) {
-    testWidgets(
-      'Décision avant le scope, rien ne se déplace à ${size.width.toInt()} px',
-      (tester) async {
-        final bench = Bench(tester);
-        await bench.open(size);
-        await bench.connect();
-        await bench.frame();
-        // Du haut de l’écran jusqu’à la carte placée sous le scope.
-        List<double> places() => [
-          bench.top(find.text('Décision')),
-          bench.top(find.byType(RadarScope)),
-          bench.top(
-            find.text(
-              size.width >= 900
-                  ? 'Messages terrain (LoRa)'
-                  : 'Annonce · créole haïtien',
-            ),
-          ),
-        ];
-        final expected = places();
-        expect(expected, orderedEquals([...expected]..sort()));
-        expect(
-          expected.first,
-          lessThan(size.height / 4),
-          reason: 'décision lisible sans défiler',
-        );
-
-        // Carte suivante : fixe dès la première annonce, dont le texte prend
-        // plus de place que « En attente d’une alerte confirmée ».
-        final next = find.text('Messages terrain (LoRa)');
-        double? announced;
-        Future<void> check(String state) async {
-          final now = places();
-          for (final (index, top) in now.indexed) {
-            expect(
-              top,
-              moreOrLessEquals(expected[index], epsilon: .01),
-              reason: 'élément $index déplacé : $state',
-            );
-          }
-          if (bench.feed.voice != null) {
-            announced ??= bench.top(next);
-            expect(
-              bench.top(next),
-              moreOrLessEquals(announced!, epsilon: .01),
-              reason: 'carte sous l’annonce déplacée : $state',
-            );
-          }
-          expectNoLayoutError(tester, state);
-        }
-
-        await bench.frame(flags: 0);
-        await check('Sonde en mouvement (badge IMU)');
-        await bench.frame(flags: 0x05, dist: null);
-        await check('radar perdu');
-        await bench.frame(dist: 250);
-        await bench.frame(dist: null);
-        await bench.frame(state: 'suspect');
-        await bench.frame(state: 'suspect');
-        await check('indice');
-        await bench.frame(state: 'suspect', classification: 'structural_knock');
-        await bench.frame(state: 'suspect', classification: 'structural_knock');
-        await check('indice de choc');
-        await bench.alert(classification: 'structural_knock');
-        await check('alerte');
-        await bench.frame(dist: 800);
-        await bench.frame();
-        await check('alerte maintenue');
-        await bench.wait(const Duration(seconds: 7));
-        await check('Sonde muette');
-        bench.socket.emit('error', {'code': 'serial_lost'});
-        await bench.settle();
-        await check('Passerelle absente');
-        await bench.cut();
-        await check('Station coupée');
-        await bench.close();
-      },
-    );
-  }
 
   testWidgets('Texte agrandi : aucun débordement, rien de tronqué', (
     tester,
@@ -561,6 +392,8 @@ void main() {
       );
       await bench.alert(classification: 'structural_knock');
       expectNoLayoutError(tester, 'texte × $scale');
+      await bench.showDiagnostic();
+      expectNoLayoutError(tester, 'Diagnostic, texte × $scale');
       await bench.close();
     }
   });

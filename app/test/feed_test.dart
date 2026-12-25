@@ -412,7 +412,11 @@ void main() {
       (tester) async {
         final h = Harness();
         final link = LinkMonitor(clock: () => h.now);
-        void syncLink() => link.update(h.feed.reading, live: h.feed.liveSource);
+        void syncLink() => link.update(
+          h.feed.reading,
+          live: h.feed.liveSource,
+          source: h.feed.demoActive ? 'Démo' : 'Station',
+        );
         h.feed.addListener(syncLink);
         addTearDown(() {
           h.feed.dispose();

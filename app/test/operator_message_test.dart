@@ -12,6 +12,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/console.dart' hide expectNoLayoutError;
 import 'support/fakes.dart';
 import 'support/frames.dart';
 
@@ -206,25 +207,30 @@ void main() {
         addTearDown(feed.dispose);
         await tester.pumpWidget(host(feed));
         await tester.pump();
-        expect(find.text('Message au QG (LoRa)'), findsOneWidget);
-        expect(find.text('Messages terrain (LoRa)'), findsNothing);
+        expect(find.text('Messages au QG'), findsOneWidget);
+        expect(find.text('Messages à la Sonde'), findsNothing);
 
         await tester.ensureVisible(find.text('Victime localisée'));
         await tester.tap(find.text('Victime localisée'));
         await tester.pump();
         expect(probe.written.map(decoded), ['MSG:Victime localisée\n']);
-        expect(
-          find.text('Transmis à la Sonde · « Victime localisée »'),
-          findsOneWidget,
-        );
-        expect(find.text('Patientez'), findsOneWidget);
+        const sent = 'Transmis à la Sonde · « Victime localisée »';
+        expect(find.text(sent), findsOneWidget);
+
+        // Texte libre : messagerie complète, sur le même état d’envoi.
+        await openMessaging(tester);
+        expect(inDialog(find.text('Message au QG (LoRa)')), findsOneWidget);
+        expect(inDialog(find.text(sent)), findsOneWidget);
+        expect(inDialog(find.text('Patientez')), findsOneWidget);
         await tester.pump(BlindStormFeed.operatorCooldown);
 
         await tester.enterText(
           find.byKey(const ValueKey('operator-text')),
           'Deux blessés sous la dalle',
         );
-        await tester.pump();
+        // Panneau refermé en cours de saisie : le texte est gardé.
+        await closePanel(tester);
+        await openMessaging(tester);
         expect(find.text('27/48'), findsOneWidget);
         await tester.tap(find.text('Envoyer'));
         await tester.pump();
@@ -232,6 +238,7 @@ void main() {
         expect(find.text('Deux blessés sous la dalle'), findsNothing);
         expectNoLayoutError(tester);
 
+        await closePanel(tester);
         await tester.runAsync(feed.disconnectProbe);
         await tester.pump(BlindStormFeed.operatorCooldown);
         expect(
@@ -306,11 +313,11 @@ void main() {
         addTearDown(feed.dispose);
         await tester.pumpWidget(host(feed));
         await tester.pump();
-        expect(find.text('Messages terrain (LoRa)'), findsOneWidget);
-        expect(
-          find.text('Aucun message terrain reçu · écoute LoRa active.'),
-          findsOneWidget,
-        );
+        const none = 'Aucun message terrain reçu · écoute LoRa active.';
+        expect(find.text(none), findsOneWidget);
+        await openMessaging(tester);
+        expect(inDialog(find.text('Messages terrain (LoRa)')), findsOneWidget);
+        expect(inDialog(find.text(none)), findsOneWidget);
         expect(find.text('Message au QG (LoRa)'), findsNothing);
 
         for (var seq = 0; seq < 6; seq++) {
@@ -324,10 +331,9 @@ void main() {
           );
         }
         await tester.pump();
-        await tester.ensureVisible(find.text('Messages terrain (LoRa)'));
         expect(find.text('6 REÇUS'), findsOneWidget);
         expect(
-          find.text('Accès bloqué côté nord, passer par l’est'),
+          inDialog(find.text('Accès bloqué côté nord, passer par l’est')),
           findsOneWidget,
         );
         expect(find.textContaining('· Sonde 7'), findsNWidgets(5));
@@ -338,6 +344,13 @@ void main() {
         await tester.pump();
         expect(find.text('M0'), findsOneWidget);
         expectNoLayoutError(tester);
+
+        // Panneau fermé : le dernier message reste sur la Vue Opérateur.
+        await closePanel(tester);
+        expect(
+          find.text('Accès bloqué côté nord, passer par l’est'),
+          findsOneWidget,
+        );
         await tester.pumpWidget(const SizedBox());
       });
     }
@@ -347,8 +360,8 @@ void main() {
       addTearDown(feed.dispose);
       await tester.pumpWidget(host(feed));
       await tester.pump();
-      expect(find.byType(FieldMessagesPanel), findsNothing);
-      expect(find.byType(OperatorComposer), findsNothing);
+      expect(find.byType(QuickMessages), findsNothing);
+      expect(find.text('Messagerie LoRa'), findsNothing);
       expect(feed.canComposeToProbe, isFalse);
       expect(feed.sendToProbe('Restez en position'), isFalse);
       await tester.pumpWidget(const SizedBox());
@@ -448,8 +461,10 @@ void main() {
             ..deliver([...downlinkGolden.sublist(9), ...golden])
             ..deliver(downlinkGolden);
           await tester.pump();
-          await tester.ensureVisible(find.text('Message au QG (LoRa)'));
           expect(find.text('Évacuez la zone'), findsOneWidget);
+          expect(find.text('QG · 14:03:22'), findsOneWidget);
+          await openMessaging(tester);
+          expect(inDialog(find.text('Évacuez la zone')), findsOneWidget);
           expect(find.text('QG'), findsOneWidget);
           expect(feed.operatorMessages.single.fromQg, isTrue);
           expect(feed.reading?.seq, 0x1234, reason: 'alerte toujours décodée');
@@ -493,7 +508,7 @@ void main() {
           addTearDown(feed.dispose);
           await tester.pumpWidget(host(feed));
           await tester.pump();
-          expect(find.text('Envoyer à la Sonde'), findsOneWidget);
+          expect(find.text('Messages à la Sonde'), findsOneWidget);
           for (final text in quickStationMessages) {
             expect(find.widgetWithText(OutlinedButton, text), findsOneWidget);
           }
@@ -505,13 +520,17 @@ void main() {
             {'type': 'send_operator_message', 'text': 'Restez en position'},
           ]);
           expect(find.text('Envoi à la Station…'), findsOneWidget);
-          expect(find.text('Patientez'), findsOneWidget);
           expect(feed.sendToProbe('Évacuez la zone'), isFalse, reason: '3 s');
+          await openMessaging(tester);
+          expect(inDialog(find.text('Patientez')), findsOneWidget);
 
           // Diffusion de la Station : la ligne est écrite sur l’USB de la Passerelle.
           feed.socket.emit('operator_message', qgData('Restez en position'));
           await tester.pump();
-          expect(find.text(qgDeliveryNote), findsNWidgets(2)); // retour + fil
+          expect(
+            inDialog(find.text(qgDeliveryNote)),
+            findsNWidgets(2),
+          ); // retour + fil
           expect(find.text('QG › SONDE'), findsNWidgets(2)); // bloc + fil
           expect(find.textContaining('· Toutes les Sondes'), findsOneWidget);
           expect(
@@ -526,7 +545,9 @@ void main() {
             find.byKey(const ValueKey('station-text')),
             'Deux équipes en route',
           );
-          await tester.pump();
+          // Panneau refermé en cours de saisie : le texte est gardé.
+          await closePanel(tester);
+          await openMessaging(tester);
           expect(find.text('22/48'), findsOneWidget);
           await tester.ensureVisible(find.text('Envoyer à la Sonde'));
           await tester.tap(find.text('Envoyer à la Sonde'));
@@ -542,10 +563,13 @@ void main() {
           });
           await tester.pump();
           expect(
-            find.text('Message non transmis · Écriture USB impossible.'),
+            inDialog(
+              find.text('Message non transmis · Écriture USB impossible.'),
+            ),
             findsOneWidget,
           );
           expect(feed.message, isNull);
+          await closePanel(tester);
 
           // Passerelle perdue : envoi désactivé et signalé.
           await tester.pump(BlindStormFeed.operatorCooldown);
@@ -619,7 +643,12 @@ void main() {
             ..emit('operator_message', qgData('Reçu, renforts en route'))
             ..emit('operator_message', operatorData('Besoin médical', seq: 43));
           await tester.pump();
-          await tester.ensureVisible(find.text('Messages terrain (LoRa)'));
+          expect(
+            find.text('Besoin médical'),
+            findsOneWidget,
+            reason: 'dernier message reçu, sans ouvrir la messagerie',
+          );
+          await openMessaging(tester);
           expect(feed.operatorMessages.map((m) => (m.fromQg, m.text)), [
             (false, 'Besoin médical'),
             (true, 'Reçu, renforts en route'),
@@ -633,7 +662,8 @@ void main() {
           expect(feed.operatorMessages[1].msgSeq, isNull);
           expectNoLayoutError(tester);
 
-          // Station perdue : le fil et le bloc d’envoi restent, désactivé.
+          // Station perdue : le fil et les envois restent, désactivés.
+          await closePanel(tester);
           await feed.socket.sink.close();
           await tester.pump();
           expect(feed.operatorMessages, hasLength(3));

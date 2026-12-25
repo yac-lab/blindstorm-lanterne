@@ -17,17 +17,23 @@ class DecisionView {
     this.why, {
     required this.color,
     required this.icon,
+    this.at,
+    this.distance,
+    this.knocks,
   });
 
   factory DecisionView.of(BlindStormFeed feed, LinkMonitor link) {
-    const unknown = 'Aucune mesure : état réel inconnu';
+    final last = link.lastReadingAt;
+    final unknown = last == null
+        ? 'Aucune mesure : état réel inconnu'
+        : 'État réel inconnu depuis ${momentText(last, link.now)}';
     final usb = feed.probeSelected;
     switch (feed.sourceState) {
       case SourceState.none:
         final (what, why) = !feed.probeSupported
             ? (
                 'Station non connectée',
-                'Choisissez « Station locale » dans « Télémétrie avancée ».',
+                'Touchez « Source » en haut, puis « Station locale ».',
               )
             : feed.probeDevices.isEmpty
             ? (
@@ -36,13 +42,13 @@ class DecisionView {
               )
             : (
                 'Sonde branchée, port fermé',
-                'Choisissez « Sonde USB-OTG » dans « Télémétrie avancée ».',
+                'Touchez « Source » en haut, puis « Sonde USB-OTG ».',
               );
         return DecisionView._(
           'Aucune source',
           'rien n’est mesuré',
           what,
-          why,
+          feed.message ?? why,
           color: muted,
           icon: Icons.power_off_outlined,
         );
@@ -58,7 +64,7 @@ class DecisionView {
           icon: usb ? Icons.usb : Icons.sync,
         );
       case SourceState.stationLost:
-        return const DecisionView._(
+        return DecisionView._(
           'Station injoignable',
           'reconnexion automatique',
           unknown,
@@ -67,7 +73,7 @@ class DecisionView {
           icon: Icons.link_off,
         );
       case SourceState.gatewayLost:
-        return const DecisionView._(
+        return DecisionView._(
           'Passerelle absente',
           'reconnexion automatique',
           unknown,
@@ -90,7 +96,7 @@ class DecisionView {
     if (link.stale) {
       return DecisionView._(
         'Sonde muette',
-        'depuis ${link.age!.inSeconds} s',
+        'depuis ${durationText(link.age!)}',
         unknown,
         usb
             ? 'Vérifiez le câble USB-OTG et l’alimentation de la Sonde.'
@@ -105,7 +111,7 @@ class DecisionView {
         'aucune Trame reçue',
         'Aucune mesure pour l’instant',
         feed.replaying
-            ? 'Captures radar enregistrées, sans Sonde.'
+            ? feed.message ?? 'Captures radar enregistrées, sans Sonde.'
             : usb
             ? 'Port ouvert : la première mesure arrive sous quelques secondes.'
             : 'Vérifiez que la Sonde est alimentée et à portée radio.',
@@ -113,15 +119,37 @@ class DecisionView {
         icon: Icons.sensors_outlined,
       );
     }
-    return DecisionView._measured(feed, link.decision);
+    return DecisionView._measured(feed, link);
   }
 
-  factory DecisionView._measured(BlindStormFeed feed, Decision decision) {
+  factory DecisionView._measured(BlindStormFeed feed, LinkMonitor link) {
+    final decision = link.decision;
     final (title, color, icon) = verdictStyle(decision.verdict);
     final knock = decision.classification == 'structural_knock';
     final seconds = decision.age.inSeconds;
+    final at = link.now.subtract(decision.age);
+    final distance = decision.distanceCm;
+    final detected =
+        decision.verdict == Verdict.alert || decision.verdict == Verdict.hint;
     DecisionView view(String qualifier, String what, String why) =>
-        DecisionView._(title, qualifier, what, why, color: color, icon: icon);
+        DecisionView._(
+          title,
+          qualifier,
+          what,
+          why,
+          color: color,
+          icon: icon,
+          at: at,
+          distance: !detected || knock || distance == null
+              ? null
+              : distance > ScopeLayers.rangeCm
+              ? 'au-delà de 6 m'
+              : 'environ ${halfMetres(distance)}',
+          // Une Sonde qui bouge fabrique elle-même des chocs.
+          knocks: decision.fault == Verdict.moving
+              ? null
+              : _regularKnocks(feed.assessment),
+        );
     switch (decision.verdict) {
       case Verdict.alert:
         return view(
@@ -169,14 +197,28 @@ class DecisionView {
             'Réactivez tous les capteurs pour pouvoir conclure.',
             color: amber,
             icon: Icons.tune,
+            at: at,
           );
         }
         return view(
           '(portée d’environ 1 m)',
-          'Aucun indice dans les mesures en cours',
+          _regularKnocks(feed.assessment) == null
+              ? 'Aucun indice dans les mesures en cours'
+              : 'Frappes récentes à vérifier',
           'Au-delà, une personne immobile peut passer inaperçue.',
         );
     }
+  }
+
+  /// « Frappes régulières » de l’analyse de la Station, avec leur période.
+  static String? _regularKnocks(Assessment? assessment) {
+    final period = assessment?.knockPeriodS;
+    if (assessment == null || !assessment.knockRegular || period == null) {
+      return null;
+    }
+    final digits = (period * 10).round() % 10 == 0 ? 0 : 1;
+    return 'Frappes régulières, toutes les ${decimal(period, digits)} s '
+        'environ, sur les ${assessment.windowS} dernières secondes.';
   }
 
   final String title;
@@ -185,17 +227,34 @@ class DecisionView {
   final String why;
   final Color color;
   final IconData icon;
+
+  /// Heure de la mesure qui fonde cet état ; `null` sans mesure actuelle.
+  final DateTime? at;
+
+  /// Distance au demi-mètre, pour une présence seulement : le piézo n’en
+  /// mesure aucune.
+  final String? distance;
+
+  /// Frappes régulières en cours : affichées à la place du motif.
+  final String? knocks;
 }
 
-/// Carte « Décision », première chose lue : un état lissé, son motif en clair
-/// et la dernière alerte reçue, conservée même quand la liaison est coupée.
+/// Carte « Décision » : un état lissé, daté, et son motif en clair.
 ///
 /// Chaque ligne a une place réservée : la hauteur de la carte ne change pas
-/// d’un état à l’autre et le scope, placé dessous, ne bouge pas.
+/// d’un état à l’autre et les blocs placés dessous ne bougent pas.
 class DecisionPanel extends StatelessWidget {
-  const DecisionPanel({required this.feed, required this.link, super.key});
+  const DecisionPanel({
+    required this.feed,
+    required this.link,
+    this.scale = 1,
+    super.key,
+  });
   final BlindStormFeed feed;
   final LinkMonitor link;
+
+  /// Agrandissement des textes sur grand écran.
+  final double scale;
 
   @override
   Widget build(BuildContext context) {
@@ -203,23 +262,23 @@ class DecisionPanel extends StatelessWidget {
     // « Rien détecté » n’est jamais lu à voix haute sans sa portée. L’âge d’une
     // alerte change chaque seconde : il est lisible, mais pas annoncé.
     final ranged = view.qualifier.startsWith('(');
-    const why = TextStyle(color: muted, fontSize: 13, height: 1.45);
+    final at = view.at;
+    final distance = view.distance;
+    final knocks = view.knocks;
+    final why = TextStyle(color: muted, fontSize: 13 * scale, height: 1.35);
     return Surface(
+      padding: EdgeInsets.symmetric(
+        horizontal: 12 * scale,
+        vertical: 10 * scale,
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisAlignment: MainAxisAlignment.center,
         children: [
           Row(
             children: [
-              const Expanded(child: SectionTitle('Décision')),
-              if (feed.replaying)
-                const StatusBadge('DONNÉES REJOUÉES', color: cyan),
-            ],
-          ),
-          const SizedBox(height: 14),
-          Row(
-            children: [
-              Icon(view.icon, color: view.color, size: 32),
-              const SizedBox(width: 12),
+              Icon(view.icon, color: view.color, size: 32 * scale),
+              SizedBox(width: 10 * scale),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -230,20 +289,27 @@ class DecisionPanel extends StatelessWidget {
                           ? '${view.title} ${view.qualifier}'
                           : view.title,
                       excludeSemantics: true,
-                      child: _line(
+                      child: FitLine(
                         view.title,
-                        TextStyle(
+                        style: TextStyle(
                           color: view.color,
-                          fontSize: 25,
+                          fontSize: 28 * scale,
                           fontWeight: FontWeight.w700,
+                          height: 1.25,
                         ),
                       ),
                     ),
                     ExcludeSemantics(
                       excluding: ranged,
-                      child: _line(
+                      child: FitLine(
                         view.qualifier,
-                        TextStyle(color: view.color, fontSize: 15),
+                        suffix: at == null
+                            ? null
+                            : ' · ${momentText(at, link.now)}',
+                        style: TextStyle(
+                          color: view.color,
+                          fontSize: 14 * scale,
+                        ),
                       ),
                     ),
                   ],
@@ -251,91 +317,32 @@ class DecisionPanel extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: 14),
-          _line(
+          SizedBox(height: 6 * scale),
+          FitLine(
             view.what,
-            const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+            suffix: distance == null ? null : ' · $distance',
+            style: TextStyle(fontSize: 15 * scale, fontWeight: FontWeight.w600),
           ),
           const SizedBox(height: 2),
           Stack(
             children: [
               // Deux lignes réservées ; un texte agrandi peut en prendre plus.
-              const ExcludeSemantics(child: Text('\n', style: why)),
-              Text(view.why, style: why),
+              ExcludeSemantics(child: Text('\n', style: why)),
+              Text(
+                knocks ?? view.why,
+                style: knocks == null
+                    ? why
+                    : why.copyWith(color: amber, fontWeight: FontWeight.w600),
+              ),
             ],
           ),
-          const Divider(height: 25, color: border),
-          _lastAlert(),
-          const SizedBox(height: 12),
-          const Text(
-            'Indice probabiliste, jamais une certitude : à vérifier sur le terrain.',
-            style: TextStyle(color: muted, fontSize: 12, height: 1.45),
+          const SizedBox(height: 4),
+          FitLine(
+            'Indice probabiliste, jamais une certitude : à vérifier sur place.',
+            style: TextStyle(color: muted, fontSize: 11 * scale),
           ),
-          if (feed.demoOffered || feed.demoActive) ...[
-            const SizedBox(height: 14),
-            OutlinedButton.icon(
-              onPressed: feed.demoActive ? feed.stopDemo : feed.useDemo,
-              icon: Icon(
-                feed.demoActive ? Icons.stop : Icons.slideshow,
-                size: 18,
-              ),
-              label: Text(
-                feed.demoActive
-                    ? 'Arrêter la démonstration'
-                    : 'Lancer la démonstration',
-              ),
-            ),
-          ],
         ],
       ),
     );
-  }
-
-  /// Texte sur une seule ligne, réduit plutôt que replié s’il est trop large,
-  /// sans changer la hauteur occupée.
-  static Widget _line(String text, TextStyle style) => Stack(
-    alignment: Alignment.centerLeft,
-    children: [
-      ExcludeSemantics(child: Text(' ', style: style)),
-      FittedBox(
-        fit: BoxFit.scaleDown,
-        alignment: Alignment.centerLeft,
-        child: Text(text, style: style),
-      ),
-    ],
-  );
-
-  Widget _lastAlert() {
-    final count = feed.alerts.length;
-    final last = feed.alerts.firstOrNull;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          count == 0
-              ? 'Dernière alerte'
-              : 'Dernière alerte · $count au journal',
-          style: const TextStyle(color: muted, fontSize: 12),
-        ),
-        const SizedBox(height: 2),
-        Text(
-          last == null
-              ? 'Aucune alerte reçue'
-              : '${_when(last.time)} · ${last.reading.label}',
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(color: last == null ? muted : ink, fontSize: 13),
-        ),
-      ],
-    );
-  }
-
-  /// Heure seule le jour même, précédée de la date sinon.
-  String _when(DateTime time) {
-    final at = time.toLocal();
-    final now = link.now.toLocal();
-    final today =
-        at.year == now.year && at.month == now.month && at.day == now.day;
-    return today ? clockTime(time) : formatTimestamp(time);
   }
 }

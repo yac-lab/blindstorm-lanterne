@@ -13,6 +13,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:usb_serial/usb_serial.dart';
 
+import 'support/console.dart' hide expectNoLayoutError;
 import 'support/fakes.dart';
 import 'support/frames.dart';
 
@@ -211,27 +212,24 @@ void main() {
         'setPortParameters',
         'open',
       ]);
+      expect(find.text('Sonde USB'), findsOneWidget);
+      await openDiagnostic(tester);
       expect(find.text('SONDE · USB-OTG'), findsOneWidget);
       expect(find.text('LIVE · en attente'), findsOneWidget);
-      expect(find.text('Station locale'), findsNothing);
 
       await channels.send([0, 0xff, ...golden.take(9)]);
       expect(find.text('MESURE SONDE · USB-OTG'), findsNothing);
       await channels.send(golden.sublist(9));
-      expect(
-        find.text('Alerte confirmée'),
-        findsNWidgets(2),
-      ); // décision + légende
+      expect(find.text('Alerte confirmée'), findsOneWidget); // légende
       expect(find.text('MESURE SONDE · USB-OTG'), findsOneWidget);
       expect(find.text('Distance · au-delà de 6 m'), findsOneWidget);
       expect(find.textContaining('LIVE · 0 s'), findsOneWidget);
       expect(find.byType(GateProfile), findsNothing, reason: 'pas de portes');
 
-      await tester.ensureVisible(find.text('Télémétrie avancée'));
-      await tester.tap(find.text('Télémétrie avancée'));
-      await tester.pump(const Duration(milliseconds: 400));
       expect(find.text('Diagnostic USB-OTG'), findsOneWidget);
       expect(find.text('4660'), findsWidgets);
+      await openSource(tester);
+      expect(find.text('Station locale'), findsNothing);
       expect(
         find.text('USB-OTG · port ouvert · 115200 bauds 8N1 · DTR/RTS bas'),
         findsOneWidget,
@@ -283,7 +281,7 @@ void main() {
       await tester.pumpWidget(host(feed));
       await tester.pump();
       await channels.send(golden);
-      expect(find.text('MESURE SONDE · USB-OTG'), findsOneWidget);
+      expect(find.text('Alerte confirmée'), findsOneWidget);
 
       channels.devices = [];
       await channels.usbEvent(UsbEvent.ACTION_USB_DETACHED);
@@ -294,6 +292,7 @@ void main() {
         ),
         findsOneWidget,
       );
+      await openDiagnostic(tester);
       expect(find.text('LIAISON COUPÉE'), findsOneWidget);
       expect(find.textContaining('LIVE'), findsNothing);
 
@@ -320,10 +319,7 @@ void main() {
       await tester.pumpWidget(host(feed));
       await tester.pump();
       expect(
-        find.text(
-          'Aucune consigne du QG · écoute LoRa active.',
-          skipOffstage: false,
-        ),
+        find.text('Aucune consigne du QG · écoute LoRa active.'),
         findsOneWidget,
       );
 
@@ -336,19 +332,16 @@ void main() {
 
       expect(feed.probeDecoder.validFrames, 1);
       expect(feed.probeDecoder.discardedBytes, 0);
-      expect(find.text('MESURE SONDE · USB-OTG'), findsOneWidget);
+      expect(find.text('Alerte confirmée'), findsOneWidget);
       expect(
         feed.operatorMessages,
         hasLength(1),
         reason: 'répétition dédupliquée',
       );
       expect(feed.operatorMessages.single.fromQg, isTrue);
-      expect(find.text('Évacuez la zone', skipOffstage: false), findsOneWidget);
+      expect(find.text('Évacuez la zone'), findsOneWidget);
       expect(
-        find.text(
-          'Aucune consigne du QG · écoute LoRa active.',
-          skipOffstage: false,
-        ),
+        find.text('Aucune consigne du QG · écoute LoRa active.'),
         findsNothing,
       );
       final error = tester.takeException();
@@ -380,6 +373,7 @@ void main() {
         find.text('Connexion USB impossible : Permission USB refusée'),
         findsOneWidget,
       );
+      await openDiagnostic(tester);
       expect(find.text('LIAISON COUPÉE'), findsOneWidget);
       expect(find.textContaining('LIVE'), findsNothing);
       expect(feed.reading, isNull);
@@ -419,6 +413,7 @@ void main() {
       await tester.pump();
       expect(feed.rfScanAvailable, isTrue);
 
+      await openDiagnostic(tester);
       await tester.ensureVisible(find.text(RfScanMode.full.label));
       await tester.tap(find.text(RfScanMode.full.label));
       await tester.pump();

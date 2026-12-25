@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/console.dart' hide expectNoLayoutError;
 import 'support/fakes.dart';
 
 const stationUrl = 'ws://127.0.0.1:8765';
@@ -219,10 +220,18 @@ void main() {
         addTearDown(feed.dispose);
         await tester.pumpWidget(host(feed));
         await tester.pump();
+        expect(find.byType(SensorMutePanel), findsNothing);
+        await openDiagnostic(tester);
         expect(find.text('Capteurs actifs'), findsOneWidget);
         expect(find.text('TOUS ACTIFS'), findsOneWidget);
         for (final label in ['Piézo', 'Radar', 'IMU']) {
-          expect(find.text(label), findsOneWidget);
+          expect(
+            find.descendant(
+              of: find.byType(SensorMutePanel),
+              matching: find.text(label),
+            ),
+            findsOneWidget,
+          );
         }
 
         final piezo = find.byKey(const ValueKey('sensor-mute-piezo'));
@@ -275,6 +284,7 @@ void main() {
       addTearDown(demo.dispose);
       await tester.pumpWidget(host(demo));
       await tester.pump();
+      await openDiagnostic(tester);
       expect(demo.sensorMuteAvailable, isFalse);
       expect(find.byType(SensorMutePanel), findsNothing);
       expect(await demo.setSensorMute('PIEZO', true), isFalse);
@@ -284,6 +294,7 @@ void main() {
       addTearDown(station.dispose);
       await tester.pumpWidget(host(station));
       await tester.pump();
+      await openDiagnostic(tester);
       expect(station.stationActive, isTrue);
       expect(station.sensorMuteAvailable, isFalse);
       expect(find.byType(SensorMutePanel), findsNothing);

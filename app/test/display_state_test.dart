@@ -130,6 +130,26 @@ void main() {
     expect(verdict(5), Verdict.alert);
   });
 
+  test('Défaut de mesure : signalé même pendant une alerte maintenue', () {
+    Verdict? fault(double seconds) => smoother.at(at(seconds)).fault;
+    add(0, frame());
+    expect(fault(0), isNull);
+    add(1, frame(state: 'confirmed'));
+    add(2, frame(flags: 0));
+    expect((verdict(2), fault(2)), (Verdict.alert, Verdict.moving));
+    add(3, frame(flags: 0x05, distance: null));
+    expect((verdict(3), fault(3)), (Verdict.alert, Verdict.radarLost));
+    // Effacé après 2 s de mesures valides, comme la décision.
+    add(4, frame());
+    add(5, frame());
+    expect(fault(5.9), Verdict.radarLost);
+    add(6, frame());
+    expect((verdict(6.1), fault(6.1)), (Verdict.clear, null));
+    add(7, frame(flags: 0));
+    expect((verdict(7), fault(7)), (Verdict.moving, Verdict.moving));
+    expect(fault(13), isNull, reason: 'Sonde muette : plus rien d’actuel');
+  });
+
   test('Classe affichée : une Trame isolée ne la fait pas basculer', () {
     add(0, frame(state: 'confirmed'));
     add(1, frame(state: 'confirmed', classification: 'dynamic'));

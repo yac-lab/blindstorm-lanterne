@@ -35,6 +35,7 @@ class Decision {
     this.classification,
     this.age = Duration.zero,
     this.distanceCm,
+    this.fault,
   });
 
   final Verdict verdict;
@@ -47,6 +48,10 @@ class Decision {
 
   /// Distance radar arrondie au demi-mètre, ou `null` sans mesure récente.
   final int? distanceCm;
+
+  /// Défaut de mesure en cours ([Verdict.radarLost] ou [Verdict.moving]), même
+  /// si une alerte ou un indice encore à l’écran passe devant lui.
+  final Verdict? fault;
 
   /// Le verdict vient d’une Trame passée : l’écran le date (« vue il y a n s »).
   /// L’intervalle normal entre deux Trames ne compte pas.
@@ -155,6 +160,10 @@ class DecisionSmoother {
       return const Decision(Verdict.waiting);
     }
     final distance = _distanceNow(now);
+    final since = _soundSince;
+    final fault = since == null || now.difference(since) < recovery
+        ? _fault
+        : null;
 
     final alertAt = _alertAt;
     if (alertAt != null) {
@@ -165,6 +174,7 @@ class DecisionSmoother {
           classification: _alertClass.shown,
           age: age,
           distanceCm: distance,
+          fault: fault,
         );
       }
     }
@@ -181,21 +191,16 @@ class DecisionSmoother {
           classification: _hintClass.shown,
           age: age,
           distanceCm: distance,
+          fault: fault,
         );
       }
     }
 
-    final since = _soundSince;
-    final faulty =
-        _fault != null && (since == null || now.difference(since) < recovery);
     return Decision(
-      faulty
-          ? _fault!
-          : _concluded
-          ? Verdict.clear
-          : Verdict.waiting,
+      fault ?? (_concluded ? Verdict.clear : Verdict.waiting),
       age: now.difference(currentAt),
       distanceCm: distance,
+      fault: fault,
     );
   }
 
