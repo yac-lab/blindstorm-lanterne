@@ -83,17 +83,16 @@ class EvaluateStepTests(unittest.TestCase):
         absent = self.judge(self.TAP, [frame(1, 140)])  # rien au-dessus du bruit : erreur humaine
         self.assertEqual(absent.outcome, cp.ABSENT)
 
-    def test_clipped_knock_is_detected_with_advice(self) -> None:
+    def test_clipped_knock_counts_like_any_other(self) -> None:
         res = self.judge(cp.Step("knock", "Coup net 1/5"), [frame(1, 2506, CHOC)])
-        self.assertEqual((res.outcome, res.clipped), (cp.OK, True))
-        self.assertIn("plus doucement", res.note)
+        self.assertEqual((res.outcome, res.clipped, res.note), (cp.OK, True, ""))
 
     def test_double_needs_confirmed_knock(self) -> None:
         self.assertEqual(self.judge(self.DOUBLE, [frame(1, 800, CHOC), knock_confirmed(2)]).outcome,
                          cp.OK)
         single = self.judge(self.DOUBLE, [frame(1, 2300, CHOC)])
         self.assertEqual(single.outcome, cp.MISSED)
-        self.assertIn("coup écrêté exclu", single.note)
+        self.assertIn("1 seul coup compté", single.note)
 
     def test_radar_and_imu_steps(self) -> None:
         radar = self.judge(cp.Step("radar", "Radar"), [frame(1, radar_state=1, dist_cm=80)])

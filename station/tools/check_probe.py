@@ -54,9 +54,9 @@ FLAG_BLE = 0x02
 FLAG_RADAR_LOST = 0x04
 FLAG_PIEZO_SHOCK = 0x08
 PIEZO_THRESHOLD = 450      # ProbeEngineConfig::piezo_threshold (src/core/probe_engine.h)
-# Étage LMC6482AIN : repos 1,59 V (~2100 comptes ADC), donc ~1750-1850 comptes de marge
-# avant les rails. Au-delà, la fenêtre est probablement écrêtée et le moteur l'exclut de la
-# confirmation (avertissement seulement : le firmware n'expose pas l'écrêtage dans la trame).
+# Étage LMC6482AIN : repos 1,59 V (~1890 comptes ADC), donc au moins ~1750 comptes de marge
+# avant les rails. Au-delà, la fenêtre est probablement écrêtée : simple information, un coup
+# écrêté compte comme les autres.
 PIEZO_CLIP_WARN = 1750
 PIEZO_NOISE_MARGIN = 2.0   # seuil / bruit max au repos : en dessous, marge jugée faible
 ESPRESSIF_VID = 0x303A
@@ -204,9 +204,7 @@ class ProbeCheck:
                       f"Radar LD2420 : {self.radar_lost_frames} trame(s) sans signal, états vus "
                       f"{[RADAR_NAMES.get(s, s) for s in sorted(self.radar_states)]}, distances {dist}"))
         noise, quiet = self.piezo_noise()
-        clip = (f"trames probablement écrêtées (>= {PIEZO_CLIP_WARN}) = {self.clip_frames}"
-                + (" [avertissement : coups exclus de la confirmation, frapper moins fort]"
-                   if self.clip_frames else ""))
+        clip = f"trames probablement écrêtées (>= {PIEZO_CLIP_WARN}) = {self.clip_frames}"
         lines.append((quiet and self.shock_seen and self.knock_confirmed,
                       f"Piézo : {noise} | tapotement max={self.test_piezo_max} "
                       f"(seuil {PIEZO_THRESHOLD}) | choc={'oui' if self.shock_seen else 'non'}, "
@@ -276,7 +274,7 @@ def build_plan(taps: int, knocks: int, doubles: int) -> list[Step]:
           "TAPOTEMENTS LÉGERS",
           "Au bip : UN tapotement léger du bout du doigt sur le disque, puis mains levées.")
     block("knock", knocks, "Coup net", "UN coup net de l'articulation", "COUPS NETS",
-          "Au bip : UN coup net de l'articulation, sans forcer (évite ECRETE?), puis mains levées.")
+          "Au bip : UN coup net de l'articulation, puis mains levées.")
     block("double", doubles, "Double frappe", "DEUX coups nets, à ~1 s d'écart", "DOUBLES FRAPPES",
           "Au bip : DEUX coups nets espacés d'environ 1 s (compter « un, deux »), puis mains levées.")
     plan.append(Step("radar", "Radar", "main entre 50 et 150 cm devant le radar, bouge-la doucement",
@@ -310,18 +308,15 @@ def evaluate_step(step: Step, attempt: int, frames: list[tuple[float, AlertFrame
 
     if step.kind in ("tap", "knock", "double"):
         chocs = [t for t, f in frames if f.flags & FLAG_PIEZO_SHOCK]
-        soften = "écrêté : frappe plus doucement" if clipped else ""
         if step.kind == "double":
             confirmed = [t for t, f in frames if f.tinyml_class == AlertClass.STRUCTURAL_KNOCK
                          and f.tinyml_state == AlertState.CONFIRMED]
             if confirmed:
-                return result(OK, confirmed[0], "frappe CONFIRMED" + (f" ; {soften}" if soften else ""))
+                return result(OK, confirmed[0], "frappe CONFIRMED")
             if chocs:
-                return result(MISSED, chocs[0], "1 seul coup compté : " + (
-                    "coup écrêté exclu, frappe plus doucement" if clipped
-                    else "2 coups nets à ~1 s d'écart"))
+                return result(MISSED, chocs[0], "1 seul coup compté : 2 coups nets à ~1 s d'écart")
         elif chocs:
-            return result(OK, chocs[0], soften)
+            return result(OK, chocs[0])
         level = gesture_level(baseline)
         if peak >= level:
             return result(MISSED, None, f"geste perçu sans choc : pic sous le seuil {PIEZO_THRESHOLD}")
@@ -585,7 +580,7 @@ def intro_lines(cfg: RunConfig, plan: list[Step], wait_keys: bool) -> list[str]:
     total = (cfg.countdown_s + cfg.rest_s + len(plan) * (cfg.calm_s + cfg.act_s + cfg.grace_s)
              + blocks * max(0.0, cfg.block_prep_s - cfg.calm_s))
     gestures = [(count["tap"], "tapotements légers du bout du doigt"),
-                (count["knock"], "coups nets de l'articulation (sans ECRETE?)"),
+                (count["knock"], "coups nets de l'articulation"),
                 (count["double"], "doubles frappes : 2 coups nets à ~1 s d'écart")]
     lines = [
         "",

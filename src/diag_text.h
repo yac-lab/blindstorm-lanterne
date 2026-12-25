@@ -78,7 +78,8 @@ public:
     }
     /// Fenêtre piézo de 32 ms telle que mesurée. Si la boucle prend du retard (LoRa) et
     /// que deux fenêtres précèdent la même ligne : crête maximale, écrêtage cumulé.
-    void notePiezo(uint16_t peak, bool clipped) noexcept {
+    void notePiezo(uint16_t peak, bool clipped, uint16_t level) noexcept {
+        pz_level_ = level;
         pz_seen_ = true;
         pz_peak_ = (peak > pz_peak_) ? peak : pz_peak_;
         pz_clipped_ = pz_clipped_ || clipped;
@@ -117,7 +118,8 @@ public:
             line, sizeof(line),
             "[DIAG t=%lu] SX1262=%d %s ok=%lu to=%lu rx_ko=%lu reinit=%lu | "
             "MPU6050 ax=%d ay=%d az=%d mg %s | "
-            "LD2420 %s rx=%lu o trame=%u o d=%u cm %s ML=%s | PIEZO max=%u/%u ADC perdu=%lu | "
+            "LD2420 %s rx=%lu o trame=%u o d=%u cm %s ML=%s | "
+            "PIEZO max=%u/%u niveau=%u ADC perdu=%lu | "
             "BLE=%u | ENG=%s | relances=%lu boot=%d\r\n",
             static_cast<unsigned long>(now_ms), static_cast<int>(lora.initCode()),
             lora.ready() ? "pret" : "panne", static_cast<unsigned long>(tx.tx_done),
@@ -128,6 +130,7 @@ public:
             static_cast<unsigned>(radar.distance_cm), radar_status,
             ml.valid ? mlName(ml.cls) : "n/a", static_cast<unsigned>(piezo_max),
             static_cast<unsigned>(bs::core::ProbeEngineConfig{}.piezo_threshold),
+            static_cast<unsigned>(pz_level_),
             static_cast<unsigned long>(piezo.droppedWindows()), static_cast<unsigned>(ble_),
             stateName(decision.state), static_cast<unsigned long>(radar_boot.relaunches()),
             static_cast<int>(esp_reset_reason()));
@@ -217,6 +220,7 @@ private:
     uint16_t ble_ = 0U;
     uint16_t csv_n_ = 0U;
     uint16_t pz_peak_ = 0U;
+    uint16_t pz_level_ = 0U; // dernière fenêtre : ~1 890 si l'ampli du piézo est alimenté
     bool pz_seen_ = false;
     bool pz_clipped_ = false;
     bool csv_on_ = false;

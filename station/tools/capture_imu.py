@@ -17,6 +17,7 @@ instant ; compter son temps de réaction après chaque bip). Colonnes de la Sond
 
 Exemples :
     .\\station\\.venv\\Scripts\\python.exe .\\station\\tools\\capture_imu.py COM7 --scenario repos_table
+    .\\station\\.venv\\Scripts\\python.exe .\\station\\tools\\capture_imu.py COM7 --scenario doubles_coups
     .\\station\\.venv\\Scripts\\python.exe .\\station\\tools\\capture_imu.py COM7 --scenario en_main_immobile --note "coudes posés"
     .\\station\\.venv\\Scripts\\python.exe .\\station\\tools\\capture_imu.py --bilan
 """
@@ -64,6 +65,7 @@ class Phase:
     label: str            # colonne `consigne`
     duration_ms: int = 0  # 0 : jusqu'à la fin de la capture
     order: str = ""       # affiché avec un bip à chaque entrée dans la phase, sauf au départ
+    cue: str = "go"       # « long » : la consigne change, regarder l'écran
 
 
 # Les phases se répètent en boucle jusqu'à la fin de la capture.
@@ -74,6 +76,15 @@ SCENARIOS: dict[str, tuple[str, tuple[Phase, ...]]] = {
     "frappes_table": (
         "Sonde posée. À chaque bip : UN coup sur la table à 20-25 cm, puis mains levées.",
         (Phase("calme", 1500), Phase("frappe", 1500, "UN coup sur la table"))),
+    "doubles_coups": (  # 60 s : 9 doubles coups, et 8 s en main avec des chocs
+        "Sonde posée. À chaque bip : DEUX coups, comme en démonstration. Bip long : nouvelle consigne.",
+        (Phase("calme", 1000),
+         *[Phase("double", 5000, "DEUX coups sur la table")] * 4,
+         Phase("double_appui", 5000, "DEUX coups, l'autre main appuyée sur la table", "long"),
+         *[Phase("double_appui", 5000, "DEUX coups, l'autre main appuyée sur la table")] * 3,
+         Phase("en_main", 8000, "prends la Sonde en main, donne-lui 3 ou 4 petits chocs", "long"),
+         Phase("reposee", 5000, "repose la Sonde et lâche-la", "long"),
+         Phase("double", 6000, "DEUX derniers coups sur la table", "long"))),
     "en_main_immobile": (
         "Sonde en main, aussi immobile que possible jusqu'au double bip.",
         (Phase("en_main"),)),
@@ -202,8 +213,8 @@ def record(ser, reader: LineReader, scenario: str, duration_ms: int, rows: list[
                 return ""
             new_rank, phase = phase_at(phases, elapsed)
             if new_rank != rank and phase.order:
-                cue("go")
-                print(f"  {elapsed / 1000:5.1f} s  BIP : {phase.order}")
+                cue(phase.cue)
+                print(f"  {elapsed / 1000:5.1f} s  BIP{' LONG' * (phase.cue == 'long')} : {phase.order}")
             rank = new_rank
             rows.append(make_row(scenario, phase.label, fields))
             if elapsed >= next_report * 1000:

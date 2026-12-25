@@ -33,7 +33,7 @@ HalStatus PiezoAdc::begin() noexcept {
 #endif
 }
 
-bool PiezoAdc::poll(uint32_t now_us, uint16_t& peak, bool& clipped) noexcept {
+bool PiezoAdc::poll(uint32_t now_us, uint16_t& peak, bool& clipped, uint16_t& level) noexcept {
 #if BS_FEAT_PIEZO_ADC
     if (static_cast<int32_t>(now_us - next_us_) > static_cast<int32_t>(kMaxLagUs)) {
         // Échantillons perdus : la fenêtre n'est plus continue, nous l'abandonnons.
@@ -42,6 +42,7 @@ bool PiezoAdc::poll(uint32_t now_us, uint16_t& peak, bool& clipped) noexcept {
             ++dropped_windows_;
         }
         count_ = 0U;
+        sum_ = 0U;
         peak_ = 0U;
         clipped_ = false;
     }
@@ -54,6 +55,7 @@ bool PiezoAdc::poll(uint32_t now_us, uint16_t& peak, bool& clipped) noexcept {
         if (raw <= kRailMarginCounts || raw >= (kAdcMax - kRailMarginCounts)) {
             clipped_ = true;
         }
+        sum_ += raw;
         const int32_t s16 = static_cast<int32_t>(raw) * 16;
         if (!primed_) {
             baseline_x16_ = s16;
@@ -75,7 +77,9 @@ bool PiezoAdc::poll(uint32_t now_us, uint16_t& peak, bool& clipped) noexcept {
         if (++count_ >= bs::hw::kPiezoWindowSamples) {
             peak = peak_;
             clipped = clipped_;
+            level = static_cast<uint16_t>(sum_ / bs::hw::kPiezoWindowSamples);
             count_ = 0U;
+            sum_ = 0U;
             peak_ = 0U;
             clipped_ = false;
             return true;
@@ -85,6 +89,7 @@ bool PiezoAdc::poll(uint32_t now_us, uint16_t& peak, bool& clipped) noexcept {
     (void)now_us;
     (void)peak;
     (void)clipped;
+    (void)level;
 #endif
     return false;
 }

@@ -229,6 +229,18 @@ class MeasureTests(unittest.TestCase):
         self.assertEqual([ci.phase_at(phases, t)[1].label for t in (0, 1499, 1500, 2999, 3000)],
                          ["calme", "calme", "frappe", "frappe", "calme"])
 
+    def test_double_knock_scenario_lasts_one_minute(self) -> None:
+        phases = ci.SCENARIOS["doubles_coups"][1]
+        self.assertEqual(sum(p.duration_ms for p in phases), 60_000)  # durée par défaut
+        entered = {rank: (t, phase) for t in range(59_990, -10, -10)
+                   for rank, phase in [ci.phase_at(phases, t)]}
+        orders = [(t, p.label, p.cue) for t, p in (entered[r] for r in sorted(entered)) if p.order]
+        self.assertEqual(orders, [
+            *((t, "double", "go") for t in (1000, 6000, 11_000, 16_000)),
+            (21_000, "double_appui", "long"),
+            *((t, "double_appui", "go") for t in (26_000, 31_000, 36_000)),
+            (41_000, "en_main", "long"), (49_000, "reposee", "long"), (54_000, "double", "long")])
+
 
 class FirmwareContractTests(unittest.TestCase):
     ENGINE_CHECK = """

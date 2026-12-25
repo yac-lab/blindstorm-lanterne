@@ -367,7 +367,7 @@ void test_imu_restarted_works_again(bs::test::SuiteContext& ctx) {
     r.tick(900U);
     r.run(790U);
     r.tick(900U);
-    r.run(400U);
+    r.run(1250U);
     const ProbeDecision d = r.e.evaluate(r.now_ms);
     BS_TEST_CHECK(ctx, d.cls == AlertClass::StructuralKnock && d.state == AlertState::Confirmed);
     r.run(60000U);
@@ -381,7 +381,7 @@ void test_imu_loss_drops_knocks(bs::test::SuiteContext& ctx) {
     r.tick(900U);
     r.run(790U);
     r.tick(900U);
-    r.run(400U);
+    r.run(1250U);
     BS_TEST_CHECK(ctx, r.e.evaluate(r.now_ms).cls == AlertClass::StructuralKnock);
     r.mpu = Mpu::Stuck;
     r.run(490U);
@@ -420,37 +420,114 @@ void test_radar_resume_clears_old_votes(bs::test::SuiteContext& ctx) {
     BS_TEST_CHECK(ctx, e.evaluate(back + 100U).state == AlertState::Confirmed);
 }
 
-// --- P1 : écrêtage piézo exclu des confirmations ---
-void test_piezo_clipped_excluded_from_confirmation(bs::test::SuiteContext& ctx) {
-    ProbeEngine e(1U);
-    settleImu(e, 0U, 700U);
-    e.feedPiezoWindow(4095U, true, 700U);
-    e.feedPiezoWindow(0U, false, 750U);
-    settleImu(e, 710U, 290U);
-    e.feedPiezoWindow(4095U, true, 1000U);
-    ProbeDecision d = e.evaluate(1000U);
-    BS_TEST_CHECK(ctx, d.cls == AlertClass::StructuralKnock && d.state == AlertState::Suspect);
+// ---------------------------------------------------------------------------
+// Ampli du piézo sans courant (banc 2026-12-25) : son entrée flottante capte les émissions du
+// radar. Sonde posée, radar sur l'opérateur, une fenêtre piézo toutes les 32 ms.
+// ---------------------------------------------------------------------------
+struct AmpRig {
+    static constexpr uint16_t kRestLevel = 1890U; // ampli alimenté
 
-    e.feedRadarReading(dynamicReading(1010U), 1010U); // radar Suspect + coups écrêtés
-    d = e.evaluate(1010U);
-    BS_TEST_CHECK(ctx, d.cls == AlertClass::Presence && d.state == AlertState::Suspect);
+    ProbeEngine e{1U};
+    uint32_t now_ms = 0U;
+    uint32_t count = 0U;
+    bool knock = false;    // frappe confirmée (la présence du radar masque un coup isolé)
+    bool radar_ok = false; // présence confirmée par le radar à la dernière fenêtre
 
-    e.feedPiezoWindow(0U, false, 1050U);
-    settleImu(e, 1010U, 190U);
-    e.feedPiezoWindow(1500U, false, 1200U); // coup propre : corroboration une fois mûr
-    BS_TEST_CHECK(ctx, e.evaluate(1200U).state == AlertState::Suspect);
-    settleImu(e, 1210U, 240U);
-    BS_TEST_CHECK(ctx, e.evaluate(1450U).state == AlertState::Confirmed);
+    void window(uint16_t level, uint16_t peak) {
+        for (const uint32_t end = now_ms + 32U; now_ms < end; ++now_ms) {
+            if (now_ms % 10U == 0U) {
+                e.feedImuAccel(0, 0, 1000, now_ms);
+                e.feedImuGyro(0, 0, 0, now_ms);
+            }
+            if (now_ms % 100U == 0U) {
+                e.feedRadarReading(dynamicReading(now_ms), now_ms);
+            }
+        }
+        e.feedPiezoLevel(level);
+        e.feedPiezoPeak(peak, now_ms);
+        const ProbeDecision d = e.evaluate(now_ms);
+        knock = knock || d.cls == AlertClass::StructuralKnock;
+        radar_ok = d.cls == AlertClass::Presence && d.state == AlertState::Confirmed;
+    }
+    void powered(uint32_t windows) {
+        for (uint32_t i = 0U; i < windows; ++i) {
+            window(kRestLevel, 130U);
+        }
+    }
+    /// Panne mesurée : niveau de 52 à 373, une émission du radar toutes les ~100 ms.
+    void unpowered(uint32_t windows, uint16_t extra_level = 0U) {
+        for (uint32_t i = 0U; i < windows; ++i, ++count) {
+            const bool burst = count % 3U == 0U;
+            window(static_cast<uint16_t>((burst ? 373U : 52U) + extra_level), burst ? 500U : 60U);
+        }
+    }
+};
 
-    ProbeEngine k(1U);
-    settleImu(k, 0U, 700U);
-    k.feedPiezoWindow(1500U, false, 700U);
-    k.feedPiezoWindow(0U, false, 750U);
-    settleImu(k, 710U, 290U);
-    k.feedPiezoWindow(1500U, false, 1000U);
-    settleImu(k, 1010U, 240U);
-    d = k.evaluate(1250U); // second coup mûr
-    BS_TEST_CHECK(ctx, d.cls == AlertClass::StructuralKnock && d.state == AlertState::Confirmed);
+void test_piezo_amp_unpowered_never_alerts(bs::test::SuiteContext& ctx) {
+    // Témoin : le même bruit autour du niveau normal est pris pour des coups.
+    AmpRig fooled;
+    fooled.unpowered(100U, 1500U);
+    BS_TEST_CHECK(ctx, fooled.knock);
+
+    AmpRig boot; // panne présente dès le démarrage, puis pendant une minute
+    boot.unpowered(16U);
+    AlertFrameV2 f{};
+    BS_TEST_CHECK(ctx, boot.e.poll(boot.now_ms, f)); // crêtes d'avant le verdict
+    for (uint32_t i = 0U; i < 60U; ++i) {
+        boot.unpowered(32U);
+        BS_TEST_CHECK(ctx, boot.e.poll(boot.now_ms, f));
+        BS_TEST_CHECK(ctx, f.piezo_shock == 0U);
+        BS_TEST_CHECK(ctx, (f.flags & bs::core::kAlertFlagPiezoShock) == 0U);
+        BS_TEST_CHECK(ctx, (f.flags & bs::core::kAlertFlagImuStable) != 0U && boot.radar_ok);
+    }
+    BS_TEST_CHECK(ctx, !boot.knock);
+}
+
+void test_piezo_amp_lost_then_restored(bs::test::SuiteContext& ctx) {
+    AmpRig r;
+    r.powered(40U);
+    r.unpowered(200U); // le courant se coupe en marche
+    BS_TEST_CHECK(ctx, !r.knock && r.radar_ok);
+    // Courant revenu : 0,5 s de niveau normal à prouver, puis les coups comptent de nouveau.
+    r.powered(14U);
+    r.window(AmpRig::kRestLevel, 1500U); // 15e fenêtre : encore ignoré
+    r.powered(16U);
+    r.window(AmpRig::kRestLevel, 1500U);
+    r.powered(45U); // 1,2 s pour mûrir
+    BS_TEST_CHECK(ctx, !r.knock); // un seul coup compté
+    r.window(AmpRig::kRestLevel, 1500U);
+    r.powered(45U);
+    BS_TEST_CHECK(ctx, r.knock);
+    // Une frappe déjà annoncée ne survit pas à la panne : rien ne la garantit plus.
+    r.unpowered(16U);
+    BS_TEST_CHECK(ctx, r.e.evaluate(r.now_ms).cls != AlertClass::StructuralKnock);
+}
+
+void test_piezo_level_limits_and_strong_knocks(bs::test::SuiteContext& ctx) {
+    // Un coup si fort qu'il déplace le niveau pendant 15 fenêtres (0,48 s) compte ; une de
+    // plus, et c'est une panne.
+    const uint16_t shifted[2] = {999U, 3001U};
+    for (const uint16_t level : shifted) {
+        for (uint32_t windows = 15U; windows <= 16U; ++windows) {
+            AmpRig r;
+            r.powered(40U);
+            for (uint32_t i = 0U; i < windows; ++i) {
+                r.window(level, (i == 0U) ? 2800U : 130U);
+            }
+            r.powered(16U);
+            r.window(AmpRig::kRestLevel, 1500U); // second coup, ampli alimenté
+            r.powered(45U);
+            BS_TEST_CHECK(ctx, r.knock == (windows == 15U));
+        }
+    }
+    const uint16_t accepted[2] = {1000U, 3000U}; // limites incluses
+    for (const uint16_t level : accepted) {
+        AmpRig r;
+        for (uint32_t i = 0U; i < 100U; ++i) {
+            r.window(level, (i == 40U || i == 60U) ? 1500U : 130U);
+        }
+        BS_TEST_CHECK(ctx, r.knock);
+    }
 }
 
 // --- P0 #6 : priorité à la confirmation + cooldown depuis le départ TX réel ---
@@ -848,10 +925,10 @@ void test_radar_text_mode_never_confirms(bs::test::SuiteContext& ctx) {
     BS_TEST_CHECK(ctx, d.cls == AlertClass::Presence && d.confidence_pct == 60U);
 
     r.tick(900U); // un coup isolé ne confirme pas l'écho...
-    r.run(790U);
+    r.run(1250U);
     BS_TEST_CHECK(ctx, r.confirmed == 0U && r.decision().state == AlertState::Suspect);
     r.tick(900U); // ... deux coups confirment toujours une frappe
-    r.run(400U);
+    r.run(1250U);
     d = r.decision();
     BS_TEST_CHECK(ctx, d.cls == AlertClass::StructuralKnock && d.state == AlertState::Confirmed);
 }
@@ -981,8 +1058,12 @@ int run_robustness_tests() noexcept {
     bs::test::runTestCase(ctx, "robust_imu_loss_drops_knocks", test_imu_loss_drops_knocks);
     bs::test::runTestCase(ctx, "robust_imu_lost_right_after_jolt", test_imu_lost_right_after_jolt);
     bs::test::runTestCase(ctx, "robust_radar_resume_clears_old_votes", test_radar_resume_clears_old_votes);
-    bs::test::runTestCase(ctx, "robust_piezo_clipped_excluded_from_confirmation",
-                          test_piezo_clipped_excluded_from_confirmation);
+    bs::test::runTestCase(ctx, "robust_piezo_amp_unpowered_never_alerts",
+                          test_piezo_amp_unpowered_never_alerts);
+    bs::test::runTestCase(ctx, "robust_piezo_amp_lost_then_restored",
+                          test_piezo_amp_lost_then_restored);
+    bs::test::runTestCase(ctx, "robust_piezo_level_limits_and_strong_knocks",
+                          test_piezo_level_limits_and_strong_knocks);
     bs::test::runTestCase(ctx, "robust_confirmed_priority_and_tx_start_cooldown",
                           test_confirmed_priority_and_tx_start_cooldown);
     bs::test::runTestCase(ctx, "robust_lora_rx_failures_reinit_then_fault",

@@ -39,32 +39,25 @@ private:
 // ============================================================================
 // « Sonde en main » ou posée, d'après le gyroscope — machine à états pure.
 //
-// Une Sonde tenue immobile échappe à l'accéléromètre, pas au gyroscope. Un bloc = 5
-// échantillons (50 ms) ; sa rotation = écart entre sa moyenne et celle du bloc précédent :
-// le décalage du capteur, qui dérive avec la température, s'annule.
+// Une Sonde posée vibre autour de sa position, même sous des coups violents ; une Sonde prise
+// en main change d'orientation. Un bloc = 5 échantillons (50 ms).
+//   - Posée : nous suivons l'angle parcouru ces dernières secondes ; au-delà de lift_mdeg,
+//     elle est en main. La vitesse trompe : un coup fort atteint 19 °/s, plus qu'une main.
+//   - En main : un bloc est calme si sa rotation ne varie presque pas depuis le précédent (le
+//     décalage du capteur, qui dérive avec la température, s'annule). Calme -1, sinon +1 ; à
+//     0, elle est reposée. Tenue immobile, elle n'y arrive jamais.
 //
-// Captures du 2026-12-24 (°/s par bloc, une seule personne) :
-//   - posée : 0,11 au plus ; en main : médiane sur 1 s de 0,65 au moins, de 0,21 au moins
-//     coudes sur la table (avec jusqu'à 5 blocs calmes de suite) ;
-//   - coup sur la table : 3,6 au plus pendant 150 ms, 0,7 au plus ensuite, calme en 510 ms ;
-//   - prise en main : au moins 2 blocs au-dessus de 2 entre 150 et 500 ms.
-//
-// Chaque bloc vote : calme -1, rotation +1, rotation franche +firm_votes. Le verdict ne
-// change qu'à hold_votes (en main) et à 0 (posée) : autour du seuil, il ne bascule pas d'un
-// bloc à l'autre. Ce que la vibration d'un coup explique ne vote pas : des coups rapides ne
-// font pas « en main ».
+// Captures des 2026-12-24 et 2026-12-25, une seule personne :
+//   - posée, 35 coups dont 14 forts : 0,6° au plus ; 0,7° en répétant ces coups 15 s de suite ;
+//   - 8 prises en main : au moins 3,5°, et 1° dépassé en 0,25 à 0,75 s ;
+//   - tenue immobile : au plus 5 blocs calmes de suite, coudes sur la table.
 // ============================================================================
 
 struct HandDetectorConfig {
     uint16_t calm_mdps = 200U;  // au plus : bloc calme (0,2 °/s)
-    uint16_t firm_mdps = 2000U; // au-delà : rotation franche, jamais la fin d'un coup
-    uint8_t firm_votes = 4U;
-    uint8_t hold_votes = 12U;   // en main : 0,6 s de rotation, ou 3 blocs francs
-    uint8_t max_votes = 20U;    // posée : 1 s de calme après une longue tenue
+    uint16_t lift_mdeg = 1000U; // posée : au-delà de 1°, prise en main
+    uint8_t max_votes = 20U;    // en main : 1 s de calme net pour la dire reposée
     uint8_t start_votes = 10U;  // démarrage ou reprise : 0,5 s de calme à prouver
-    uint8_t doubt_votes = 2U;   // au-delà : une prise en main se dessine peut-être
-    uint32_t impact_ms = 150U;  // après un front piézo : toute rotation est due au coup
-    uint32_t ring_ms = 500U;    // puis seulement une rotation non franche
 };
 
 class HandDetector {
@@ -73,29 +66,27 @@ public:
 
     /// Démarrage ou reprise du capteur : « en main » jusqu'à preuve du calme.
     void reset() noexcept;
-    /// Échantillon brut (±250 °/s, 131 LSB par °/s). Vrai si un bloc vient de voter.
-    bool feed(int16_t gx, int16_t gy, int16_t gz, uint32_t now_ms) noexcept;
-    /// Front piézo, compté comme coup ou non. Un rebond (< impact_ms) ne prolonge rien.
-    void notePiezoFront(uint32_t now_ms) noexcept;
+    /// Échantillon brut (±250 °/s, 131 LSB par °/s). Vrai si un bloc vient d'être jugé.
+    bool feed(int16_t gx, int16_t gy, int16_t gz) noexcept;
 
     bool inHand() const noexcept { return in_hand_; }
-    bool doubtful() const noexcept { return votes_ > cfg_.doubt_votes; }
-    /// Blocs calmes consécutifs depuis le dernier front piézo.
-    uint8_t calmBlocks() const noexcept { return calm_blocks_; }
+    /// Posée, mais déjà à plus de la moitié de la limite : un lever se dessine peut-être.
+    bool doubtful() const noexcept { return doubtful_; }
 
 private:
-    void vote(int64_t rotation_sq, uint32_t now_ms) noexcept;
+    void trackAngle() noexcept;
+    void voteCalm(bool calm) noexcept;
 
     HandDetectorConfig cfg_;
     int32_t sum_[3] = {0, 0, 0};
     int32_t prev_sum_[3] = {0, 0, 0};
-    uint32_t front_ms_ = 0U;
+    int32_t rest_[3] = {0, 0, 0};   // somme d'un bloc au repos : décalage du capteur
+    int32_t turned_[3] = {0, 0, 0}; // angle parcouru, en LSB x échantillons
     uint8_t samples_ = 0U;
     uint8_t votes_ = 0U;
-    uint8_t calm_blocks_ = 0U;
     bool has_prev_ = false;
-    bool front_seen_ = false;
     bool in_hand_ = true;
+    bool doubtful_ = false;
 };
 
 } // namespace bs::core

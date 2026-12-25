@@ -370,9 +370,11 @@ void serviceImu(uint32_t now_ms) {
 #endif
 }
 
-// Piézo masqué : crête nulle et aucun écrêtage, donc aucun coup ni choc transmis.
-void feedPiezo(uint16_t peak, bool clipped, uint32_t now_ms) {
-    g_engine.feedPiezoWindow(g_mute_piezo ? 0U : peak, clipped && !g_mute_piezo, now_ms);
+// Piézo masqué : crête nulle, donc aucun coup ni choc transmis. Son niveau réel passe
+// toujours : l'état de l'ampli reste suivi.
+void feedPiezo(uint16_t peak, uint16_t level, uint32_t now_ms) {
+    g_engine.feedPiezoLevel(level);
+    g_engine.feedPiezoPeak(g_mute_piezo ? 0U : peak, now_ms);
 }
 
 // ----------------------------------------------------------------------------
@@ -710,10 +712,11 @@ void probeLoop(uint32_t now_ms) {
 
     uint16_t peak = 0U;
     bool clipped = false;
-    if (g_piezo.poll(micros(), peak, clipped)) {
-        feedPiezo(peak, clipped, now_ms);
+    uint16_t level = 0U;
+    if (g_piezo.poll(micros(), peak, clipped, level)) {
+        feedPiezo(peak, level, now_ms);
 #if BS_DIAG_TEXT
-        g_diag.notePiezo(peak, clipped);
+        g_diag.notePiezo(peak, clipped, level);
 #endif
     }
 

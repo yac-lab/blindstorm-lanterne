@@ -21,6 +21,7 @@ namespace bs::core {
 //   - accélération MPU-6050 (mg) : Sonde stable / en mouvement
 //   - gyroscope MPU-6050 (brut) : Sonde posée / en main (core/hand_detector.h)
 //   - crête piézo d'une fenêtre de kPiezoWindowSamples : détection de coup frappé
+//   - niveau moyen de la même fenêtre : ampli du piézo alimenté ou non
 //   - nombre d'appareils du dernier Repérage RF passif (BLE)
 // Sortie : AlertFrameV2 prête pour encodeAlertFrame() via poll().
 //
@@ -38,19 +39,21 @@ namespace bs::core {
 //     (piézo ignoré). Toute reprise impose imu_stable_hold_ms de calme.
 //     Un coup secoue aussi la Sonde : une secousse après une période calme reste en
 //     attente knock_jolt_window_ms ; un front piézo dans ce délai l'attribue au coup,
-//     sinon c'est un mouvement. La vibration d'un coup compté (hand.ring_ms) n'est pas un
-//     mouvement.
+//     sinon c'est un mouvement. La vibration d'un coup compté (knock_settle_ms) n'est pas
+//     un mouvement.
 //   - Le gyroscope arbitre le piézo : Sonde en main -> coups effacés, fronts ignorés ;
 //     Sonde posée -> aucune secousse n'efface un coup.
 //   - Piézo : un coup = front montant au-dessus du seuil, espacé d'au moins
-//     knock_min_gap_ms ; une fenêtre écrêtée (rails ADC) n'entre jamais dans une
-//     confirmation. Un coup frais ne compte qu'une fois mûr : calme revenu
-//     (knock_calm_blocks) ou, si d'autres coups l'en empêchent, knock_burst_ms écoulés ;
-//     jamais tant qu'une prise en main se dessine. Une manipulation qui démarre par un
-//     choc n'atteint donc jamais Confirmed.
-//   - Fusion : 2 coups non écrêtés à knock_window_ms d'écart au plus, ou 1 coup non écrêté
-//     + radar suspect en mode énergie => Confirmed. La fenêtre glisse : chaque coup se
-//     compare au précédent et l'alerte tient knock_window_ms après le dernier. La première
+//     knock_min_gap_ms. Il compte même s'il touche les rails de l'ADC : un coup fort est
+//     un coup. Il n'est retenu qu'une fois mûr, knock_settle_ms plus tard : les doigts
+//     heurtent la Sonde avant de la soulever, et la prise en main efface alors ces chocs.
+//     Mûr, un front bien plus faible que le coup qui le précède de peu est son rebond.
+//   - Ampli du piézo sans courant : son entrée flottante capte le radar et imite des coups
+//     (banc 2026-12-25). Son niveau moyen le trahit : coups effacés, piézo ignoré, crête
+//     transmise nulle. Un étage alimenté ne donne jamais 0 en continu.
+//   - Fusion : 2 coups à knock_window_ms d'écart au plus, ou 1 coup + radar suspect en
+//     mode énergie => Confirmed. La fenêtre glisse : chaque coup se compare au
+//     précédent et l'alerte tient knock_window_ms après le dernier. La première
 //     transition vers Confirmed est émise sans attendre le cooldown ; le cooldown court
 //     depuis le départ TX réel.
 // ============================================================================
@@ -61,14 +64,24 @@ struct ProbeEngineConfig {
     // Crête ADC minimale d'un coup. Étage actif LMC6482AIN (gain 5,7x, repos 1,59 V) :
     // bruit de fond <= 198, frappe légère >= ~500, coup franc 1150..3200 (CSV 2026-12-23).
     uint16_t piezo_threshold = 450U;
+    // Niveau moyen d'une fenêtre piézo : ~1 890 points (1,59 V) quand l'ampli est alimenté,
+    // 373 au plus sans courant.
+    uint16_t piezo_level_min = 1000U;
+    uint16_t piezo_level_max = 3000U;
+    uint8_t  piezo_level_windows = 16U;    // fenêtres de suite (0,5 s) avant de changer d'avis
     uint32_t knock_window_ms = 3000U;      // écart maximal de deux coups, puis tenue de l'alerte
-    uint32_t knock_min_gap_ms = 150U;      // anti-rebond entre deux coups
+    uint32_t knock_min_gap_ms = 150U;      // en deçà : le même coup
+    // Rebonds d'un coup fort : 160 à 320 ms après lui, à 0,3 fois sa crête au plus. Second
+    // coup d'un double coup : à 0,8 fois au moins (captures du 2026-12-25).
+    uint32_t knock_rebound_ms = 500U;
     // L'IMU (100 Hz) voit la secousse d'un coup 5 à 15 ms après l'impact, la fenêtre
     // piézo (32 ms) se ferme jusqu'à ~30 ms après : délai d'attribution de la secousse
     // au coup (banc 2026-12-23 : 10 coups sur 12 rejetés comme « Sonde en mouvement »).
     uint32_t knock_jolt_window_ms = 50U;
-    uint8_t  knock_calm_blocks = 4U;       // calme requis par coup (blocs gyro de 50 ms)
-    uint32_t knock_burst_ms = 1200U;       // coups enchaînés, sans retour au calme
+    // Un coup mûrit en 1,2 s : lors d'une prise en main, le premier contact précède de 0,9 s
+    // le verdict du gyroscope. Pendant ce temps, une secousse est la vibration du coup (jusqu'à
+    // 1,03 s après un coup fort) ; captures du 2026-12-25.
+    uint32_t knock_settle_ms = 1200U;
     uint16_t imu_motion_threshold_mg = 80U; // somme |delta| des 3 axes entre échantillons
     uint32_t imu_stable_hold_ms = 500U;    // calme requis avant « stable »
     uint32_t imu_stale_ms = 1000U;         // IMU muet au-delà -> non stable
@@ -113,11 +126,9 @@ public:
     /// prochain feedImuAccel().
     void notifyImuLost() noexcept;
     /// Crête piézo (comptes ADC au-dessus de la ligne de base) d'une fenêtre de 256 points.
-    void feedPiezoPeak(uint16_t peak_counts, uint32_t now_ms) noexcept {
-        feedPiezoWindow(peak_counts, false, now_ms);
-    }
-    /// Idem avec indicateur d'écrêtage aux rails ADC (fenêtre exclue des confirmations).
-    void feedPiezoWindow(uint16_t peak_counts, bool clipped, uint32_t now_ms) noexcept;
+    void feedPiezoPeak(uint16_t peak_counts, uint32_t now_ms) noexcept;
+    /// Niveau moyen (comptes ADC) de la même fenêtre, juste avant feedPiezoPeak().
+    void feedPiezoLevel(uint16_t level_counts) noexcept;
     /// Nombre d'appareils BLE du dernier Repérage RF passif (saturé à 255).
     void feedBleCount(uint16_t count, uint32_t now_ms) noexcept;
 
@@ -143,14 +154,14 @@ public:
 private:
     struct Knock {
         uint32_t ms;
-        bool clean; // fenêtre piézo non écrêtée
+        uint16_t peak; // la plus forte de ses fenêtres
     };
     /// Instant mémorisé, vide tant que rien n'est arrivé.
     struct Stamp {
         uint32_t ms = 0U;
         bool set = false;
     };
-    // Au plus knock_burst_ms / knock_min_gap_ms = 8 coups en attente ; le double par marge.
+    // Au plus knock_settle_ms / knock_min_gap_ms = 8 coups en attente ; le double par marge.
     static constexpr uint8_t kMaxFreshKnocks = 16U;
 
     ImuState motionState(uint32_t now_ms) const noexcept;
@@ -159,7 +170,7 @@ private:
     void clearKnocks() noexcept;
     void noteMotion(uint32_t now_ms) noexcept;
     void settleJolt(uint32_t now_ms) noexcept;
-    void addFreshKnock(uint32_t now_ms, bool clean) noexcept;
+    void addFreshKnock(uint32_t now_ms, uint16_t peak) noexcept;
     void settleKnocks(uint32_t now_ms) noexcept;
     bool hasKnock() const noexcept { return fresh_count_ > 0U || last_settled_.set; }
     bool isRecent(const Stamp& s, uint32_t now_ms) const noexcept {
@@ -178,14 +189,14 @@ private:
     Knock fresh_[kMaxFreshKnocks]{}; // coups frais, du plus ancien au plus récent
     // Coups mûrs, seuls vus par la fusion :
     Stamp last_settled_{}; // dernier coup
-    Stamp last_clean_{};   // dernier coup non écrêté
-    Stamp last_pair_{};    // dernier coup non écrêté qui en suit un autre d'assez près
+    Stamp last_pair_{};    // dernier coup qui en suit un autre d'assez près
     uint32_t jolt_ms_ = 0U;             // début de la secousse en attente
     uint32_t last_motion_ms_ = 0U;      // dernier échantillon IMU au-dessus du seuil
     uint32_t last_tx_ms_ = 0U;
     int16_t prev_ax_ = 0;
     int16_t prev_ay_ = 0;
     int16_t prev_az_ = 0;
+    uint16_t settled_peak_ = 0U; // crête du coup last_settled_
     uint16_t piezo_peak_since_tx_ = 0U;
     uint16_t seq_ = 0U;
     AlertClass radar_cls_ = AlertClass::None;
@@ -197,12 +208,14 @@ private:
     uint8_t positive_streak_ = 0U;
     uint8_t absent_streak_ = 0U;
     uint8_t fresh_count_ = 0U;
+    uint8_t level_doubt_ = 0U; // fenêtres de suite dont le niveau contredit piezo_powered_
     uint8_t ble_count_ = 0U;
     uint8_t node_id_ = 0U;
     bool has_radar_ = false;
     bool radar_energy_ = false; // dernière présence votée avec les énergies des portes
     bool imu_seen_ = false;
     bool piezo_above_ = false;
+    bool piezo_powered_ = true;
     bool knock_since_tx_ = false;
     bool jolt_pending_ = false; // secousse qu'un front piézo peut encore attribuer à un coup
     bool has_tx_ = false;

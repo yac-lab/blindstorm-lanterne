@@ -8,11 +8,18 @@ namespace {
 
 constexpr uint8_t kBlockSamples = 5U; // 50 ms à kImuPollHz
 constexpr int64_t kLsbPerDps = 131;   // MPU-6050 à ±250 °/s
+constexpr int32_t kRestBlocks = 4;    // le repère du repos suit les blocs calmes
+constexpr int32_t kAngleBlocks = 32;  // l'angle s'oublie en ~1,6 s : à chaque coup fort, la
+                                      // Sonde pivote un peu sur place (0,3° au plus)
 
-// Seuil au carré, à l'échelle de l'écart entre deux sommes de kBlockSamples échantillons.
-constexpr int64_t squaredLimit(uint16_t mdps) noexcept {
-    const int64_t lsb = (static_cast<int64_t>(mdps) * kLsbPerDps * kBlockSamples) / 1000;
-    return lsb * lsb;
+constexpr int64_t square(int64_t v) noexcept { return v * v; }
+
+// Limites au carré : écart entre deux sommes de bloc, puis angle en LSB x échantillons.
+constexpr int64_t changeLimit(uint16_t mdps) noexcept {
+    return square((static_cast<int64_t>(mdps) * kLsbPerDps * kBlockSamples) / 1000);
+}
+constexpr int64_t angleLimit(uint16_t mdeg) noexcept {
+    return square((static_cast<int64_t>(mdeg) * kLsbPerDps * bs::hw::kImuPollHz) / 1000);
 }
 
 } // namespace
@@ -45,7 +52,7 @@ void HandDetector::reset() noexcept {
     *this = HandDetector(cfg_);
 }
 
-bool HandDetector::feed(int16_t gx, int16_t gy, int16_t gz, uint32_t now_ms) noexcept {
+bool HandDetector::feed(int16_t gx, int16_t gy, int16_t gz) noexcept {
     sum_[0] += gx;
     sum_[1] += gy;
     sum_[2] += gz;
@@ -53,54 +60,61 @@ bool HandDetector::feed(int16_t gx, int16_t gy, int16_t gz, uint32_t now_ms) noe
         return false;
     }
     samples_ = 0U;
-    int64_t rotation_sq = 0;
+    const bool judged = has_prev_; // premier bloc : rien à quoi le comparer
+    if (judged) {
+        int64_t change_sq = 0;
+        for (size_t i = 0U; i < 3U; ++i) {
+            change_sq += square(static_cast<int64_t>(sum_[i]) - prev_sum_[i]);
+        }
+        const bool calm = change_sq <= changeLimit(cfg_.calm_mdps);
+        if (in_hand_) {
+            voteCalm(calm);
+        } else {
+            trackAngle();
+        }
+        for (size_t i = 0U; calm && i < 3U; ++i) {
+            rest_[i] += (sum_[i] - rest_[i]) / kRestBlocks;
+        }
+    }
     for (size_t i = 0U; i < 3U; ++i) {
-        const int64_t d = static_cast<int64_t>(sum_[i]) - static_cast<int64_t>(prev_sum_[i]);
-        rotation_sq += d * d;
+        if (!judged) {
+            rest_[i] = sum_[i];
+        }
         prev_sum_[i] = sum_[i];
         sum_[i] = 0;
     }
-    if (!has_prev_) {
-        has_prev_ = true; // premier bloc : rien à quoi le comparer
-        return false;
-    }
-    vote(rotation_sq, now_ms);
-    return true;
+    has_prev_ = true;
+    return judged;
 }
 
-void HandDetector::vote(int64_t rotation_sq, uint32_t now_ms) noexcept {
-    if (rotation_sq <= squaredLimit(cfg_.calm_mdps)) {
-        if (calm_blocks_ < 255U) {
-            ++calm_blocks_;
-        }
-        if (votes_ > 0U) {
-            --votes_;
-        }
-        if (votes_ == 0U) {
-            in_hand_ = false;
-        }
+void HandDetector::voteCalm(bool calm) noexcept {
+    if (!calm) {
+        votes_ = (votes_ < cfg_.max_votes) ? static_cast<uint8_t>(votes_ + 1U) : cfg_.max_votes;
         return;
     }
-    calm_blocks_ = 0U;
-    const bool firm = rotation_sq > squaredLimit(cfg_.firm_mdps);
-    if (front_seen_ && (now_ms - front_ms_) <= (firm ? cfg_.impact_ms : cfg_.ring_ms)) {
-        return; // vibration d'un coup
+    if (votes_ > 0U) {
+        --votes_;
     }
-    const uint8_t added = firm ? cfg_.firm_votes : 1U;
-    votes_ = (votes_ + added > cfg_.max_votes) ? cfg_.max_votes
-                                               : static_cast<uint8_t>(votes_ + added);
-    if (votes_ >= cfg_.hold_votes) {
+    if (votes_ == 0U) {
+        in_hand_ = false;
+        doubtful_ = false;
+        for (int32_t& axis : turned_) {
+            axis = 0;
+        }
+    }
+}
+
+void HandDetector::trackAngle() noexcept {
+    int64_t angle_sq = 0;
+    for (size_t i = 0U; i < 3U; ++i) {
+        turned_[i] += (sum_[i] - rest_[i]) - turned_[i] / kAngleBlocks;
+        angle_sq += square(turned_[i]);
+    }
+    doubtful_ = angle_sq > angleLimit(cfg_.lift_mdeg / 2U);
+    if (angle_sq > angleLimit(cfg_.lift_mdeg)) {
         in_hand_ = true;
+        votes_ = cfg_.max_votes;
     }
-}
-
-void HandDetector::notePiezoFront(uint32_t now_ms) noexcept {
-    if (front_seen_ && (now_ms - front_ms_) < cfg_.impact_ms) {
-        return;
-    }
-    front_seen_ = true;
-    front_ms_ = now_ms;
-    calm_blocks_ = 0U;
 }
 
 } // namespace bs::core

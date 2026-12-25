@@ -70,7 +70,6 @@ void ProbeEngine::feedRadarReading(const RadarReading& reading, uint32_t now_ms)
 void ProbeEngine::clearKnocks() noexcept {
     fresh_count_ = 0U;
     last_settled_ = Stamp{};
-    last_clean_ = Stamp{};
     last_pair_ = Stamp{};
 }
 
@@ -100,7 +99,7 @@ void ProbeEngine::feedImuAccel(int16_t ax_mg, int16_t ay_mg, int16_t az_mg,
 }
 
 void ProbeEngine::feedImuGyro(int16_t gx, int16_t gy, int16_t gz, uint32_t now_ms) noexcept {
-    if (!hand_.feed(gx, gy, gz, now_ms)) {
+    if (!hand_.feed(gx, gy, gz)) {
         return; // bloc de 50 ms en cours
     }
     if (hand_.inHand()) {
@@ -119,7 +118,7 @@ void ProbeEngine::notifyImuLost() noexcept {
 // peut encore expliquer, ou mouvement de la Sonde.
 void ProbeEngine::noteMotion(uint32_t now_ms) noexcept {
     last_motion_ms_ = now_ms;
-    if (hasKnock() && (now_ms - last_knock_ms_) <= cfg_.hand.ring_ms) {
+    if (hasKnock() && (now_ms - last_knock_ms_) <= cfg_.knock_settle_ms) {
         return; // vibration du coup : pas un mouvement de la Sonde
     }
     if (motionState(now_ms) == ImuState::Stable) {
@@ -177,30 +176,54 @@ void ProbeEngine::setRadarLink(RadarLink link) noexcept {
     }
 }
 
-void ProbeEngine::feedPiezoWindow(uint16_t peak_counts, bool clipped, uint32_t now_ms) noexcept {
+// Un coup très fort peut déplacer le niveau pendant quelques fenêtres, une panne le déplace
+// pour de bon. Elle est reconnue bien avant que ses faux coups ne mûrissent.
+void ProbeEngine::feedPiezoLevel(uint16_t level_counts) noexcept {
+    const bool powered =
+        level_counts >= cfg_.piezo_level_min && level_counts <= cfg_.piezo_level_max;
+    if (powered == piezo_powered_) {
+        level_doubt_ = 0U;
+        return;
+    }
+    if (++level_doubt_ < cfg_.piezo_level_windows) {
+        return;
+    }
+    level_doubt_ = 0U;
+    piezo_powered_ = powered;
+    if (!powered) {
+        clearKnocks();
+    }
+}
+
+void ProbeEngine::feedPiezoPeak(uint16_t peak_counts, uint32_t now_ms) noexcept {
     settleJolt(now_ms);
+    if (!piezo_powered_) {
+        piezo_above_ = false;
+        return;
+    }
     if (peak_counts > piezo_peak_since_tx_) {
         piezo_peak_since_tx_ = peak_counts;
     }
     const bool above = peak_counts >= cfg_.piezo_threshold;
     const bool rising = above && !piezo_above_;
     piezo_above_ = above;
-    if (!rising) {
-        return;
-    }
-    hand_.notePiezoFront(now_ms);
     // Sonde en main ou IMU muet : impossible d'exclure un choc de la Sonde elle-même.
-    if (hand_.inHand() || motionState(now_ms) == ImuState::Unavailable) {
+    if (!above || hand_.inHand() || motionState(now_ms) == ImuState::Unavailable) {
         return;
     }
-    // Secousse encore en attente : c'était la vibration de ce coup, pas un mouvement.
-    jolt_pending_ = false;
-    if (hasKnock() && (now_ms - last_knock_ms_) < cfg_.knock_min_gap_ms) {
-        return;
+    if (rising) {
+        // Secousse encore en attente : c'était la vibration de ce coup, pas un mouvement.
+        jolt_pending_ = false;
+        if (!hasKnock() || (now_ms - last_knock_ms_) >= cfg_.knock_min_gap_ms) {
+            addFreshKnock(now_ms, peak_counts);
+            last_knock_ms_ = now_ms;
+            knock_since_tx_ = true;
+            return;
+        }
     }
-    addFreshKnock(now_ms, !clipped);
-    last_knock_ms_ = now_ms;
-    knock_since_tx_ = true;
+    if (fresh_count_ > 0U && peak_counts > fresh_[fresh_count_ - 1U].peak) {
+        fresh_[fresh_count_ - 1U].peak = peak_counts; // le même coup continue
+    }
 }
 
 void ProbeEngine::feedBleCount(uint16_t count, uint32_t) noexcept {
@@ -285,14 +308,14 @@ bool ProbeEngine::processRadar(const RadarReading& reading, uint32_t now_ms) noe
     return true;
 }
 
-void ProbeEngine::addFreshKnock(uint32_t now_ms, bool clean) noexcept {
+void ProbeEngine::addFreshKnock(uint32_t now_ms, uint16_t peak) noexcept {
     if (fresh_count_ == kMaxFreshKnocks) {
         --fresh_count_; // le plus ancien sort
         for (uint8_t i = 0U; i < fresh_count_; ++i) {
             fresh_[i] = fresh_[i + 1U];
         }
     }
-    fresh_[fresh_count_++] = Knock{now_ms, clean};
+    fresh_[fresh_count_++] = Knock{now_ms, peak};
 }
 
 // Coups frais devenus mûrs : acquis pour la fusion. Appelé à chaque bloc du gyroscope, donc
@@ -301,17 +324,20 @@ void ProbeEngine::settleKnocks(uint32_t now_ms) noexcept {
     if (hand_.doubtful()) {
         return; // une prise en main se dessine peut-être : la suite tranchera
     }
-    const bool calm = hand_.calmBlocks() >= cfg_.knock_calm_blocks;
     uint8_t done = 0U;
-    while (done < fresh_count_ && (calm || (now_ms - fresh_[done].ms) >= cfg_.knock_burst_ms)) {
+    while (done < fresh_count_ && (now_ms - fresh_[done].ms) >= cfg_.knock_settle_ms) {
         const Knock& k = fresh_[done++];
-        last_settled_ = Stamp{k.ms, true};
-        if (k.clean) {
-            if (last_clean_.set && (k.ms - last_clean_.ms) <= cfg_.knock_window_ms) {
+        if (last_settled_.set) {
+            const uint32_t gap_ms = k.ms - last_settled_.ms;
+            if (gap_ms < cfg_.knock_rebound_ms && k.peak < settled_peak_ / 2U) {
+                continue; // rebond du coup précédent
+            }
+            if (gap_ms <= cfg_.knock_window_ms) {
                 last_pair_ = Stamp{k.ms, true};
             }
-            last_clean_ = Stamp{k.ms, true};
         }
+        last_settled_ = Stamp{k.ms, true};
+        settled_peak_ = k.peak;
     }
     fresh_count_ = static_cast<uint8_t>(fresh_count_ - done);
     for (uint8_t i = 0U; i < fresh_count_; ++i) {
@@ -346,8 +372,8 @@ ProbeDecision ProbeEngine::evaluate(uint32_t now_ms) noexcept {
     if (radar_state_ == AlertState::Suspect) {
         d.cls = radar_cls_;
         d.confidence_pct = radar_conf_;
-        // Corroboration : radar en mode énergie + coup mûr non écrêté.
-        if (radar_energy_ && isRecent(last_clean_, now_ms)) {
+        // Corroboration : radar en mode énergie + coup mûr.
+        if (radar_energy_ && isRecent(last_settled_, now_ms)) {
             d.state = AlertState::Confirmed;
             d.confidence_pct = (radar_conf_ > kCorroboratedConfidencePct) ? radar_conf_
                                                                            : kCorroboratedConfidencePct;
