@@ -41,6 +41,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from alert_frame import (  # noqa: E402  (import après sys.path)
     DIST_UNKNOWN,
+    FLAG_IMU_STABLE,
+    FLAG_PIEZO_SHOCK,
+    FLAG_RADAR_LOST,
     AlertClass,
     AlertFrameStream,
     AlertFrameType,
@@ -49,10 +52,6 @@ from alert_frame import (  # noqa: E402  (import après sys.path)
 )
 
 BAUD = 115200
-FLAG_IMU_STABLE = 0x01
-FLAG_BLE = 0x02
-FLAG_RADAR_LOST = 0x04
-FLAG_PIEZO_SHOCK = 0x08
 PIEZO_THRESHOLD = 450      # ProbeEngineConfig::piezo_threshold (src/core/probe_engine.h)
 # Étage LMC6482AIN : repos 1,59 V (~1890 comptes ADC), donc au moins ~1750 comptes de marge
 # avant les rails. Au-delà, la fenêtre est probablement écrêtée : simple information, un coup

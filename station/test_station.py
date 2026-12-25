@@ -28,6 +28,7 @@ from tactical_msg import (
     operator_command,
 )
 from test_alert_frame import FRAME, GOLDEN
+from test_contract import PROTOCOL
 from voice_service import MAX_AUDIO_BYTES, VoiceService, text_message
 
 
@@ -39,15 +40,10 @@ EXPECTED_ALERT_TEXT = {
 }
 
 
-# Vecteur de référence partagé avec test/native/test_tactical_msg.cpp :
 # « Victime localisée », Sonde 7, msg_seq 42.
-TACTICAL_GOLDEN = bytes.fromhex(
-    "fe4d072a12" + "Victime localisée".encode().hex() + "298b")
-
-# Sens QG -> Sonde, partagé avec test/native/test_tactical_msg.cpp et app/test :
-# « Évacuez la zone », toutes les Sondes (0x00), msg_seq 42.
-DOWN_GOLDEN = bytes.fromhex(
-    "fe4e002a10" + "Évacuez la zone".encode().hex() + "4d6d")
+TACTICAL_GOLDEN = bytes.fromhex(PROTOCOL["uplink"]["operator_message"]["lora"])
+# Sens QG -> Sonde : « Évacuez la zone », toutes les Sondes (0x00), msg_seq 42.
+DOWN_GOLDEN = bytes.fromhex(PROTOCOL["app_commands"]["operator_message"]["lora"])
 
 
 def relay(text: str, *, node: int = 7, seq: int = 42, rssi: int = -97, snr_qdb: int = -22) -> bytes:
@@ -650,10 +646,9 @@ from rf_scan import (  # noqa: E402
     encode_rf_scan, encode_rf_scan_cmd, encode_rf_scan_relay, scan_command,
 )
 
-# Copies exactes de test/native/test_rf_scan.cpp (kRfGolden, kCmdGolden, kRelayHeader).
-RF_GOLDEN = bytes.fromhex("fe4f012a0f140702c60501c2030be9aa")
-RF_CMD_GOLDEN = bytes.fromhex("fe50002a01c56d")
-RF_RELAY_GOLDEN = bytes.fromhex("fe539fffe2") + RF_GOLDEN
+RF_GOLDEN = bytes.fromhex(PROTOCOL["uplink"]["rf_scan_full"]["lora"])
+RF_CMD_GOLDEN = bytes.fromhex(PROTOCOL["app_commands"]["rf_scan_full"]["lora"])
+RF_RELAY_GOLDEN = bytes.fromhex(PROTOCOL["uplink"]["rf_scan_full"]["usb"])
 
 
 def rf_result(seq: int = 42, *, node: int = 1, flags: int = 0x0F, ble: int = 7) -> RfScanResult:

@@ -11,7 +11,7 @@ mouvement, c'est le même signe). Il s'ouvre à la première Trame confirmée et
   donc la présence en cours.
 
 L'app applique la même règle à la Vue Sonde (`app/lib/alert_episodes.dart`) ; les deux
-suites de tests rejouent `app/test/fixtures/alert_episodes.json`.
+suites de tests rejouent `contract/alert_episodes.json`.
 """
 
 from dataclasses import dataclass

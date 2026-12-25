@@ -7,9 +7,10 @@ from alert_frame import (
     AlertClass, AlertFrameStream, AlertFrameType, AlertFrameV2, AlertState,
     crc16_ccitt_false, decode_alert_frame, encode_alert_frame,
 )
+from test_contract import PROTOCOL
 
 
-GOLDEN = bytes.fromhex("02013412efcdab89670478560302630b03ff2a00000023b6")
+GOLDEN = bytes.fromhex(PROTOCOL["alert_frames"]["knock"]["hex"])
 FRAME = AlertFrameV2(
     type=AlertFrameType.ALERT, seq=0x1234, uptime_ms=0x89ABCDEF,
     dist_cm=0x0467, piezo_shock=0x5678, tinyml_class=AlertClass.STRUCTURAL_KNOCK,

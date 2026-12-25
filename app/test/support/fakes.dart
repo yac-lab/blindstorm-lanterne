@@ -238,6 +238,7 @@ Map<String, dynamic> operatorData(
   int? rssi = -97,
   double? snr = -5.5,
 }) => {
+  'direction': 'probe_to_qg',
   'node_id': node,
   'msg_seq': seq,
   'text': text,
@@ -264,6 +265,8 @@ Map<String, dynamic> assessmentData({
   'reboots': 0,
   'last_age_s': 0.4,
   'window_s': 30,
+  'ble_count': 2,
+  'ble_peak': 4,
   'confirmed_pct': confirmed,
   'imu_moving_pct': 3,
   'dist_trend': trend,

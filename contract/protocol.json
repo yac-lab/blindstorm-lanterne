@@ -1,0 +1,317 @@
+{
+  "about": [
+    "Contrat commun du firmware, de la Station et de l'app : octets, codes, lignes USB et messages JSON.",
+    "Chaque couche y compare son propre code : test/native/test_contract.cpp, station/test_contract.py, app/test/contract_test.dart.",
+    "Pour changer le protocole : ce fichier d'abord, puis les trois couches, jusqu'à ce que scripts/verify.ps1 passe partout.",
+    "Changer un octet, un code de Trame ou une ligne USB oblige à reflasher la Sonde et la Passerelle.",
+    "La règle d'alerte par épisode a ses propres cas : alert_episodes.json."
+  ],
+  "sections": {
+    "codes": "Valeurs du fil, sous leur nom JSON.",
+    "limits": "Bornes, délais (ms) et capacités que plusieurs couches doivent partager.",
+    "alert_frames": "Trames d'alerte de 24 octets. `data` : JSON `telemetry` de la Station, identique à la lecture de l'app en USB-OTG. `verdict` : ce que l'app affiche si la Trame se répète 3 s.",
+    "tolerated_alert_frames": "Trames jamais émises, mais acceptées et lues comme `reads_as`.",
+    "rejected_alert_frames": "Trames refusées par les trois couches, avec le statut du firmware.",
+    "uplink": "Sonde -> QG : trame LoRa, enveloppe USB de la Passerelle, puis message de la Station.",
+    "app_commands": "App -> Station : commande WebSocket, ligne écrite sur l'USB de la Passerelle, puis trame LoRa vers la Sonde.",
+    "phone_lines": "Téléphone -> Sonde : lignes écrites par l'app sur l'USB-OTG.",
+    "station_messages": "Station -> app : messages WebSocket complets. Ceux qui naissent d'une trame sont dans `alert_frames` et `uplink`."
+  },
+
+  "codes": {
+    "frame_type": {"alert": 1, "heartbeat": 2},
+    "classification": {"absent": 0, "dynamic": 1, "static": 2, "structural_knock": 3, "unknown": 4},
+    "state": {"idle": 0, "suspect": 1, "confirmed": 2},
+    "flags": {"imu_stable": 1, "ble_devices": 2, "radar_lost": 4, "piezo_shock": 8},
+    "rf_scan_mode": {"fast": 0, "full": 1},
+    "rf_scan_flags": {"full": 1, "ble_ok": 2, "wifi_ok": 4, "from_qg": 8, "partial": 16},
+    "scenario": ["absent", "static", "dynamic", "auto"],
+    "dist_trend": ["stable", "rapprochement", "éloignement", "inconnue"]
+  },
+
+  "limits": {
+    "alert_frame_bytes": 24,
+    "message_text_bytes": 48,
+    "rf_rssi_none": -127,
+    "rf_rssi_close_dbm": -68,
+    "rf_wifi_channel_max": 14,
+    "heartbeat_ms": 2000,
+    "alert_ms": 500,
+    "silence_ms": 6000,
+    "voice_interval_ms": 4000,
+    "message_dedup_ms": 5000,
+    "message_cooldown_ms": 3000,
+    "rf_scan_dedup_ms": 5000,
+    "rf_scan_cooldown_ms": 10000,
+    "alerts_kept": 30,
+    "messages_kept": 20,
+    "rf_scans_kept": 10
+  },
+
+  "alert_frames": {
+    "knock": {
+      "hex": "02013412efcdab89670478560302630b03ff2a00000023b6",
+      "verdict": "alert",
+      "data": {
+        "classification": "structural_knock", "state": "confirmed", "confidence_pct": 99, "dist_cm": 1127,
+        "gates": null, "capture": null, "capture_ms": null, "window_ms": null,
+        "frame_type": "alert", "seq": 4660, "uptime_ms": 2309737967, "node_id": 42, "flags": 11,
+        "radar_state": 3, "piezo_shock": 22136, "ble_count": 255
+      }
+    },
+    "still_presence": {
+      "hex": "0201efbe785634125901bc0a02025703020307000000e9db",
+      "verdict": "alert",
+      "data": {
+        "classification": "static", "state": "confirmed", "confidence_pct": 87, "dist_cm": 345,
+        "gates": null, "capture": null, "capture_ms": null, "window_ms": null,
+        "frame_type": "alert", "seq": 48879, "uptime_ms": 305419896, "node_id": 7, "flags": 3,
+        "radar_state": 2, "piezo_shock": 2748, "ble_count": 3
+      }
+    },
+    "moving_presence": {
+      "hex": "0201020103020100f000780001013d01010001000000530a",
+      "verdict": "hint",
+      "data": {
+        "classification": "dynamic", "state": "suspect", "confidence_pct": 61, "dist_cm": 240,
+        "gates": null, "capture": null, "capture_ms": null, "window_ms": null,
+        "frame_type": "alert", "seq": 258, "uptime_ms": 66051, "node_id": 1, "flags": 1,
+        "radar_state": 1, "piezo_shock": 120, "ble_count": 0
+      }
+    },
+    "idle_heartbeat": {
+      "hex": "02020700b0360000ffff2300000060010000010000009856",
+      "verdict": "clear",
+      "data": {
+        "classification": "absent", "state": "idle", "confidence_pct": 96, "dist_cm": null,
+        "gates": null, "capture": null, "capture_ms": null, "window_ms": null,
+        "frame_type": "heartbeat", "seq": 7, "uptime_ms": 14000, "node_id": 1, "flags": 1,
+        "radar_state": 0, "piezo_shock": 35, "ble_count": 0
+      }
+    },
+    "radar_lost": {
+      "hex": "02020800803e0000ffff23000000000500000100000076af",
+      "verdict": "radarLost",
+      "data": {
+        "classification": "absent", "state": "idle", "confidence_pct": 0, "dist_cm": null,
+        "gates": null, "capture": null, "capture_ms": null, "window_ms": null,
+        "frame_type": "heartbeat", "seq": 8, "uptime_ms": 16000, "node_id": 1, "flags": 5,
+        "radar_state": 0, "piezo_shock": 35, "ble_count": 0
+      }
+    },
+    "probe_moving": {
+      "hex": "020209005046000000000000000000000000010000005f12",
+      "verdict": "moving",
+      "data": {
+        "classification": "absent", "state": "idle", "confidence_pct": 0, "dist_cm": 0,
+        "gates": null, "capture": null, "capture_ms": null, "window_ms": null,
+        "frame_type": "heartbeat", "seq": 9, "uptime_ms": 18000, "node_id": 1, "flags": 0,
+        "radar_state": 0, "piezo_shock": 0, "ble_count": 0
+      }
+    },
+    "upper_bounds": {
+      "hex": "0201fffffffffffffeffffff0402640f03ffff0000009ba2",
+      "verdict": "alert",
+      "data": {
+        "classification": "unknown", "state": "confirmed", "confidence_pct": 100, "dist_cm": 65534,
+        "gates": null, "capture": null, "capture_ms": null, "window_ms": null,
+        "frame_type": "alert", "seq": 65535, "uptime_ms": 4294967295, "node_id": 255, "flags": 15,
+        "radar_state": 3, "piezo_shock": 65535, "ble_count": 255
+      }
+    }
+  },
+
+  "tolerated_alert_frames": {
+    "reserved_bytes": {"hex": "02013412efcdab89670478560302630b03ff2a015aff977e", "reads_as": "knock"}
+  },
+
+  "rejected_alert_frames": {
+    "too_short": {"hex": "02013412efcdab89670478560302630b03ff2a00000023", "status": "BadLength"},
+    "too_long": {"hex": "02013412efcdab89670478560302630b03ff2a00000023b600", "status": "BadLength"},
+    "bad_crc": {"hex": "02013412efcdab89670478560302630b03ff2a00000023b7", "status": "BadCrc"},
+    "version_1": {"hex": "01013412efcdab89670478560302630b03ff2a0000004b00", "status": "BadVersion"},
+    "version_3": {"hex": "03013412efcdab89670478560302630b03ff2a000000fbdb", "status": "BadVersion"},
+    "type_0": {"hex": "02003412efcdab89670478560302630b03ff2a000000d563", "status": "BadType"},
+    "type_3": {"hex": "02033412efcdab89670478560302630b03ff2a000000ee0d", "status": "BadType"},
+    "class_5": {"hex": "02013412efcdab89670478560502630b03ff2a0000009cc5", "status": "BadField"},
+    "state_3": {"hex": "02013412efcdab89670478560303630b03ff2a000000005d", "status": "BadField"},
+    "confidence_101": {"hex": "02013412efcdab89670478560302650b03ff2a000000e836", "status": "BadField"},
+    "flag_0x10": {"hex": "02013412efcdab89670478560302631003ff2a00000077ca", "status": "BadField"},
+    "radar_state_4": {"hex": "02013412efcdab89670478560302630b04ff2a000000627e", "status": "BadField"}
+  },
+
+  "uplink": {
+    "operator_message": {
+      "lora": "fe4d072a1256696374696d65206c6f63616c6973c3a965298b",
+      "usb": "fe529fffeafe4d072a1256696374696d65206c6f63616c6973c3a965298b",
+      "type": "operator_message",
+      "data": {
+        "direction": "probe_to_qg", "node_id": 7, "msg_seq": 42, "text": "Victime localisée",
+        "timestamp_ms": 1764950000000, "rssi": -97, "snr": -5.5
+      }
+    },
+    "rf_scan_full": {
+      "lora": "fe4f012a0f140702c60501c2030be9aa",
+      "usb": "fe539fffe2fe4f012a0f140702c60501c2030be9aa",
+      "type": "rf_scan_result",
+      "data": {
+        "node_id": 1, "scan_seq": 42, "mode": "full", "triggered_by": "qg",
+        "ble_ok": true, "wifi_ok": true, "partial": false, "duration_s": 20, "channels_scanned": 11,
+        "ble_count": 7, "ble_close_count": 2, "ble_max_rssi": -58,
+        "wifi_clients": 5, "wifi_close_clients": 1, "wifi_max_rssi": -62, "wifi_aps": 3,
+        "timestamp_ms": 1764950000000, "rssi": -97, "snr": -7.5
+      }
+    },
+    "rf_scan_partial": {
+      "lora": "fe4f012b120500008100008100005c26",
+      "usb": "fe5392ffcffe4f012b120500008100008100005c26",
+      "type": "rf_scan_result",
+      "data": {
+        "node_id": 1, "scan_seq": 43, "mode": "fast", "triggered_by": "probe",
+        "ble_ok": true, "wifi_ok": false, "partial": true, "duration_s": 5, "channels_scanned": 0,
+        "ble_count": 0, "ble_close_count": 0, "ble_max_rssi": null,
+        "wifi_clients": 0, "wifi_close_clients": 0, "wifi_max_rssi": null, "wifi_aps": 0,
+        "timestamp_ms": 1764950000000, "rssi": -110, "snr": -12.25
+      }
+    }
+  },
+
+  "app_commands": {
+    "set_scenario": {
+      "json": {"type": "set_scenario", "scenario": "static"}
+    },
+    "operator_message": {
+      "json": {"type": "send_operator_message", "text": "Évacuez la zone"},
+      "usb_line": "MSG:Évacuez la zone\n",
+      "lora": "fe4e002a10c38976616375657a206c61207a6f6e654d6d"
+    },
+    "rf_scan_fast": {
+      "json": {"type": "trigger_rf_scan", "mode": "fast"},
+      "usb_line": "SCAN_RF:FAST\n",
+      "lora": "fe50002a00e47d"
+    },
+    "rf_scan_full": {
+      "json": {"type": "trigger_rf_scan", "mode": "full"},
+      "usb_line": "SCAN_RF:FULL\n",
+      "lora": "fe50002a01c56d"
+    }
+  },
+
+  "phone_lines": {
+    "operator_message": "MSG:Victime localisée\n",
+    "rf_scan_fast": "SCAN_RF:FAST\n",
+    "rf_scan_full": "SCAN_RF:FULL\n",
+    "mute_piezo": "MUTE:PIEZO=1\n",
+    "mute_radar": "MUTE:RADAR=1\n",
+    "mute_imu": "MUTE:IMU=1\n",
+    "unmute_piezo": "MUTE:PIEZO=0\n",
+    "unmute_radar": "MUTE:RADAR=0\n",
+    "unmute_imu": "MUTE:IMU=0\n"
+  },
+
+  "station_messages": {
+    "status_replay": {
+      "version": 1, "type": "status", "mode": "replay", "timestamp_ms": 1764950000000,
+      "data": {"scenario": "static"}
+    },
+    "status_serial": {
+      "version": 1, "type": "status", "mode": "serial", "timestamp_ms": 1764950000000,
+      "data": {"scenario": null, "serial_connected": true}
+    },
+    "status_journal_stopped": {
+      "version": 1, "type": "status", "mode": "serial", "timestamp_ms": 1764950000000,
+      "data": {"scenario": null, "serial_connected": false, "journal_error": "Disque plein"}
+    },
+    "telemetry_replay": {
+      "version": 1, "type": "telemetry", "mode": "replay", "timestamp_ms": 1764950000000,
+      "data": {
+        "classification": "static", "state": "suspect", "confidence_pct": 89, "dist_cm": 240,
+        "gates": [1600, 1500, 1400, 1300, 1200, 1100, 1000, 900, 800, 700, 600, 500, 400, 300, 200, 100],
+        "capture": "static", "capture_ms": 15884204, "window_ms": 3000,
+        "frame_type": null, "seq": null, "uptime_ms": null, "node_id": null, "flags": null,
+        "radar_state": null, "piezo_shock": null, "ble_count": null
+      }
+    },
+    "alert": {
+      "version": 1, "type": "alert", "mode": "serial", "timestamp_ms": 1764950000000,
+      "data": {
+        "classification": "structural_knock", "state": "confirmed", "confidence_pct": 99, "dist_cm": 1127,
+        "gates": null, "capture": null, "capture_ms": null, "window_ms": null,
+        "frame_type": "alert", "seq": 4660, "uptime_ms": 2309737967, "node_id": 42, "flags": 11,
+        "radar_state": 3, "piezo_shock": 22136, "ble_count": 255,
+        "alert_id": 1
+      }
+    },
+    "voice_text": {
+      "version": 1, "type": "voice", "mode": "serial", "timestamp_ms": 1764950000000,
+      "data": {
+        "alert_id": 1, "language": "ht", "source": "text", "mime": null, "audio_base64": null,
+        "text": "Alèt! Siyal plizyè frap detekte nan estrikti a. Verifye zòn nan touswit."
+      }
+    },
+    "voice_clip": {
+      "version": 1, "type": "voice", "mode": "serial", "timestamp_ms": 1764950000000,
+      "data": {
+        "alert_id": 2, "language": "ht", "source": "local", "mime": "audio/mpeg", "audio_base64": "TVAzIGQnZXNzYWk=",
+        "text": "Atansyon! Sanble gen yon moun imobil detekte nan zòn nan. Verifye ak prekosyon."
+      }
+    },
+    "assessment": {
+      "version": 1, "type": "assessment", "mode": "serial", "timestamp_ms": 1764950000000,
+      "data": {
+        "node_id": 7, "frames": 39, "missing": 2, "loss_pct": 4.9, "duplicates": 1, "reboots": 1,
+        "last_age_s": 0.4, "window_s": 30, "ble_count": 2, "ble_peak": 4,
+        "confirmed_pct": 79, "imu_moving_pct": 11, "dist_trend": "rapprochement", "dist_slope_cm_s": -12.0,
+        "knock_episodes": 7, "knock_regular": true, "knock_period_s": 3.0
+      }
+    },
+    "assessment_first_frame": {
+      "version": 1, "type": "assessment", "mode": "serial", "timestamp_ms": 1764950000000,
+      "data": {
+        "node_id": 1, "frames": 1, "missing": 0, "loss_pct": 0.0, "duplicates": 0, "reboots": 0,
+        "last_age_s": 0.0, "window_s": 30, "ble_count": 0, "ble_peak": 0,
+        "confirmed_pct": 0, "imu_moving_pct": 0, "dist_trend": "inconnue", "dist_slope_cm_s": null,
+        "knock_episodes": 0, "knock_regular": false, "knock_period_s": null
+      }
+    },
+    "operator_message_sent": {
+      "version": 1, "type": "operator_message", "mode": "serial", "timestamp_ms": 1764950000000,
+      "data": {
+        "direction": "qg_to_probe", "node_id": 0, "msg_seq": null, "text": "Évacuez la zone",
+        "timestamp_ms": 1764950000000, "rssi": null, "snr": null
+      }
+    },
+    "rf_scan_requested": {
+      "version": 1, "type": "rf_scan_status", "mode": "serial", "timestamp_ms": 1764950000000,
+      "data": {"state": "requested", "mode": "full", "timestamp_ms": 1764950000000}
+    },
+    "error_serial_lost": {
+      "version": 1, "type": "error", "mode": "serial", "timestamp_ms": 1764950000000,
+      "data": {"code": "serial_lost"}
+    },
+    "error_invalid_command": {
+      "version": 1, "type": "error", "mode": "serial", "timestamp_ms": 1764950000000,
+      "data": {"code": "invalid_command"}
+    },
+    "error_operator_message_invalid": {
+      "version": 1, "type": "error", "mode": "serial", "timestamp_ms": 1764950000000,
+      "data": {"code": "operator_message_invalid", "reason": "Message vide"}
+    },
+    "error_operator_message_failed": {
+      "version": 1, "type": "error", "mode": "serial", "timestamp_ms": 1764950000000,
+      "data": {"code": "operator_message_failed", "reason": "Passerelle non connectée"}
+    },
+    "error_rf_scan_invalid": {
+      "version": 1, "type": "error", "mode": "serial", "timestamp_ms": 1764950000000,
+      "data": {"code": "rf_scan_invalid", "reason": "Mode de balayage inconnu (fast ou full)"}
+    },
+    "error_rf_scan_failed": {
+      "version": 1, "type": "error", "mode": "serial", "timestamp_ms": 1764950000000,
+      "data": {"code": "rf_scan_failed", "reason": "Passerelle non connectée"}
+    },
+    "error_rf_scan_cooldown": {
+      "version": 1, "type": "error", "mode": "serial", "timestamp_ms": 1764950000000,
+      "data": {"code": "rf_scan_cooldown", "reason": "Balayage déjà demandé, réessayez dans 10 s"}
+    }
+  }
+}

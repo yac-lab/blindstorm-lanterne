@@ -11,7 +11,7 @@ import 'support/sessions.dart';
 
 /// Scénarios et comptes partagés avec `station/test_alert_episodes.py`.
 final _shared =
-    jsonDecode(File('test/fixtures/alert_episodes.json').readAsStringSync())
+    jsonDecode(File('../contract/alert_episodes.json').readAsStringSync())
         as Map<String, dynamic>;
 
 /// Codes de la Trame, dans l’ordre du contrat 24 octets.

@@ -14,8 +14,8 @@ from captures import STATION_DIR
 from main import SERIAL_CLASS, Station, read_serial, serial_data
 
 
-FIXTURES = STATION_DIR.parent / "app" / "test" / "fixtures"
-SHARED = json.loads((FIXTURES / "alert_episodes.json").read_text(encoding="utf-8"))
+SESSIONS = STATION_DIR.parent / "app" / "test" / "fixtures" / "sessions.csv.gz"
+SHARED = json.loads((STATION_DIR.parent / "contract" / "alert_episodes.json").read_text(encoding="utf-8"))
 CLASSES = {label: value for value, label in SERIAL_CLASS.items()}
 
 
@@ -24,7 +24,7 @@ def load_sessions() -> dict[str, list[tuple[int, str, str]]]:
     states = {"i": "idle", "s": "suspect", "c": "confirmed"}
     classes = {"a": "absent", "d": "dynamic", "s": "static", "k": "structural_knock", "u": "unknown"}
     sessions = {}
-    with gzip.open(FIXTURES / "sessions.csv.gz", "rt", encoding="ascii") as lines:
+    with gzip.open(SESSIONS, "rt", encoding="ascii") as lines:
         for line in lines:
             if line.startswith("#"):
                 frames = sessions[line[1:].strip()] = []

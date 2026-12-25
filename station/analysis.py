@@ -28,7 +28,8 @@ import time
 from typing import IO
 
 from alert_frame import (
-    DIST_UNKNOWN, AlertClass, AlertFrameType, AlertFrameV2, AlertState, validate_alert_frame,
+    DIST_UNKNOWN, FLAG_IMU_STABLE, FLAG_PIEZO_SHOCK, AlertClass, AlertFrameType, AlertFrameV2,
+    AlertState, validate_alert_frame,
 )
 
 
@@ -43,8 +44,6 @@ KNOCK_MAX_PERIOD_MS = 10_000
 KNOCK_MAX_CV = 0.35           # coefficient de variation maximal des intervalles réguliers
 TREND_MIN_POINTS = 4
 TREND_STABLE_CM_S = 5.0
-FLAG_IMU_STABLE = 0x01
-FLAG_PIEZO_SHOCK = 0x08
 
 
 @dataclass

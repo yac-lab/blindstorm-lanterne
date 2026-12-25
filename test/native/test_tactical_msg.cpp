@@ -66,7 +66,7 @@ void test_tactical_msg_round_trip_and_wire_layout(bs::test::SuiteContext& ctx) {
     BS_TEST_CHECK(ctx, memcmp(&buf[5], kVictim, 18U) == 0);
     const uint16_t crc = bs::core::crc16CcittFalse(buf.data(), 23U);
     BS_TEST_CHECK(ctx, buf[23] == (crc & 0xFFU) && buf[24] == (crc >> 8U));
-    // Vecteur de référence partagé avec station/test_station.py (TACTICAL_GOLDEN).
+    // Même trame que uplink.operator_message dans contract/protocol.json.
     const uint8_t golden[] = {0xFEU, 0x4DU, 0x07U, 0x2AU, 0x12U, 'V', 'i', 'c', 't', 'i', 'm',
                               'e', ' ', 'l', 'o', 'c', 'a', 'l', 'i', 's', 0xC3U, 0xA9U, 'e',
                               0x29U, 0x8BU};
@@ -381,7 +381,7 @@ constexpr char kEvacuate[] = "\xC3\x89" "vacuez la zone";
 void test_tactical_down_round_trip_and_golden(bs::test::SuiteContext& ctx) {
     Wire buf{};
     const size_t len = encode(makeDown(kEvacuate), buf);
-    // Vecteur de référence partagé avec station/test_station.py et app/test (DOWN_GOLDEN).
+    // Même trame que app_commands.operator_message dans contract/protocol.json.
     const uint8_t golden[] = {0xFEU, 0x4EU, 0x00U, 0x2AU, 0x10U, 0xC3U, 0x89U, 'v', 'a', 'c',
                               'u', 'e', 'z', ' ', 'l', 'a', ' ', 'z', 'o', 'n', 'e',
                               0x4DU, 0x6DU};

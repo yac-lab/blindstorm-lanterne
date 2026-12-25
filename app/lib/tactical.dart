@@ -5,6 +5,7 @@ import 'dart:ui' as ui show Picture, PictureRecorder;
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 
+import 'alert_frame.dart' show alertFlagPiezoShock;
 import 'display_state.dart';
 import 'feed.dart';
 
@@ -773,7 +774,8 @@ class LogoPainter extends CustomPainter {
 }
 
 /// Vrai choc piézo : seul le bit `flags & 0x08` de la Sonde fait foi.
-bool _realShock(Reading? reading) => ((reading?.flags ?? 0) & 0x08) != 0;
+bool _realShock(Reading? reading) =>
+    ((reading?.flags ?? 0) & alertFlagPiezoShock) != 0;
 
 class RadarScope extends StatefulWidget {
   const RadarScope({

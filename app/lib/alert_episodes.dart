@@ -13,7 +13,7 @@
 ///   frappe prolonge donc la présence en cours.
 ///
 /// La Station applique la même règle en Série (`station/alert_episodes.py`) ;
-/// les deux suites de tests rejouent `test/fixtures/alert_episodes.json`.
+/// les deux suites de tests rejouent `contract/alert_episodes.json`.
 class AlertEpisodes {
   static const silenceMs = 6000;
   static const voiceIntervalMs = 4000;

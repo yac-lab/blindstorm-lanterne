@@ -36,6 +36,9 @@ abstract class FeedBase extends ChangeNotifier {
   @protected
   final DateTime Function() clock;
 
+  /// Alertes conservées (même capacité que la reprise d’état Station).
+  static const alertsMax = 30;
+
   final List<AlertEntry> alerts = [];
   Reading? reading;
   String? message;
@@ -74,7 +77,7 @@ abstract class FeedBase extends ChangeNotifier {
   @protected
   void addAlert(int id, Reading sample, DateTime time) {
     alerts.insert(0, AlertEntry(id, sample, time));
-    if (alerts.length > 30) alerts.removeLast();
+    if (alerts.length > alertsMax) alerts.removeLast();
   }
 
   /// Quitte la source en cours, sur un choix de l’opérateur : deux sources ne

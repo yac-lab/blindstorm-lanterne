@@ -1,8 +1,16 @@
 import 'dart:typed_data';
 
-/// Contrat AlertFrameV2 partagé avec src/core/alert_frame.h et la Station.
+/// Contrat AlertFrameV2 partagé avec src/core/alert_frame.h et la Station :
+/// octets et champs de référence dans contract/protocol.json.
 const alertFrameSize = 24;
 const alertFrameVersion = 2;
+
+/// Bits de `flags`.
+const alertFlagImuStable = 0x01;
+const alertFlagBleDevices = 0x02;
+const alertFlagRadarLost = 0x04;
+const alertFlagPiezoShock = 0x08;
+const alertFlagMask = 0x0f;
 
 enum AlertFrameType { alert, heartbeat }
 
@@ -53,10 +61,10 @@ class AlertFrameV2 {
   final int nodeId;
   final int crc;
 
-  bool get imuStable => (flags & 0x01) != 0;
-  bool get bleDevices => (flags & 0x02) != 0;
-  bool get radarLost => (flags & 0x04) != 0;
-  bool get piezoDetected => (flags & 0x08) != 0;
+  bool get imuStable => (flags & alertFlagImuStable) != 0;
+  bool get bleDevices => (flags & alertFlagBleDevices) != 0;
+  bool get radarLost => (flags & alertFlagRadarLost) != 0;
+  bool get piezoDetected => (flags & alertFlagPiezoShock) != 0;
 
   /// Même contrat JSON que la Station en Série (`station/main.py`,
   /// `SERIAL_CLASS` et `serial_data`) : l’APK et la Station Web affichent ainsi
@@ -102,7 +110,7 @@ class AlertFrameV2 {
     if (bytes[12] > 4 ||
         bytes[13] > 2 ||
         bytes[14] > 100 ||
-        (bytes[15] & ~0x0f) != 0 ||
+        (bytes[15] & ~alertFlagMask) != 0 ||
         bytes[16] > 3) {
       throw const FormatException("Champ de Trame d'alerte invalide");
     }

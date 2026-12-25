@@ -71,8 +71,9 @@ class Reading {
   final int? nodeId;
   final int? seq;
 
-  bool get radarLost => ((flags ?? 0) & 0x04) != 0;
-  bool? get imuStable => flags == null ? null : (flags! & 0x01) != 0;
+  bool get radarLost => ((flags ?? 0) & alertFlagRadarLost) != 0;
+  bool? get imuStable =>
+      flags == null ? null : (flags! & alertFlagImuStable) != 0;
 
   String get label => classificationLabel(classification);
 }

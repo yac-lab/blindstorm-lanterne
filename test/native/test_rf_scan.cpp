@@ -27,8 +27,8 @@ using bs::core::RfScanSession;
 using bs::core::WifiFrameKind;
 using Header = std::array<uint8_t, 24U>;
 
-// Vecteurs de référence partagés avec station/test_station.py (RF_GOLDEN, RF_CMD_GOLDEN,
-// RF_RELAY_GOLDEN) et app/test/support/frames.dart (rfScanGolden, rfCmdGolden).
+// Mêmes octets que uplink.rf_scan_full et app_commands.rf_scan_full dans
+// contract/protocol.json.
 // Sonde 1, scan_seq 42, flags 0x0F (complet, BLE OK, Wi-Fi OK, QG), 20 s, BLE 7/2 à
 // -58 dBm, Wi-Fi 5/1 à -62 dBm, 3 AP, 11 canaux, CRC 0xAAE9.
 constexpr uint8_t kRfGolden[16] = {0xFE, 0x4F, 0x01, 0x2A, 0x0F, 0x14, 0x07, 0x02,
