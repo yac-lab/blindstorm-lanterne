@@ -95,7 +95,8 @@ L’ampli A fonctionne en non-inverseur autour de `Vref`. `Rg` revient à `Vref`
 | Fonction | Trous confirmés | Rôle |
 | --- | --- | --- |
 | Broches ampli A | `e15` = broche 1 (`OUT A`), `e16` = broche 2 (`IN− A`), `e17` = broche 3 (`IN+ A`) | Sortie, contre-réaction, entrée signal |
-| Sortie du suiveur B | Fil M-M `a20–h16` | Ramène `OUT B` à `Vref` sur la rangée 20. Mesure sur `e20` de `1,64–1,69 V`. |
+| Alimentation `V+` (broche 8) | Résistance de `0 Ω` entre la rangée 15, côté `f–j`, et le rail rouge `+` (`3V3`) | Sert de pont, à la place d’un fil : relie directement `V+` au `3V3`. |
+| Sortie du suiveur B | Fil M-M jaune `a20–h16` | Ramène `OUT B` à `Vref` sur la rangée 20. Mesure sur `e20` de `1,64–1,69 V`. |
 | Disque piézo 35 mm | Rouge `e22`, noir `e20` ou `b20` | Le fil noir rejoint `Vref` sur la rangée 20. |
 | Polarisation du disque | `1 MΩ` entre `c20` et `c22` | Ramène le signal à `Vref` au repos. |
 | Entrée ampli A | `10 kΩ` entre `b22` et `b17` | Relie le signal du disque à `IN+ A`. |
@@ -106,13 +107,13 @@ L’ampli A fonctionne en non-inverseur autour de `Vref`. `Rg` revient à `Vref`
 
 ### Coordonnées à relever sur le montage
 
-Dans la moitié `f–j`, rangées `15–18`, relever les trous exacts des deux résistances du diviseur (y compris leurs départs vers `3V3` et `GND`) et du raccord du point milieu à `IN+ B`. Relever aussi les deux extrémités du retour `OUT B → IN− B` et les trous des liaisons d’alimentation `V+ → 3V3` et `V− → GND`. Pour la sortie du suiveur, le départ du fil vers `a20` est déjà confirmé en `h16`. Relever ces raccordements sur le montage avant de le reproduire ou de replanter un fil de cette zone.
+Dans la moitié `f–j`, rangées `15–18`, relever les trous exacts des deux résistances du diviseur (y compris leurs départs vers `3V3` et `GND`) et du raccord du point milieu à `IN+ B`. Relever aussi les deux extrémités du retour `OUT B → IN− B` et les trous de la liaison `V− → GND`. Pour la sortie du suiveur, le départ du fil vers `a20` est déjà confirmé en `h16`. Relever ces raccordements sur le montage avant de le reproduire ou de replanter un fil de cette zone.
 
 ## 6. Contrôles et remise en service
 
 1. Débrancher l’USB-C. Vérifier l’orientation du circuit et de la diode, le câblage confirmé ci-dessus et l’absence de court-circuit entre les rails `3V3` et `GND`. Vérifier que `j62` (`5V`) est vide.
 2. Brancher l’antenne LoRa et éloigner l’antenne et le pigtail de la zone piézo. Avant de remettre l’USB-C, vérifier les liaisons débranchées à l’aide des repères confirmés.
-3. Sous tension, mesurer par rapport au rail bleu `−`. Les relevés du montage actif sont `1,64–1,69 V` sur `e20` (`Vref`) et `1,59 V` sur `a13` au repos, piézo branché. La tension continue entre `e22` et la rangée 20 doit être proche de `0 V`.
+3. Sous tension, mesurer par rapport au rail bleu `−`. La broche 8 (`V+`) du LMC6482AIN, rangée 15 côté `f–j`, doit être à environ `3,3 V`. Les relevés du montage actif sont `1,64–1,69 V` sur `e20` (`Vref`) et `1,59 V` sur `a13` au repos, piézo branché. La tension continue entre `e22` et la rangée 20 doit être proche de `0 V`.
 4. Poser la Sonde sur une surface stable et vérifier les Trames d’alerte avec le [diagnostic cadencé](diagnostic-sonde.md).
 
 Pour la Passerelle, suivre le [brochage](pinmap.md). Elle se branche à la Station par USB et utilise une antenne LoRa `915 MHz`.
