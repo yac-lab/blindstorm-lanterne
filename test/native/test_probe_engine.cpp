@@ -259,9 +259,10 @@ void test_engine_ble_count_and_ascii_bytes(bs::test::SuiteContext& ctx) {
     const size_t n = e.feedRadarBytes(reinterpret_cast<const uint8_t*>(text), strlen(text), 100U);
     BS_TEST_CHECK(ctx, n == 3U);
     BS_TEST_CHECK(ctx, e.feedRadarBytes(nullptr, 4U, 100U) == 0U);
-    // Sans énergies de portes : repli sur l'état radar (PresentSimple -> Presence).
+    // Sans énergies de portes : repli sur l'état radar (PresentSimple -> Presence), au plus
+    // un indice.
     const ProbeDecision d = e.evaluate(100U);
-    BS_TEST_CHECK(ctx, d.cls == AlertClass::Presence && d.state == AlertState::Confirmed);
+    BS_TEST_CHECK(ctx, d.cls == AlertClass::Presence && d.state == AlertState::Suspect);
     BS_TEST_CHECK(ctx, d.confidence_pct == 60U);
     AlertFrameV2 f{};
     BS_TEST_CHECK(ctx, e.poll(100U, f));

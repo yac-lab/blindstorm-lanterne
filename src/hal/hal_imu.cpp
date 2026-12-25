@@ -19,6 +19,7 @@ constexpr uint8_t kRegAccelCfg = 0x1CU;
 constexpr uint8_t kRegAccelOut = 0x3BU;
 constexpr uint8_t kRegPwrMgmt1 = 0x6BU;
 constexpr uint8_t kPwrDeviceReset = 0x80U; // tous les registres à leur valeur d'usine
+[[maybe_unused]] constexpr uint8_t kPwrSleep = 0x40U;
 constexpr uint8_t kBurstBytes = 14U; // 0x3B..0x48 : accélération, température, gyroscope
 constexpr uint8_t kMaxErrors = 5U;
 constexpr uint32_t kRetryMs = 1000U;
@@ -142,5 +143,11 @@ ImuPoll ImuMpu6050::poll(uint32_t now_ms, int16_t& ax_mg, int16_t& ay_mg,
     return ImuPoll::None;
 #endif
 }
+
+#if BS_DIAG_TEXT
+void ImuMpu6050::sleepForDrill() noexcept {
+    (void)writeReg(kRegPwrMgmt1, kPwrSleep);
+}
+#endif
 
 } // namespace bs::hal

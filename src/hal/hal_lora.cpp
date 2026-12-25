@@ -24,7 +24,6 @@ constexpr uint16_t kPreambleSymbols = 8U;
 constexpr float kTcxoVolts = 1.8F;       // TCXO du SX1262 Heltec
 constexpr uint32_t kBusyWaitUs = 2000U;  // attente BUSY bornée avant une commande
 constexpr uint32_t kSpiGpioTimeoutMs = 20U; // attentes BUSY internes à RadioLib
-constexpr uint32_t kReinitBackoffMaxMs = 60000U;
 
 static_assert(bs::hw::kLoraTxDbmDefault <= 14, "TX power capped at 14 dBm");
 
@@ -33,7 +32,6 @@ Module g_module(bs::hw::kPinLoraCs, bs::hw::kPinLoraDio1, bs::hw::kPinLoraRst,
                 bs::hw::kPinLoraBusy, g_spi);
 SX1262 g_radio(&g_module);
 volatile bool g_irq = false;
-uint32_t g_backoff_ms = LoraRadio::kReinitBackoffMs;
 bool g_hw_ready = false; // broches PA et bus SPI configurés une seule fois
 
 void IRAM_ATTR onDio1() {
@@ -61,24 +59,27 @@ void LoraRadio::paEnable(bool on) noexcept {
     digitalWrite(bs::hw::kPinPaCsd, on ? HIGH : LOW);
 }
 
-void LoraRadio::markFault(uint32_t now_ms) noexcept {
+void LoraRadio::shutDown(uint32_t retry_ms) noexcept {
     paMode(false);
     paEnable(false); // PA coupé tant que la radio est hors service
     ready_ = false;
     tx_busy_ = false;
     listening_ = false;
     g_irq = false;
-    retry_ms_ = now_ms + g_backoff_ms;
-    g_backoff_ms = (g_backoff_ms >= kReinitBackoffMaxMs / 2U) ? kReinitBackoffMaxMs
-                                                               : g_backoff_ms * 2U;
+    retry_ms_ = retry_ms;
+}
+
+void LoraRadio::markFault(uint32_t now_ms) noexcept {
+    shutDown(now_ms + recovery_.nextPauseMs());
 }
 
 void LoraRadio::markTxFault(uint32_t now_ms) noexcept {
-    markFault(now_ms);
     if (listen_when_idle_) {
         // Jamais sourde après un échec d'émission : remise à zéro de la puce et retour
         // en écoute dès le prochain poll() ; un nouvel échec reprend le délai croissant.
-        retry_ms_ = now_ms;
+        shutDown(now_ms);
+    } else {
+        markFault(now_ms);
     }
 }
 
@@ -92,6 +93,7 @@ HalStatus LoraRadio::begin() noexcept {
         g_spi.begin(bs::hw::kPinLoraSck, bs::hw::kPinLoraMiso, bs::hw::kPinLoraMosi,
                     bs::hw::kPinLoraCs);
         g_module.spiConfig.timeout = kSpiGpioTimeoutMs;
+        g_radio.resetOnStartup = false; // remise à zéro faite ici, voir plus bas
         g_hw_ready = true;
     }
     ready_ = false;
@@ -100,6 +102,9 @@ HalStatus LoraRadio::begin() noexcept {
     paEnable(true);
     paMode(false);
 
+    // Devant une puce muette, RadioLib enchaîne dix remises à zéro d'une seconde, boucle
+    // bloquée. Nous en faisons une seule ; sa recherche de la puce échoue alors en 0,3 s.
+    (void)g_radio.reset(false);
     int16_t st = g_radio.begin(bs::hw::kLoraFreqMhz, kBandwidthKhz, kSpreadingFactor,
                                kCodingRate, kSyncWord, bs::hw::kLoraTxDbmDefault,
                                kPreambleSymbols, kTcxoVolts, false);
@@ -116,10 +121,9 @@ HalStatus LoraRadio::begin() noexcept {
     }
     g_irq = false;
     g_radio.setDio1Action(onDio1);
-    g_backoff_ms = kReinitBackoffMs;
     ready_ = true;
     if (listen_when_idle_) {
-        (void)startListening(); // en cas d'échec, markFault() reprogramme la tentative
+        (void)startListening(); // échec : compté, puis nouvel essai ou panne déclarée
     }
     return ready_ ? HalStatus::OK : HalStatus::BUS_ERR;
 #else
@@ -215,15 +219,29 @@ bool LoraRadio::startListening() noexcept {
     if (suspended_ || !ready_ || tx_busy_) {
         return false;
     }
-    if (!waitBusyLow()) {
-        markFault(millis());
-        return false;
-    }
     paEnable(true);
     paMode(false);
     g_irq = false;
-    listening_ = g_radio.startReceive() == RADIOLIB_ERR_NONE;
-    return listening_;
+    // RadioLib lit le résultat d'un ordre en envoyant le suivant ; SetRx est le dernier. Sans
+    // cette relecture, une puce restée en veille passerait pour une radio à l'écoute.
+    listening_ = waitBusyLow() && g_radio.startReceive() == RADIOLIB_ERR_NONE &&
+                 g_module.SPIcheckStream() == RADIOLIB_ERR_NONE;
+    if (listening_) {
+        recovery_.noteListening();
+        return true;
+    }
+    ++stats_.rx_failed;
+    switch (recovery_.noteRxFailure()) {
+        case bs::core::LoraRxAction::Retry:
+            break; // receive() réessaie au tour suivant
+        case bs::core::LoraRxAction::Reinit:
+            shutDown(millis()); // ré-initialisation au prochain poll()
+            break;
+        case bs::core::LoraRxAction::Fault:
+            markFault(millis());
+            break;
+    }
+    return false;
 }
 
 bool LoraRadio::receive(uint8_t* out, size_t cap, size_t& len, int16_t& rssi_dbm,
@@ -278,8 +296,15 @@ void LoraRadio::resume() noexcept {
     }
     suspended_ = false;
     if (ready_ && listen_when_idle_) {
-        (void)startListening(); // PA réactivé, réception continue ; échec -> markFault()
+        (void)startListening(); // PA réactivé, réception continue ; échec compté
     }
 }
+
+#if BS_DIAG_TEXT
+void LoraRadio::holdInResetForDrill() noexcept {
+    digitalWrite(bs::hw::kPinLoraRst, LOW);
+    listening_ = false;
+}
+#endif
 
 } // namespace bs::hal

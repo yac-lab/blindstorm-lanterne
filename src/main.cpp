@@ -34,13 +34,21 @@
 // Les deux radios restent en réception continue hors émission (tour de parole LoRa).
 // Exception : env `probe_diag` (-DBS_DIAG_TEXT=1) = lignes texte de diagnostic, sans binaire ;
 // « DIAG:IMU=1 » + LF les remplace par une capture CSV de l'IMU à 100 Hz, « DIAG:IMU=0 »
-// l'arrête (voir diag_text.h et station/tools/capture_imu.py).
+// l'arrête (voir diag_text.h et station/tools/capture_imu.py) ; « DIAG:FAULT=… » + LF provoque
+// une panne pour vérifier la reprise au banc.
 // Balayage RF à la demande (voir core/rf_scan_frame.h) : la Sonde accepte aussi
 // « SCAN_RF[:FAST|:FULL] » sur l'USB et la trame FE 50 du QG ; elle écrit le bilan FE 4F
 // (16 o) sur l'USB et l'émet 2 fois en LoRa. La Passerelle traduit « SCAN_RF:FAST|FULL »
 // de la Station en FE 50 (2 émissions) et relaie FE 4F à la Station sous l'enveloppe FE 53.
 // Exception : env `probe_rawradar` (-DBS_RADAR_RAW_USB=1) = octets bruts du LD2420, sans
 // Trame d'alerte (collecte terrain via station/tools/collect_field.py).
+
+// Chien de garde matériel (enableLoopWDT() dans setup()) : setup() ou un tour de loop() bloqué
+// 5 s redémarre la carte. Ces réglages viennent du SDK Arduino. Pires durées connues sur un
+// composant muet : pile BLE 2 s, écran OLED 1 s, radio LoRa 0,3 s, IMU 0,2 s.
+#if !CONFIG_ESP_TASK_WDT_INIT || !CONFIG_ESP_TASK_WDT_PANIC || CONFIG_ESP_TASK_WDT_TIMEOUT_S != 5
+#error "Chien de garde : redémarrage après 5 s attendu (CONFIG_ESP_TASK_WDT_*)"
+#endif
 
 namespace {
 
@@ -198,6 +206,37 @@ uint32_t g_mute_last_byte_ms = 0U;
 uint8_t g_mute_len = 0U;
 bool g_mute_overflow = false;
 
+#if BS_DIAG_TEXT
+void provokeFault(bs::diag::FaultDrill drill) {
+    switch (drill) {
+        case bs::diag::FaultDrill::None:
+            break;
+        case bs::diag::FaultDrill::Radar: {
+            // Redémarrage dont le bootstrap n'est pas prévenu : retour en mode texte d'usine.
+            // Configuration ouverte d'abord : même s'il refusait de redémarrer, le radar se tait.
+            constexpr uint8_t kVersion[2] = {bs::core::kLd2420ProtocolVersion, 0U};
+            uint8_t cmd[2U * bs::core::kLd2420CmdMaxBytes];
+            size_t n = bs::core::buildLd2420Command(bs::core::kLd2420CmdEnableConfig, kVersion,
+                                                    sizeof(kVersion), cmd, sizeof(cmd));
+            n += bs::core::buildLd2420Command(bs::core::kLd2420CmdRestart, nullptr, 0U, &cmd[n],
+                                              sizeof(cmd) - n);
+            (void)g_radar.write(cmd, n);
+            break;
+        }
+        case bs::diag::FaultDrill::Imu:
+            g_imu.sleepForDrill();
+            break;
+        case bs::diag::FaultDrill::Lora:
+            g_lora.holdInResetForDrill();
+            break;
+        case bs::diag::FaultDrill::Loop: // jamais rendue : au chien de garde d'agir
+            for (;;) {
+                yield();
+            }
+    }
+}
+#endif
+
 void applyMuteLine() {
     constexpr char kPrefix[] = "MUTE:";
     constexpr size_t kPrefixLen = sizeof(kPrefix) - 1U;
@@ -235,7 +274,7 @@ void feedMuteCommand(uint8_t byte, uint32_t now_ms) {
     if (byte == static_cast<uint8_t>('\n')) {
 #if BS_DIAG_TEXT
         if (!g_mute_overflow) {
-            g_diag.onCommand(g_mute_line, g_mute_len);
+            provokeFault(g_diag.onCommand(g_mute_line, g_mute_len));
         }
 #endif
         applyMuteLine();
@@ -636,7 +675,7 @@ void serviceLora(uint32_t now_ms) {
 
 void probeLoop(uint32_t now_ms) {
 #if BS_DIAG_TEXT
-    g_diag.tick(now_ms, g_engine, g_piezo, g_lora);
+    g_diag.tick(now_ms, g_engine, g_piezo, g_lora, g_radar_boot);
 #endif
     if (g_scan.active()) {
         rfScanLoop(now_ms);
@@ -644,13 +683,16 @@ void probeLoop(uint32_t now_ms) {
     }
     serviceScanUsb(now_ms);
     serviceOled(now_ms);
-    // Init bornée du LD2420 (mode énergie 0x04), entièrement non bloquante.
-    uint8_t cmd[bs::core::kLd2420CmdMaxBytes];
-    const size_t cmd_len = g_radar_boot.step(now_ms, g_engine.parser(), cmd, sizeof(cmd));
-    if (cmd_len > 0U) {
-        (void)g_radar.write(cmd, cmd_len);
+    // LD2420 : init bornée (mode énergie 0x04), puis relance si ce mode est perdu ; rien ne
+    // bloque. Radar masqué, ses trames ne passent plus par ce parseur : surveillance suspendue.
+    if (!g_mute_radar || g_radar_boot.link() == bs::core::RadarLink::Booting) {
+        uint8_t cmd[bs::core::kLd2420CmdMaxBytes];
+        const size_t cmd_len = g_radar_boot.step(now_ms, g_engine.parser(), cmd, sizeof(cmd));
+        if (cmd_len > 0U) {
+            (void)g_radar.write(cmd, cmd_len);
+        }
+        g_engine.setRadarLink(g_radar_boot.link());
     }
-    g_engine.setRadarLink(g_radar_boot.link());
 
     uint8_t rx[64];
     const size_t n = g_radar.read(rx, sizeof(rx));
@@ -818,6 +860,7 @@ void setup() {
 #endif
     Serial.begin(115200);
     Serial.setTxTimeoutMs(0U); // ne jamais bloquer si aucun hôte USB n'est connecté
+    enableLoopWDT(); // setup() compris (0,5 s) : la pile BLE y attend son contrôleur sans limite
     bs::hal::boardInit();
     // Sonde et Passerelle : réception LoRa continue hors émission (messagerie
     // bidirectionnelle). En cas d'échec, LoraRadio coupe le PA et retente seule (poll).

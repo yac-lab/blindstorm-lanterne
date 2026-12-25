@@ -4,7 +4,7 @@ namespace bs::core {
 
 namespace {
 
-constexpr uint8_t kFallbackConfidencePct = 60U; // Lecture sans énergies de portes
+constexpr uint8_t kFallbackConfidencePct = 60U; // Lecture sans énergies de portes : un indice
 constexpr uint8_t kKnockSingleConfidencePct = 60U;
 constexpr uint8_t kKnockDoubleConfidencePct = 90U;
 constexpr uint8_t kCorroboratedConfidencePct = 90U;
@@ -211,6 +211,7 @@ void ProbeEngine::clearRadarTracker() noexcept {
     radar_cls_ = AlertClass::None;
     radar_state_ = AlertState::Idle;
     radar_conf_ = 0U;
+    radar_energy_ = false;
     positive_streak_ = 0U;
     absent_streak_ = 0U;
 }
@@ -273,6 +274,10 @@ bool ProbeEngine::processRadar(const RadarReading& reading, uint32_t now_ms) noe
     } else {
         radar_cls_ = cand;
         positive_streak_ = 1U;
+    }
+    radar_energy_ = reading.has_gate_energies;
+    if (!radar_energy_) {
+        positive_streak_ = 0U; // mode texte : au plus Suspect, si longtemps qu'il dure
     }
     radar_conf_ = conf;
     radar_state_ = (positive_streak_ >= cfg_.confirm_readings) ? AlertState::Confirmed
@@ -341,7 +346,8 @@ ProbeDecision ProbeEngine::evaluate(uint32_t now_ms) noexcept {
     if (radar_state_ == AlertState::Suspect) {
         d.cls = radar_cls_;
         d.confidence_pct = radar_conf_;
-        if (isRecent(last_clean_, now_ms)) { // Corroboration radar + coup mûr non écrêté
+        // Corroboration : radar en mode énergie + coup mûr non écrêté.
+        if (radar_energy_ && isRecent(last_clean_, now_ms)) {
             d.state = AlertState::Confirmed;
             d.confidence_pct = (radar_conf_ > kCorroboratedConfidencePct) ? radar_conf_
                                                                            : kCorroboratedConfidencePct;

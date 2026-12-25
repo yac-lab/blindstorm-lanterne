@@ -36,6 +36,10 @@ public:
     bool ready() const noexcept { return ready_; }
     /// Gyroscope du dernier échantillon, lu dans la même rafale I2C que l'accélération.
     const GyroRaw& gyro() const noexcept { return gyro_; }
+#if BS_DIAG_TEXT
+    /// Banc : met le capteur en veille, ses registres se figent (panne du 2026-12-24).
+    void sleepForDrill() noexcept;
+#endif
 
 private:
     bool initDevice() noexcept;

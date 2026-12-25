@@ -52,6 +52,7 @@ void Ld2420Bootstrap::start(uint32_t now_ms) noexcept {
     restarted_ = false;
     link_ = RadarLink::Booting;
     deadline_ms_ = now_ms;
+    last_step_ms_ = now_ms;
     enterPhase(Phase::EnableConfig);
 }
 
@@ -102,14 +103,43 @@ size_t Ld2420Bootstrap::fail(uint32_t now_ms, uint8_t* out, size_t cap) noexcept
     }
     enterPhase(Phase::Done);
     link_ = RadarLink::Degraded;
+    deadline_ms_ = now_ms + cfg_.retry_delay_ms;
     return 0U;
+}
+
+void Ld2420Bootstrap::noteEnergyFrame(uint32_t now_ms, uint32_t energy_frames) noexcept {
+    enterPhase(Phase::Done);
+    link_ = RadarLink::Ready;
+    energy_base_ = energy_frames;
+    deadline_ms_ = now_ms + cfg_.energy_frame_timeout_ms;
 }
 
 size_t Ld2420Bootstrap::step(uint32_t now_ms, const Ld2420Parser& parser, uint8_t* out,
                              size_t cap) noexcept {
+    const uint32_t idle_ms = now_ms - last_step_ms_;
+    last_step_ms_ = now_ms;
+    if (idle_ms > cfg_.pause_ms) {
+        deadline_ms_ += idle_ms - cfg_.pause_ms; // UART non lu : ce temps ne compte pas
+    }
+
     switch (phase_) {
         case Phase::Done:
-            return 0U;
+            if (parser.stats().energy_frames != energy_base_) {
+                noteEnergyFrame(now_ms, parser.stats().energy_frames);
+                return 0U;
+            }
+            if (!timeReached(now_ms, deadline_ms_)) {
+                return 0U;
+            }
+            // Mode énergie perdu, ou nouvel essai en mode dégradé : ce dernier reste affiché,
+            // et ses indices restent pris en compte, tant que l'essai n'a pas abouti.
+            if (link_ == RadarLink::Ready) {
+                link_ = RadarLink::Booting;
+            }
+            restarted_ = false;
+            ++relaunches_;
+            enterPhase(Phase::EnableConfig);
+            return sendPhaseCommand(now_ms, parser, out, cap);
 
         case Phase::Restarting:
             if (timeReached(now_ms, deadline_ms_)) {
@@ -120,8 +150,7 @@ size_t Ld2420Bootstrap::step(uint32_t now_ms, const Ld2420Parser& parser, uint8_
 
         case Phase::WaitEnergy:
             if (parser.stats().energy_frames != energy_base_) {
-                enterPhase(Phase::Done);
-                link_ = RadarLink::Ready;
+                noteEnergyFrame(now_ms, parser.stats().energy_frames);
                 return 0U;
             }
             return timeReached(now_ms, deadline_ms_) ? fail(now_ms, out, cap) : 0U;

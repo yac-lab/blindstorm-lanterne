@@ -6,6 +6,7 @@
 
 #include "config.h"
 #include "core/hal_status.h"
+#include "core/lora_recovery.h"
 
 namespace bs::hal {
 
@@ -14,20 +15,21 @@ struct LoraStats {
     uint32_t tx_done = 0U;      // IRQ TX_DONE confirmée
     uint32_t tx_timeout = 0U;   // aucune fin d'émission avant kLoraTxTimeoutMs
     uint32_t tx_rejected = 0U;  // BUSY bloqué ou startTransmit() en erreur
+    uint32_t rx_failed = 0U;    // mises en réception refusées
     uint32_t reinit = 0U;       // ré-initialisations tentées
 };
 
 /// SX1262 + PA KCT8103L : 915 MHz, SF10, SyncWord 0x12, 14 dBm max.
-/// Émission et réception pilotées par DIO1 ; toutes les attentes BUSY sont bornées.
-/// En cas de panne (init, BUSY, timeout TX), la radio est marquée hors service, le
-/// PA coupé (CSD bas) et une ré-initialisation est retentée après kReinitBackoffMs.
+/// Émission et réception pilotées par DIO1. Nos attentes BUSY sont bornées ; les deux de
+/// RadioLib qui ne le sont pas sont couvertes par le chien de garde de la boucle (main.cpp).
+/// En cas de panne (init, réception refusée, timeout TX), la radio est marquée hors service,
+/// le PA coupé (CSD bas) et une ré-initialisation est retentée après une pause croissante
+/// (règle dans core/lora_recovery.h). Une initialisation en échec bloque 0,3 s au plus.
 /// En mode « écoute au repos » (Sonde et Passerelle), la radio repasse en réception
 /// continue dès la fin de chaque émission ; une panne côté émission déclenche une
-/// ré-initialisation immédiate (puis le délai habituel si elle échoue).
+/// ré-initialisation immédiate (puis la pause habituelle si elle échoue).
 class LoraRadio {
 public:
-    static constexpr uint32_t kReinitBackoffMs = 5000U;
-
     /// À appeler avant begin() : réception continue hors émission.
     void setListenWhenIdle(bool on) noexcept { listen_when_idle_ = on; }
     HalStatus begin() noexcept;
@@ -46,8 +48,11 @@ public:
 #if BS_DIAG_TEXT
     /// Code RadioLib de la dernière initialisation (0 = OK, 1 = non lancée).
     int16_t initCode() const noexcept { return init_code_; }
+    /// Panne provoquée au banc : SX1262 maintenu en remise à zéro, écoute à relancer. Seule
+    /// une ré-initialisation le libère.
+    void holdInResetForDrill() noexcept;
 #endif
-    /// Met la radio en écoute continue.
+    /// Met la radio en écoute continue. Un échec est compté, puis traité par LoraRecovery.
     bool startListening() noexcept;
     /// Balayage RF à la demande : SX1262 en veille (STDBY), PA coupé. Une émission
     /// encore en cours est interrompue. Ni émission, ni réception, ni ré-initialisation
@@ -64,11 +69,14 @@ public:
 private:
     void paMode(bool tx) noexcept;
     void paEnable(bool on) noexcept;
+    /// Radio hors service, PA coupé ; poll() la ré-initialise à partir de `retry_ms`.
+    void shutDown(uint32_t retry_ms) noexcept;
     void markFault(uint32_t now_ms) noexcept;
     /// Panne côté émission : en écoute au repos, ré-initialisation dès le prochain poll().
     void markTxFault(uint32_t now_ms) noexcept;
 
     LoraStats stats_{};
+    bs::core::LoraRecovery recovery_{};
     uint32_t tx_deadline_ms_ = 0U;
     uint32_t retry_ms_ = 0U;
     int16_t init_code_ = 1;

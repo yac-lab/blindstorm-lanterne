@@ -30,6 +30,9 @@ namespace bs::core {
 //     L'absence explicite (état radar 0 / « OFF ») est traitée AVANT le classifieur
 //     TinyML. En ASCII, seule « ON »/« OFF » vote ; « Range » met à jour la distance.
 //     Après une coupure radar (> radar_timeout_ms), les anciens votes sont effacés.
+//   - Radar sans énergies (mode texte d'usine) : un indice, jamais plus. L'écho fantôme
+//     d'une pièce vide (~105 cm) y ressemble à une présence ; ni sa répétition ni un coup
+//     ne le confirment.
 //   - L'accéléromètre arbitre le radar (3 états) : Stable -> il vote ; EnMouvement ->
 //     votes effacés, lectures ignorées ; Indisponible (muet ou figé) -> mode radar dégradé
 //     (piézo ignoré). Toute reprise impose imu_stable_hold_ms de calme.
@@ -46,10 +49,10 @@ namespace bs::core {
 //     jamais tant qu'une prise en main se dessine. Une manipulation qui démarre par un
 //     choc n'atteint donc jamais Confirmed.
 //   - Fusion : 2 coups non écrêtés à knock_window_ms d'écart au plus, ou 1 coup non écrêté
-//     + radar suspect => Confirmed. La fenêtre glisse : chaque coup se compare au précédent
-//     et l'alerte tient knock_window_ms après le dernier. La première transition vers
-//     Confirmed est émise sans attendre le cooldown ; le cooldown court depuis le départ TX
-//     réel.
+//     + radar suspect en mode énergie => Confirmed. La fenêtre glisse : chaque coup se
+//     compare au précédent et l'alerte tient knock_window_ms après le dernier. La première
+//     transition vers Confirmed est émise sans attendre le cooldown ; le cooldown court
+//     depuis le départ TX réel.
 // ============================================================================
 
 struct ProbeEngineConfig {
@@ -197,6 +200,7 @@ private:
     uint8_t ble_count_ = 0U;
     uint8_t node_id_ = 0U;
     bool has_radar_ = false;
+    bool radar_energy_ = false; // dernière présence votée avec les énergies des portes
     bool imu_seen_ = false;
     bool piezo_above_ = false;
     bool knock_since_tx_ = false;

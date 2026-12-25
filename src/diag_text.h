@@ -4,11 +4,13 @@
 // Nous réservons le diagnostic texte USB au profil de banc probe_diag.
 
 #include <Arduino.h>
+#include <esp_system.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 
 #include "core/alert_frame.h"
+#include "core/ld2420_bootstrap.h"
 #include "core/probe_engine.h"
 #include "core/tinyml_classifier.h"
 #include "hal/hal_imu.h"
@@ -27,27 +29,39 @@ inline constexpr uint32_t kPeriodMs = 500U;
 //   imu       verdict du moteur après cet échantillon (valeur de bs::core::ImuState)
 inline constexpr char kImuCsvHeader[] = "#IMU100 n,t_ms,ax,ay,az,gx,gy,gz,pz,clip,imu\n";
 
+/// Panne provoquée au banc par « DIAG:FAULT=RADAR », « =IMU », « =LORA » ou « =LOOP » : la
+/// reprise se vérifie sans toucher au câblage.
+enum class FaultDrill : uint8_t { None, Radar, Imu, Lora, Loop };
+
 /// Deux sorties, jamais en même temps : une ligne « [DIAG …] » toutes les kPeriodMs ou,
 /// entre « DIAG:IMU=1 » et « DIAG:IMU=0 », une ligne CSV par échantillon IMU (100 Hz).
 class DiagText {
 public:
     void begin(uint32_t now_ms) noexcept { last_ms_ = now_ms; }
 
-    /// Ligne reçue sur l'USB, sans son LF. Toute autre commande est ignorée.
-    void onCommand(const char* line, size_t len) noexcept {
-        constexpr char kPrefix[] = "DIAG:IMU=";
-        constexpr size_t kPrefixLen = sizeof(kPrefix) - 1U;
-        if (len != (kPrefixLen + 1U) || memcmp(line, kPrefix, kPrefixLen) != 0) {
-            return;
-        }
-        if (line[kPrefixLen] == '1') {
+    /// Ligne reçue sur l'USB, sans son LF. Retourne la panne à provoquer. Toute autre
+    /// commande est ignorée.
+    FaultDrill onCommand(const char* line, size_t len) noexcept {
+        const auto is = [line, len](const char* text) {
+            return len == strlen(text) && memcmp(line, text, len) == 0;
+        };
+        if (is("DIAG:IMU=1")) {
             csv_on_ = true;
             csv_n_ = 0U;
             clearPiezoWindow();
             writeCsvHeader(); // sans attendre l'IMU : un MPU-6050 muet reste identifiable
-        } else if (line[kPrefixLen] == '0') {
+        } else if (is("DIAG:IMU=0")) {
             csv_on_ = false;
+        } else if (is("DIAG:FAULT=RADAR")) {
+            return FaultDrill::Radar;
+        } else if (is("DIAG:FAULT=IMU")) {
+            return FaultDrill::Imu;
+        } else if (is("DIAG:FAULT=LORA")) {
+            return FaultDrill::Lora;
+        } else if (is("DIAG:FAULT=LOOP")) {
+            return FaultDrill::Loop;
         }
+        return FaultDrill::None;
     }
 
     void noteRadarBytes(size_t n) noexcept { radar_bytes_ += static_cast<uint32_t>(n); }
@@ -72,7 +86,8 @@ public:
     void noteBle(uint16_t count) noexcept { ble_ = count; }
 
     void tick(uint32_t now_ms, bs::core::ProbeEngine& engine, bs::hal::PiezoAdc& piezo,
-              const bs::hal::LoraRadio& lora) noexcept {
+              const bs::hal::LoraRadio& lora,
+              const bs::core::Ld2420Bootstrap& radar_boot) noexcept {
         if ((now_ms - last_ms_) < kPeriodMs) {
             return;
         }
@@ -96,22 +111,26 @@ public:
                                                                        : "mouvement";
         const auto& tx = lora.stats();
 
-        char line[288];
+        // boot = esp_reset_reason() : 1 mise sous tension, 6 chien de garde de la boucle.
+        char line[384];
         const int n = snprintf(
             line, sizeof(line),
-            "[DIAG t=%lu] SX1262=%d %s ok=%lu to=%lu | MPU6050 ax=%d ay=%d az=%d mg %s | "
+            "[DIAG t=%lu] SX1262=%d %s ok=%lu to=%lu rx_ko=%lu reinit=%lu | "
+            "MPU6050 ax=%d ay=%d az=%d mg %s | "
             "LD2420 %s rx=%lu o trame=%u o d=%u cm %s ML=%s | PIEZO max=%u/%u ADC perdu=%lu | "
-            "BLE=%u | ENG=%s\r\n",
+            "BLE=%u | ENG=%s | relances=%lu boot=%d\r\n",
             static_cast<unsigned long>(now_ms), static_cast<int>(lora.initCode()),
             lora.ready() ? "pret" : "panne", static_cast<unsigned long>(tx.tx_done),
-            static_cast<unsigned long>(tx.tx_timeout), imu_ok ? ax_ : 0, imu_ok ? ay_ : 0,
+            static_cast<unsigned long>(tx.tx_timeout), static_cast<unsigned long>(tx.rx_failed),
+            static_cast<unsigned long>(tx.reinit), imu_ok ? ax_ : 0, imu_ok ? ay_ : 0,
             imu_ok ? az_ : 0, imu_status, linkName(engine.radarLink()),
             static_cast<unsigned long>(radar_bytes), static_cast<unsigned>(parser.latestFrameBytes()),
             static_cast<unsigned>(radar.distance_cm), radar_status,
             ml.valid ? mlName(ml.cls) : "n/a", static_cast<unsigned>(piezo_max),
             static_cast<unsigned>(bs::core::ProbeEngineConfig{}.piezo_threshold),
             static_cast<unsigned long>(piezo.droppedWindows()), static_cast<unsigned>(ble_),
-            stateName(decision.state));
+            stateName(decision.state), static_cast<unsigned long>(radar_boot.relaunches()),
+            static_cast<int>(esp_reset_reason()));
         if (n > 0 && static_cast<size_t>(n) < sizeof(line) && Serial.availableForWrite() >= n) {
             (void)Serial.write(reinterpret_cast<const uint8_t*>(line), static_cast<size_t>(n));
         }
