@@ -540,7 +540,7 @@ class _ImuIndicatorState extends State<ImuIndicator> {
     final (text, color, icon) = widget.stale
         ? ('IMU · inconnue', muted, Icons.sensors_off_outlined)
         : imu == false || _held
-        ? ('IMU · Sonde en mouvement', amber, Icons.vibration)
+        ? ('IMU · Posez la Sonde', amber, Icons.vibration)
         : imu == true
         ? ('IMU · Sonde immobile', emerald, Icons.check_circle_outline)
         : ('IMU · non fournie', muted, Icons.sensors_off_outlined);

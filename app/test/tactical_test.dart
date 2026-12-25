@@ -159,10 +159,10 @@ void main() {
     expect(find.text('IMU · Sonde immobile'), findsOneWidget);
     feed.publish(sample(flags: 0));
     await tester.pump();
-    expect(find.text('IMU · Sonde en mouvement'), findsOneWidget);
+    expect(find.text('IMU · Posez la Sonde'), findsOneWidget);
     feed.publish(sample());
     await tester.pump(const Duration(seconds: 1));
-    expect(find.text('IMU · Sonde en mouvement'), findsOneWidget);
+    expect(find.text('IMU · Posez la Sonde'), findsOneWidget);
     await tester.pump(const Duration(milliseconds: 1100));
     expect(find.text('IMU · Sonde immobile'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
