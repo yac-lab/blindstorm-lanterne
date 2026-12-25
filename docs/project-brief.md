@@ -24,13 +24,13 @@ Ce brief présente le contexte du hackathon et résume l’architecture du proto
 - **Passerelle (`Heltec WiFi LoRa 32 V4.3 #2`):**
   - Reliée en `USB-C` au PC **Station**, reçoit les **Trames d'alerte** `LoRa 915 MHz` et les transmet en Série USB. La portée sur le terrain reste à mesurer.
 - **Station PC (`station/` Python + interface Flutter unifiée `app/`) :**
-  - Unifie le modèle temporel `RandomForest` (`3 s`), l'analyse temporelle des **Trames d'alerte** avec journal de session JSONL, et les quatre annonces embarquées en **créole haïtien**. ElevenLabs est optionnel et reste désactivé pour la démo hors ligne. En Série, les annonces vocales sont espacées d'au moins `4 s` (`SERIAL_VOICE_INTERVAL`).
+  - Unifie le modèle temporel `RandomForest` (`3 s`), l'analyse temporelle des **Trames d'alerte** avec journal de session JSONL, et les quatre annonces embarquées en **créole haïtien**. ElevenLabs est optionnel et reste désactivé pour la démo hors ligne. En Série, les annonces vocales sont espacées d'au moins `4 s` (`VOICE_INTERVAL_MS`), sauf pour une frappe.
   - L'application Flutter couvre la **Station** Web locale (`--no-web-resources-cdn`) et la démo Web publique en mode rejeu interactif.
 
 ## Matériel du prototype
 - `2 ×` Heltec WiFi LoRa 32 V4 (`HTIT-WB32LAF V4.3`) : **Sonde** (`#1`) + **Passerelle** (`#2`) avec pigtails `U.FL → SMA` et antennes `915 MHz`.
 - Radar 24 GHz `HLK-LD2420` (`UART1`, alimentation `3.3 V` stricte).
-- Centrale inertielle `MPU-6050` (`Wire1`, `I2C` 6 axes) — garde-fou anti-faux positifs `STABILISER_SONDE`.
+- Centrale inertielle `MPU-6050` (`Wire1`, `I2C` 6 axes) — garde-fou anti-faux positifs (« Posez la Sonde » dans l'application).
 - Disque piézoélectrique `35 mm` et étage actif `LMC6482AIN` pour l’**Écoute structurelle** sur `GPIO4 / ADC1`. Pour le montage et les précautions RF, suivre l’[assemblage](hw/assemblage.md) et l’[inventaire](hw/inventory.md).
 
 ## Feuille de route (hors périmètre hackathon)

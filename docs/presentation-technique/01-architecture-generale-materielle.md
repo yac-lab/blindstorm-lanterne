@@ -11,7 +11,7 @@ Le guide d’assemblage décrit le montage physique de la Sonde avec l’étage 
 | Heltec WiFi LoRa 32 V4.3, ESP32-S3 | Pilote l’acquisition, exécute la fusion, forme les Trames d’alerte et gère les transports. |
 | Radar HLK-LD2420, 24 GHz | Fournit un signal de présence avec une sortie logique et une liaison UART pour les commandes et observations. Le firmware de fusion décode le flux UART. Il exploite la distance et les énergies radar lorsqu’elles sont disponibles. |
 | Piézo de 35 mm | Convertit les vibrations mécaniques en signal électrique pour l’Écoute structurelle. L’étage actif LMC6482AIN polarise et amplifie le signal avant l’entrée ADC protégée. |
-| IMU MPU-6050 | Fournit les accélérations sur trois axes via I²C. Le firmware s’en sert pour qualifier la stabilité de la Sonde et invalider les observations pendant son mouvement. |
+| IMU MPU-6050 | Fournit les accélérations et les vitesses de rotation sur trois axes via I²C. Le firmware s’en sert pour qualifier la stabilité de la Sonde, invalider les observations radar pendant son mouvement et ignorer les chocs quand elle est en main. |
 | LoRa SX1262 et étage RF KCT8103L | Transmet les Trames d’alerte, messages et bilans RF via l’antenne 915 MHz. Reçoit les commandes et messages du QG. |
 | BLE et Wi-Fi de l’ESP32-S3 | Écoute BLE périodique et balayage dédié BLE puis Wi-Fi 2,4 GHz. La fonction SoftAP/UDP est désactivée dans la configuration livrée. |
 | Alimentation et console terrain | L’USB-C alimente la carte. La Sonde distribue le 3,3 V au radar et à l’IMU. En USB-OTG, le téléphone Android est l’hôte de la liaison Série bidirectionnelle. |
@@ -19,7 +19,7 @@ Le guide d’assemblage décrit le montage physique de la Sonde avec l’étage 
 ```mermaid
 flowchart LR
     r["Radar HLK-LD2420"] <-->|"UART"| m["ESP32-S3<br/>Acquisition et fusion"]
-    i["IMU MPU-6050"] -->|"I²C · accélérations"| m
+    i["IMU MPU-6050"] -->|"I²C · accélérations et rotations"| m
     p["Piézo 35 mm"] --> c["Conditionnement analogique"] -->|"ADC"| m
     b["Signaux radio ambiants"] -->|"Écoute BLE et Wi-Fi"| m
     m <-->|"SPI"| l["SX1262 et étage RF"] <-->|"Antenne · LoRa"| q["Passerelle"]

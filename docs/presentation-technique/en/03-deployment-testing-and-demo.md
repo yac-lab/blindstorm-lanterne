@@ -71,7 +71,7 @@ With the APK, the phone connects directly to the Probe over USB-OTG. To check th
 
 ## Demonstration without hardware
 
-For standalone mode, serve the static Web build and select **Démo autonome** (Standalone Demo) in the local console if it attempts to connect to the Station. The console reads the three scenarios and voice alerts from bundled assets.
+For standalone mode, serve the static Web build and select **Lancer la démonstration** (Start the demo), even if the local console is trying to connect to the Station. The console reads the three scenarios and voice alerts from bundled assets.
 
 ```powershell
 .\scripts\verify.ps1 -Scope app -BuildWeb

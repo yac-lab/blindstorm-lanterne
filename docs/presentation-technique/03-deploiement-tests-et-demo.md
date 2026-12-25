@@ -71,7 +71,7 @@ Le téléphone se relie directement à la Sonde en USB-OTG avec l’APK. Pour co
 
 ## Démonstration sans matériel
 
-Pour le mode autonome, servir le build Web statique puis sélectionner **Démo autonome** sur la console locale si elle tente de se connecter à la Station. Les trois scénarios et les annonces proviennent des ressources embarquées.
+Pour le mode autonome, servir le build Web statique puis toucher **Lancer la démonstration**, même si la console locale tente de se connecter à la Station. Les trois scénarios et les annonces proviennent des ressources embarquées.
 
 ```powershell
 .\scripts\verify.ps1 -Scope app -BuildWeb

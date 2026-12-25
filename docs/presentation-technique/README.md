@@ -35,7 +35,7 @@ La Sonde décide localement quand produire une Trame d’alerte et expose les m�
 
 [Document d’assemblage](../hw/assemblage.md) · [tests natifs](../../test/native/) · [tests de la Station](../../station/test_station.py) · [tests de l’application](../../app/test/) · [script de vérification](../../scripts/verify.ps1).
 
-Le 24 décembre 2026 à `dcfb0a8`, la vérification a réussi pour les deux suites natives (82 tests par rôle), les trois profils PlatformIO (`probe`, `probe_diag`, `gateway`), les 56 tests Station, les 91 tests Flutter VM, l’analyse Flutter et le build Web avec audit hors ligne. Les 11 tests du diagnostic cadencé ont été exécutés séparément. Voir les [commandes de vérification](03-deploiement-tests-et-demo.md#compilation-et-vérification) et les [mesures au banc de la Sonde](../hw/diagnostic-sonde.md).
+Le 25 décembre 2026 à `4a8db12`, la vérification a réussi pour les deux suites natives (117 tests par rôle), les trois profils PlatformIO (`probe`, `probe_diag`, `gateway`), les 96 tests Station (dont 32 pour ses outils), les 160 tests Flutter VM, l’analyse Flutter et le build Web avec audit hors ligne. Voir les [commandes de vérification](03-deploiement-tests-et-demo.md#compilation-et-vérification) et les [mesures au banc de la Sonde](../hw/diagnostic-sonde.md).
 
 ## Limites
 

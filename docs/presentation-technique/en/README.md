@@ -35,7 +35,7 @@ The Probe decides locally when to produce an Alert Frame and makes the same byte
 
 [Assembly document](../../hw/assemblage.md) · [Native tests](../../../test/native/) · [Station tests](../../../station/test_station.py) · [Application tests](../../../app/test/) · [Verification script](../../../scripts/verify.ps1).
 
-On 24 December 2026 at `dcfb0a8`, both native suites (82 tests per role), all three PlatformIO builds (`probe`, `probe_diag`, `gateway`), the 56 Station tests, the 91 Flutter VM tests, Flutter analysis, and the Web build with its offline audit passed. The 11 guided diagnostic tests ran separately. See the [verification commands](03-deployment-testing-and-demo.md#build-and-verification) and [Probe bench results (French)](../../hw/diagnostic-sonde.md).
+On 25 December 2026 at `4a8db12`, both native suites (117 tests per role), all three PlatformIO builds (`probe`, `probe_diag`, `gateway`), the 96 Station tests (including 32 for its tools), the 160 Flutter VM tests, Flutter analysis, and the Web build with its offline audit passed. See the [verification commands](03-deployment-testing-and-demo.md#build-and-verification) and [Probe bench results (French)](../../hw/diagnostic-sonde.md).
 
 ## Limitations
 

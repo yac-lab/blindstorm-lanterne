@@ -2,9 +2,9 @@
 
 ## Essayer la démo
 
-L'application BlindStorm est le **tableau de bord du projet**. Avec les boîtiers, elle peut montrer les observations reçues du terrain. Elle propose aussi **Démo autonome**, qui rejoue des scènes déjà enregistrées sans boîtier.
+L'application BlindStorm est le **tableau de bord du projet**. Avec les boîtiers, elle peut montrer les observations reçues du terrain. Elle propose aussi une **démonstration**, qui rejoue des scènes déjà enregistrées sans boîtier.
 
-Pour une visite d'environ **deux minutes**, ouvrez l'application sur l'ordinateur ou le téléphone où elle a été installée, choisissez **Démo autonome**, puis regardez défiler les scènes de zone calme, de présence immobile et de mouvement. Le cycle se répète. Touchez **Activer le son** pour autoriser la lecture des annonces en créole haïtien. Dans un navigateur, ce geste est nécessaire avant que le son puisse démarrer.
+Pour une visite d'environ **deux minutes**, ouvrez l'application sur l'ordinateur ou le téléphone où elle a été installée, touchez **Lancer la démonstration**, puis regardez défiler les scènes d'absence, de présence immobile et de mouvement. Le cycle se répète. Touchez **Activer le son** pour autoriser la lecture des annonces en créole haïtien. Dans un navigateur, ce geste est nécessaire avant que le son puisse démarrer.
 
 Les scènes de la démo sont **simulées**. Elles montrent l'apparence d'une intervention sur l'écran. Elles ne prouvent pas qu'une Sonde est connectée ni qu'une personne a été détectée. Sur un ordinateur neuf, le lancement sans Internet demande qu'une copie de l'application ait été préparée et servie localement au préalable.
 

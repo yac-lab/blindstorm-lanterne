@@ -24,7 +24,7 @@ Préparer la Sonde selon le [guide d’assemblage](hw/assemblage.md), la Passere
 
 ## 1. Installation (T+0 → T+3 min)
 
-1. Poser la Sonde derrière l’obstacle sur une surface stable, idéalement rigide. Tenue immobile en main, des contacts sur le boîtier peuvent déclencher une frappe malgré le rejet IMU. Brancher l’antenne LoRa `915 MHz` avant la mise sous tension, avec le pigtail et l’antenne à l’opposé de la zone piézo `13–22` et de ses fils. [Montage et règle RF](hw/assemblage.md)
+1. Poser la Sonde derrière l’obstacle sur une surface stable, idéalement rigide. En main, les chocs sont ignorés ; posée, un heurt sur le boîtier peut encore compter comme un coup. Brancher l’antenne LoRa `915 MHz` avant la mise sous tension, avec le pigtail et l’antenne à l’opposé de la zone piézo `13–22` et de ses fils. [Montage et règle RF](hw/assemblage.md)
 2. Mesurer et noter : type d'obstacle (ex. `mur béton 20 cm`), distance Sonde → zone cible (cm).
 3. Brancher la Sonde en USB, repérer le port : `Get-CimInstance Win32_SerialPort | Select DeviceID,Description` (ou Gestionnaire de périphériques).
 4. Personne dans la zone de détection (≈ 3 m autour) pendant les captures `absent`.

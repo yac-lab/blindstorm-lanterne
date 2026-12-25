@@ -7,8 +7,8 @@ d’entrée `probe_usb_main.dart`, plus de `--target`. Le même `lib/main.dart`
 compile pour la Station Web et pour l’APK (imports conditionnels de
 `lib/platform/`). L’APK montre la console BlindStorm complète : source
 « Sonde USB-OTG » ouverte automatiquement au branchement, badge LIVE/SILENCE,
-statut IMU, carte de décision, scope 1D, diagnostic USB dans « Télémétrie
-avancée » et lecture locale des 4 MP3 créoles (`MediaPlayer`, canal
+statut IMU, carte de décision, scope 1D, diagnostic USB en Vue Diagnostic
+et lecture locale des 4 MP3 créoles (`MediaPlayer`, canal
 `blindstorm/voice`) commandée par « Activer / Couper le son ». La Station
 WebSocket n’est pas proposée sur Android (aucune permission Internet).
 Libellé Android : « BlindStorm ». Essai de l’APK unifié sur le Moto :

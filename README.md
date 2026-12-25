@@ -16,7 +16,7 @@ Nous développons une plateforme de détection de présence et d’Écoute struc
 
 - **Sonde et Passerelle**. Deux Heltec V4.3 assurent l’acquisition et le relais LoRa à 915 MHz (14 dBm maximum). La Sonde associe radar, IMU et piézo 35 mm avec étage actif LMC6482AIN. Elle transmet les mêmes Trames d’alerte de 24 octets avec CRC-16 par USB-OTG vers Android et par LoRa vers la Passerelle, reliée en USB à la Station PC. [Assemblage](docs/hw/assemblage.md) · [Diagnostic de la Sonde](docs/hw/diagnostic-sonde.md)
 - **Station**. En Série, elle décode les Trames d’alerte, réessaie le port chaque seconde après débranchement et publie le direct sur le WebSocket local. L’analyse par Sonde suit les pertes, la distance et les frappes. Le journal JSONL se relit avec `station/analysis.py`. En Rejeu, le RandomForest travaille sur une fenêtre de trois secondes.
-- **Application**. Le Web local utilise CanvasKit, Noto Sans et quatre annonces créoles embarqués, sans CDN. L’APK USB-OTG unifié est construit sans permission Internet. Le fonctionnement matériel avec le Moto G Pure reste à valider en séance. Si la Station décroche, le Web se replie en Démo silencieuse et tente la reconnexion. [Essai APK](app/android/ESSAI_APK.md)
+- **Application**. Le Web local utilise CanvasKit, Noto Sans et quatre annonces créoles embarqués, sans CDN. L’APK USB-OTG unifié est construit sans permission Internet. Le fonctionnement matériel avec le Moto G Pure reste à valider en séance. Si la Station décroche, le Web affiche « Station injoignable », garde les dernières alertes et tente la reconnexion. La Démo ne démarre que sur un geste. [Essai APK](app/android/ESSAI_APK.md)
 - **Repérage RF passif**. La Sonde écoute les annonces BLE par fenêtres de 1,5 s, avec 10 s entre la fin d’un scan et l’échéance du suivant. Un balayage passif BLE puis Wi-Fi est également disponible à la demande, en mode rapide (~12 s) ou complet (~20 s). [Spécification RF](docs/hw/rf-passive-scan.md)
 - **TinyML**. Nous utilisons v1 en direct. Le candidat v2 sans distance a été évalué sur les captures terrain, avec une parité Python ↔ C++ de 712/712 trames. [Rapport v2](docs/ML_V2_CANDIDATE_REPORT.md)
 
@@ -26,7 +26,7 @@ Nous développons une plateforme de détection de présence et d’Écoute struc
 | RandomForest Station | **93,87 %** | Exactitude au banc, validation croisée sur cinq blocs chronologiques |
 | TinyML Sonde v1 | **93,17 %** | Exactitude au banc, même protocole de validation |
 | TinyML Sonde v1 en rejeu | **94,75 %** | 541/571 sur le corpus d’entraînement |
-| Tests natifs C++17 | **82 Sonde et 82 Passerelle** | Vérification du 24 décembre 2026 à `dcfb0a8`. [Vérifications](docs/presentation-technique/README.md) |
+| Tests automatisés | **117 natifs par rôle, 96 Station, 160 Flutter** | Vérification du 25 décembre 2026 à `4a8db12`. [Vérifications](docs/presentation-technique/README.md) |
 
 Les exactitudes au banc proviennent d’un seul environnement. La portée LoRa et la détection à travers des décombres restent à mesurer. [Dossier jury](docs/JURY_BRIEFING.md)
 
@@ -87,7 +87,7 @@ flutter build web --release --no-web-resources-cdn --no-pub
 python -m http.server 8080 --bind 127.0.0.1 --directory .\build\web
 ```
 
-Ouvrons [BlindStorm en local](http://127.0.0.1:8080), puis cliquons sur **Activer le son**. Le bouton **Démo autonome** permet de rejouer les captures intégrées sans lancer la Station.
+Ouvrons [BlindStorm en local](http://127.0.0.1:8080), puis cliquons sur **Activer le son**. Le bouton **Lancer la démonstration** permet de rejouer les captures intégrées sans lancer la Station.
 
 ## Modèles IA, données, licences et outils (Règles 04 et 05)
 
