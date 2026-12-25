@@ -18,7 +18,8 @@ from websockets.exceptions import ConnectionClosed
 
 from analysis import SessionAnalyzer, SessionJournal, describe
 from rf_scan import RfScanDeduplicator, RfScanResult, scan_command
-from alert_frame import DIST_UNKNOWN, AlertClass, AlertFrameV2, AlertState
+from alert_episodes import AlertEpisodes
+from alert_frame import DIST_UNKNOWN, AlertClass, AlertFrameV2
 from tactical_msg import (
     BROADCAST_NODE, GatewayStream, MessageDeduplicator, TacticalMessage, operator_command,
 )
@@ -32,10 +33,6 @@ WINDOW_MS = 3000
 SERIAL_RETRY_SECONDS = 1
 # Une Passerelle qui ne lit plus son USB ne bloque jamais un envoi QG -> Sonde.
 SERIAL_WRITE_TIMEOUT_S = 1
-SERIAL_VOICE_INTERVAL = 4
-# Délai minimal entre deux alertes de la famille présence (`static` ↔ `dynamic`)
-# d'une même Sonde tant que la présence confirmée reste active.
-PRESENCE_ALERT_INTERVAL = 15
 ANALYSIS_REPORT_SECONDS = 10
 ASSESSMENT_PUBLISH_SECONDS = 2
 # Reprise d'état d'un nouveau client : au-delà, la dernière télémétrie n'est plus
@@ -55,7 +52,6 @@ SERIAL_CLASS = {
     AlertClass.STRUCTURAL_KNOCK: "structural_knock",
     AlertClass.UNKNOWN: "unknown",
 }
-PRESENCE_FAMILY = frozenset({AlertClass.PRESENCE, AlertClass.VITAL_SIGN})
 
 
 class Station:
@@ -65,7 +61,6 @@ class Station:
         self.serial_connected = False
         self.revision = 0
         self.clients: set[ServerConnection] = set()
-        self.alert_ids = count(1)
         self.voice = VoiceService(STATION_DIR / "audio")
         self.voice_jobs: asyncio.Queue[tuple[int, str]] = asyncio.Queue(maxsize=16)
         self.analyzer: SessionAnalyzer | None = None
@@ -324,33 +319,26 @@ class Station:
         })
         return None
 
-    def sample(self, data: dict, *, alert: bool) -> None:
+    def sample(self, data: dict, *, alert: int | None, voice: int | None) -> None:
+        """Diffusons une mesure, puis l'alerte à créer et l'annonce due, par leur numéro."""
         self.publish("telemetry", data)
-        if alert:
-            alert_id = next(self.alert_ids)
-            self.publish("alert", {**data, "alert_id": alert_id})
+        if alert is not None:
+            self.publish("alert", {**data, "alert_id": alert})
+        if voice is not None and self.clients:
             label = data["classification"]
-            if self.clients:
-                try:
-                    self.voice_jobs.put_nowait((alert_id, label))
-                except asyncio.QueueFull:
-                    if self.mode != "serial":
-                        self.publish("voice", {"alert_id": alert_id, **text_message(label)})
+            try:
+                self.voice_jobs.put_nowait((voice, label))
+            except asyncio.QueueFull:
+                self.publish("voice", {"alert_id": voice, **text_message(label)})
 
     async def announce(self) -> None:
-        last_announcement = float("-inf")
         while True:
             alert_id, label = await self.voice_jobs.get()
-            # Une frappe structurelle (choc piézo) n'est jamais retenue par le délai.
-            if (self.mode == "serial" and label != "structural_knock"
-                    and time.monotonic() - last_announcement < SERIAL_VOICE_INTERVAL):
-                continue
             try:
                 message = await asyncio.to_thread(self.voice.prepare, label)
             except Exception:
                 message = text_message(label)
             self.publish("voice", {"alert_id": alert_id, **message})
-            last_announcement = time.monotonic()
 
 
 def serial_data(frame: AlertFrameV2) -> dict:
@@ -367,41 +355,9 @@ def serial_data(frame: AlertFrameV2) -> dict:
     }
 
 
-class SerialAlertGate:
-    """Une alerte par classe confirmée, réarmée au retour au calme.
-
-    Anti-rafale : tant qu'une présence confirmée est active pour une Sonde, une
-    bascule `static` ↔ `dynamic` met à jour la classe courante sans nouvelle
-    alerte avant `PRESENCE_ALERT_INTERVAL` secondes. Une frappe structurelle
-    reste toujours prioritaire et immédiate."""
-
-    def __init__(self) -> None:
-        self.confirmed: dict[int, AlertClass] = {}
-        self.last_presence_alert: dict[int, float] = {}
-
-    def update(self, frame: AlertFrameV2, now: float) -> bool:
-        node = frame.node_id
-        if frame.tinyml_state == AlertState.IDLE:
-            self.confirmed.pop(node, None)
-            return False
-        if frame.tinyml_state != AlertState.CONFIRMED:
-            return False
-        previous = self.confirmed.get(node)
-        current = frame.tinyml_class
-        self.confirmed[node] = current
-        if previous == current:
-            return False
-        if current in PRESENCE_FAMILY:
-            if (previous in PRESENCE_FAMILY
-                    and now - self.last_presence_alert.get(node, float("-inf"))
-                    < PRESENCE_ALERT_INTERVAL):
-                return False
-            self.last_presence_alert[node] = now
-        return True
-
-
 async def read_serial(station: Station, port: str, baud: int) -> None:
-    gate = SerialAlertGate()
+    # Hors de la boucle : une coupure USB de moins de 6 s ne répète aucune alerte.
+    episodes = AlertEpisodes()
     while True:
         try:
             with serial.Serial(port, baudrate=baud, timeout=0.2,
@@ -421,9 +377,11 @@ async def read_serial(station: Station, port: str, baud: int) -> None:
                             if isinstance(frame, RfScanResult):
                                 station.rf_scan_result(frame, time.monotonic())
                                 continue
-                            alert = gate.update(frame, time.monotonic())
                             data = serial_data(frame)
-                            station.sample(data, alert=alert)
+                            alert, voice = episodes.update(
+                                data["node_id"], data["state"], data["classification"],
+                                time.monotonic_ns() // 1_000_000, audible=bool(station.clients))
+                            station.sample(data, alert=alert, voice=voice)
                             station.observe(frame, data)
                 finally:
                     station.serial_connection = None
@@ -435,6 +393,7 @@ async def read_serial(station: Station, port: str, baud: int) -> None:
 
 class Replay:
     def __init__(self) -> None:
+        self.alert_ids = count(1)
         self.model = load(MODEL_PATH)
         if self.model.n_features_in_ != len(FEATURE_NAMES) or set(self.model.classes_) != set(CLASSES):
             raise ValueError("Le modèle Station ne correspond pas aux captures radar")
@@ -476,6 +435,7 @@ class Replay:
             if classification != "absent":
                 state = "confirmed" if elapsed_ms >= WINDOW_MS else "suspect"
             confirmed = classification if state == "confirmed" else None
+            alert = None if confirmed in (None, active_alert) else next(self.alert_ids)
             station.sample({
                 "classification": classification, "state": state,
                 "confidence_pct": round(float(average[best]) * 100),
@@ -484,7 +444,7 @@ class Replay:
                 "window_ms": WINDOW_MS, "frame_type": None, "seq": None,
                 "uptime_ms": None, "node_id": None, "flags": None, "radar_state": None,
                 "piezo_shock": None, "ble_count": None,
-            }, alert=confirmed is not None and confirmed != active_alert)
+            }, alert=alert, voice=alert)
             active_alert = confirmed
         # Nous conservons un intervalle radar au raccord entre deux captures.
         await asyncio.sleep((capture[-1][0] - first_ms) / (len(capture) - 1) / 1000)

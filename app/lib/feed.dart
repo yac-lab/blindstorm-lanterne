@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
+import 'alert_episodes.dart';
 import 'alert_frame.dart';
 import 'operator_message.dart';
 import 'platform/probe_link.dart';
@@ -217,10 +218,6 @@ class BlindStormFeed extends ChangeNotifier {
       'Station indisponible. Reconnexion automatique…';
   static const gatewayLostMessage = 'Passerelle déconnectée, reconnexion…';
   static const _reconnectDelay = Duration(seconds: 3);
-
-  /// Même espacement minimal des annonces que la Station en Série
-  /// (`SERIAL_VOICE_INTERVAL`).
-  static const probeVoiceInterval = Duration(seconds: 4);
 
   /// Au-delà, une évaluation temporelle n’est plus présentée comme actuelle.
   static const assessmentMaxAge = Duration(seconds: 10);
@@ -463,7 +460,7 @@ class BlindStormFeed extends ChangeNotifier {
   bool _capturesMissing = false;
   Set<String> _assets = {};
   final Map<int, Assessment> _assessments = {};
-  final Map<int, AlertClass> _confirmedClass = {};
+  AlertEpisodes _episodes = AlertEpisodes();
   final Map<int, DateTime> _downlinkSeen = {};
   final Set<ProbeSensor> _sensorMutePending = {};
 
@@ -478,7 +475,6 @@ class BlindStormFeed extends ChangeNotifier {
   bool _stationSendPending = false;
   AlertFrameV2? _lastFrame;
   AlertFrameV2? _baselineFrame;
-  DateTime? _lastProbeVoice;
   int _nextId = 0;
   bool _disposed = false;
 
@@ -897,17 +893,16 @@ class BlindStormFeed extends ChangeNotifier {
       probeFirstSeq ??= frame.seq;
       final current = Reading.fromFrame(frame);
       reading = current;
-      // Même règle que la Station en Série : une alerte par classe confirmée,
-      // réarmée au retour au calme.
-      if (frame.state == AlertState.idle) {
-        _confirmedClass.remove(frame.nodeId);
-      } else if (frame.state == AlertState.confirmed &&
-          _confirmedClass[frame.nodeId] != frame.classification) {
-        _confirmedClass[frame.nodeId] = frame.classification;
-        final id = ++_nextId;
-        _addAlert(id, current, _clock());
-        _announce(id, current, throttle: true);
-      }
+      final now = _clock();
+      final due = _episodes.update(
+        nodeId: frame.nodeId,
+        state: current.state,
+        classification: current.classification,
+        nowMs: now.millisecondsSinceEpoch,
+        audible: _captures != null, // textes des annonces chargés
+      );
+      if (due.alert case final id?) _addAlert(id, current, now);
+      if (due.voice case final id?) _announce(id, current);
       // Un même bloc USB peut contenir plusieurs Trames : chacune compte pour
       // la surveillance de la liaison et le lissage de l’affichage.
       notifyListeners();
@@ -1286,20 +1281,14 @@ class BlindStormFeed extends ChangeNotifier {
 
   /// Annonce locale d’une alerte (Démo ou Sonde USB) : texte créole des
   /// captures et MP3 embarqué de la classe.
-  void _announce(int id, Reading current, {bool throttle = false}) {
+  void _announce(int id, Reading current) {
     final texts = _captures?['alert_text'];
     if (texts is! Map<String, dynamic>) return;
-    final now = _clock();
-    final last = _lastProbeVoice;
-    if (throttle && last != null && now.difference(last) < probeVoiceInterval) {
-      return;
-    }
     final label = texts.containsKey(current.classification)
         ? current.classification
         : 'unknown';
     final text = texts[label];
     if (text is! String) return;
-    if (throttle) _lastProbeVoice = now;
     final asset = 'assets/audio/$label.mp3';
     _setVoice(
       VoiceAlert({
@@ -1432,7 +1421,7 @@ class BlindStormFeed extends ChangeNotifier {
     _downlinkSeen.clear();
     _resetRfScan();
     _assessments.clear();
-    _confirmedClass.clear();
+    _episodes = AlertEpisodes();
     _speaking = null;
     _pending = null;
     _player.stop();

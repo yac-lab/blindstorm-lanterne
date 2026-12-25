@@ -556,7 +556,7 @@ void main() {
 
   group('Sonde USB-OTG', () {
     testWidgets(
-      'Trames décodées, une alerte par classe confirmée, annonces espacées de 4 s',
+      'Trames décodées, une alerte et une annonce par épisode, calme bref compris',
       (tester) async {
         final probe = FakeProbeLink(attached: [espressifProbe]);
         final h = Harness(probe: probe, station: false);
@@ -591,14 +591,12 @@ void main() {
         probe.deliver(frameBytes(seq: 101, uptime: 501000));
         expect(h.feed.alerts, hasLength(1));
 
-        // Retour au calme puis nouvelle confirmation 1 s plus tard : alerte,
-        // mais annonce écartée comme SERIAL_VOICE_INTERVAL côté Station.
+        // Retour au calme puis nouvelle frappe 1 s plus tard : même épisode.
         h.advance(const Duration(seconds: 1));
         probe
           ..deliver(frameBytes(seq: 102, uptime: 502000, cls: 0, state: 0))
           ..deliver(frameBytes(seq: 103, uptime: 503000));
-        expect(h.feed.alerts, hasLength(2));
-        expect(h.feed.alerts.first.voiceText, isNull);
+        expect(h.feed.alerts, hasLength(1));
         expect(h.player.played, hasLength(1));
 
         h.advance(const Duration(seconds: 4));
@@ -606,7 +604,7 @@ void main() {
         probe
           ..deliver(frameBytes(seq: 104, uptime: 504000, cls: 0, state: 0))
           ..deliver(frameBytes(seq: 105, uptime: 505000, cls: 2));
-        expect(h.feed.alerts, hasLength(3));
+        expect(h.feed.alerts, hasLength(2));
         expect(h.feed.reading?.classification, 'static');
         expect(h.player.played.last, 'assets/audio/static.mp3');
         expect(h.feed.probeRegressions, 0);
@@ -618,6 +616,20 @@ void main() {
         expect(h.player.disposed, isTrue);
       },
     );
+
+    testWidgets('Changer de source ouvre un nouvel épisode', (tester) async {
+      final probe = FakeProbeLink(attached: [espressifProbe]);
+      final h = Harness(probe: probe, station: false);
+      await h.feed.selectProbe();
+      probe.deliver(frameBytes(seq: 1));
+      expect(h.feed.alerts, hasLength(1));
+      h.feed.useDemo();
+      expect(h.feed.alerts, isEmpty);
+      await h.feed.selectProbe();
+      probe.deliver(frameBytes(seq: 2));
+      expect(h.feed.alerts, hasLength(1), reason: 'journal vidé, même frappe');
+      h.feed.dispose();
+    });
 
     testWidgets(
       'Débranchement : lecture effacée, reprise au rebranchement, redémarrage repéré',

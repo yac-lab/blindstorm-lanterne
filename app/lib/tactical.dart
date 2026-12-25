@@ -630,14 +630,8 @@ class LogoPainter extends CustomPainter {
   bool shouldRepaint(LogoPainter oldDelegate) => false;
 }
 
-/// Vrai choc piézo : le bit `flags & 0x08` de la Sonde fait foi ; sans `flags`
-/// (mode Démo), nous retenons un seuil de 800, loin du bruit de repos (~250).
-bool _realShock(Reading? reading) {
-  if (reading == null) return false;
-  final flags = reading.flags;
-  if (flags != null) return (flags & 0x08) != 0;
-  return (reading.piezoShock ?? 0) >= 800;
-}
+/// Vrai choc piézo : seul le bit `flags & 0x08` de la Sonde fait foi.
+bool _realShock(Reading? reading) => ((reading?.flags ?? 0) & 0x08) != 0;
 
 class RadarScope extends StatefulWidget {
   const RadarScope({

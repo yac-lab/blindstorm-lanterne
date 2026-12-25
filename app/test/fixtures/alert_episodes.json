@@ -1,0 +1,133 @@
+{
+  "about": "Règle d'alerte par épisode : mêmes cas pour station/test_alert_episodes.py et app/test/alert_episodes_test.dart. Une Trame par ligne ; alert = numéro de l'alerte à créer, voice = numéro de l'alerte à annoncer ; audible = false : personne ne peut entendre d'annonce ; link = lost : le lien USB tombe, puis revient avant la Trame suivante.",
+  "scenarios": [
+    {
+      "name": "Début : un indice n'alerte pas, la première Trame confirmée alerte et annonce",
+      "steps": [
+        {"t_ms": 0, "node_id": 1, "state": "idle", "classification": "absent"},
+        {"t_ms": 1000, "node_id": 1, "state": "suspect", "classification": "static"},
+        {"t_ms": 2000, "node_id": 1, "state": "confirmed", "classification": "static", "alert": 1, "voice": 1}
+      ]
+    },
+    {
+      "name": "Maintien : une seule alerte tant que le calme dure moins de 6 s",
+      "steps": [
+        {"t_ms": 0, "node_id": 1, "state": "confirmed", "classification": "static", "alert": 1, "voice": 1},
+        {"t_ms": 2000, "node_id": 1, "state": "confirmed", "classification": "static"},
+        {"t_ms": 4000, "node_id": 1, "state": "suspect", "classification": "static"},
+        {"t_ms": 6000, "node_id": 1, "state": "idle", "classification": "absent"},
+        {"t_ms": 7999, "node_id": 1, "state": "confirmed", "classification": "static"},
+        {"t_ms": 13998, "node_id": 1, "state": "confirmed", "classification": "static"}
+      ]
+    },
+    {
+      "name": "Retour au calme de 6 s : la présence suivante ouvre un nouvel épisode",
+      "steps": [
+        {"t_ms": 0, "node_id": 1, "state": "confirmed", "classification": "static", "alert": 1, "voice": 1},
+        {"t_ms": 2000, "node_id": 1, "state": "idle", "classification": "absent"},
+        {"t_ms": 4000, "node_id": 1, "state": "suspect", "classification": "static"},
+        {"t_ms": 6000, "node_id": 1, "state": "confirmed", "classification": "static", "alert": 2, "voice": 2}
+      ]
+    },
+    {
+      "name": "Silence de plus de 6 s : la même classe alerte et annonce de nouveau",
+      "steps": [
+        {"t_ms": 0, "node_id": 1, "state": "confirmed", "classification": "dynamic", "alert": 1, "voice": 1},
+        {"t_ms": 1000, "node_id": 1, "state": "confirmed", "classification": "dynamic"},
+        {"t_ms": 7500, "node_id": 1, "state": "confirmed", "classification": "dynamic", "alert": 2, "voice": 2}
+      ]
+    },
+    {
+      "name": "Changement de classe : immobile, en mouvement ou inconnue, la présence est la même",
+      "steps": [
+        {"t_ms": 0, "node_id": 1, "state": "confirmed", "classification": "static", "alert": 1, "voice": 1},
+        {"t_ms": 2000, "node_id": 1, "state": "confirmed", "classification": "dynamic"},
+        {"t_ms": 4000, "node_id": 1, "state": "confirmed", "classification": "static"},
+        {"t_ms": 6000, "node_id": 1, "state": "confirmed", "classification": "unknown"},
+        {"t_ms": 8000, "node_id": 1, "state": "confirmed", "classification": "dynamic"}
+      ]
+    },
+    {
+      "name": "Frappe pendant une présence : alerte et annonce immédiates, malgré le délai de 4 s",
+      "steps": [
+        {"t_ms": 0, "node_id": 1, "state": "confirmed", "classification": "dynamic", "alert": 1, "voice": 1},
+        {"t_ms": 1000, "node_id": 1, "state": "confirmed", "classification": "structural_knock", "alert": 2, "voice": 2},
+        {"t_ms": 2000, "node_id": 1, "state": "confirmed", "classification": "dynamic"}
+      ]
+    },
+    {
+      "name": "Frappes rapprochées : une seule alerte par série, une nouvelle après 6 s",
+      "steps": [
+        {"t_ms": 0, "node_id": 1, "state": "confirmed", "classification": "structural_knock", "alert": 1, "voice": 1},
+        {"t_ms": 500, "node_id": 1, "state": "confirmed", "classification": "structural_knock"},
+        {"t_ms": 3000, "node_id": 1, "state": "idle", "classification": "absent"},
+        {"t_ms": 6499, "node_id": 1, "state": "confirmed", "classification": "structural_knock"},
+        {"t_ms": 12499, "node_id": 1, "state": "confirmed", "classification": "structural_knock", "alert": 2, "voice": 2}
+      ]
+    },
+    {
+      "name": "Longue série de frappes : elle masque la présence en cours sans la terminer",
+      "steps": [
+        {"t_ms": 0, "node_id": 1, "state": "confirmed", "classification": "static", "alert": 1, "voice": 1},
+        {"t_ms": 2000, "node_id": 1, "state": "confirmed", "classification": "structural_knock", "alert": 2, "voice": 2},
+        {"t_ms": 6000, "node_id": 1, "state": "confirmed", "classification": "structural_knock"},
+        {"t_ms": 10000, "node_id": 1, "state": "confirmed", "classification": "static"},
+        {"t_ms": 14000, "node_id": 1, "state": "confirmed", "classification": "static"},
+        {"t_ms": 16000, "node_id": 1, "state": "confirmed", "classification": "structural_knock", "alert": 3, "voice": 3}
+      ]
+    },
+    {
+      "name": "Frappe puis présence : l'annonce de présence attend 4 s, elle n'est pas perdue",
+      "steps": [
+        {"t_ms": 0, "node_id": 1, "state": "confirmed", "classification": "structural_knock", "alert": 1, "voice": 1},
+        {"t_ms": 1000, "node_id": 1, "state": "confirmed", "classification": "static", "alert": 2},
+        {"t_ms": 3999, "node_id": 1, "state": "confirmed", "classification": "static"},
+        {"t_ms": 4000, "node_id": 1, "state": "confirmed", "classification": "dynamic", "voice": 2},
+        {"t_ms": 9000, "node_id": 1, "state": "confirmed", "classification": "static"}
+      ]
+    },
+    {
+      "name": "Personne à l'écoute : l'alerte est créée, l'annonce attend le premier client",
+      "steps": [
+        {"t_ms": 0, "node_id": 1, "state": "confirmed", "classification": "static", "audible": false, "alert": 1},
+        {"t_ms": 1000, "node_id": 1, "state": "confirmed", "classification": "structural_knock", "audible": false, "alert": 2},
+        {"t_ms": 2000, "node_id": 1, "state": "confirmed", "classification": "structural_knock", "voice": 2},
+        {"t_ms": 3000, "node_id": 1, "state": "confirmed", "classification": "static"},
+        {"t_ms": 6000, "node_id": 1, "state": "confirmed", "classification": "static", "voice": 1}
+      ]
+    },
+    {
+      "name": "Reconnexion : une coupure courte ne répète rien, une coupure de 6 s relance l'alerte",
+      "steps": [
+        {"t_ms": 0, "node_id": 1, "state": "confirmed", "classification": "static", "alert": 1, "voice": 1},
+        {"link": "lost"},
+        {"t_ms": 4000, "node_id": 1, "state": "confirmed", "classification": "static"},
+        {"link": "lost"},
+        {"t_ms": 10000, "node_id": 1, "state": "confirmed", "classification": "static", "alert": 2, "voice": 2}
+      ]
+    },
+    {
+      "name": "Deux Sondes : épisodes séparés, délai de voix commun",
+      "steps": [
+        {"t_ms": 0, "node_id": 1, "state": "confirmed", "classification": "static", "alert": 1, "voice": 1},
+        {"t_ms": 1000, "node_id": 2, "state": "confirmed", "classification": "static", "alert": 2},
+        {"t_ms": 3000, "node_id": 1, "state": "confirmed", "classification": "structural_knock", "alert": 3, "voice": 3},
+        {"t_ms": 5000, "node_id": 2, "state": "confirmed", "classification": "static"},
+        {"t_ms": 7000, "node_id": 2, "state": "confirmed", "classification": "static", "voice": 2}
+      ]
+    }
+  ],
+  "sessions": {
+    "20261205-214246": {"alerts": 1, "voices": 1},
+    "20261206-092044": {"alerts": 15, "voices": 15},
+    "20261206-093422": {"alerts": 71, "voices": 71},
+    "20261206-112714": {"alerts": 43, "voices": 43},
+    "20261206-133303": {"alerts": 30, "voices": 30},
+    "20261206-141009": {"alerts": 31, "voices": 31},
+    "20261206-151646": {"alerts": 1, "voices": 1},
+    "20261206-151819": {"alerts": 21, "voices": 21},
+    "20261206-155413": {"alerts": 14, "voices": 14},
+    "20261206-181224": {"alerts": 6, "voices": 6},
+    "20261206-181840": {"alerts": 35, "voices": 35}
+  }
+}

@@ -512,7 +512,7 @@ void main() {
           feed.socket.emit('operator_message', qgData('Restez en position'));
           await tester.pump();
           expect(find.text(qgDeliveryNote), findsNWidgets(2)); // retour + fil
-          expect(find.text('QG → SONDE'), findsNWidgets(2)); // bloc + fil
+          expect(find.text('QG › SONDE'), findsNWidgets(2)); // bloc + fil
           expect(find.textContaining('· Toutes les Sondes'), findsOneWidget);
           expect(
             find.text('0 REÇU'),
@@ -625,8 +625,8 @@ void main() {
             (true, 'Reçu, renforts en route'),
             (false, 'Victime localisée'),
           ]);
-          expect(find.text('SONDE → QG'), findsNWidgets(2));
-          expect(find.text('QG → SONDE'), findsNWidgets(2)); // bloc + fil
+          expect(find.text('SONDE › QG'), findsNWidgets(2));
+          expect(find.text('QG › SONDE'), findsNWidgets(2)); // bloc + fil
           expect(find.text('2 REÇUS'), findsOneWidget);
           expect(find.text('RSSI −97 dBm · SNR −5,5 dB'), findsNWidgets(2));
           expect(find.text(qgDeliveryNote), findsOneWidget);

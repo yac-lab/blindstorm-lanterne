@@ -16,8 +16,8 @@ from websockets.asyncio.client import connect
 from websockets.asyncio.server import serve
 
 from analysis import SessionAnalyzer
-from alert_frame import AlertClass, AlertFrameV2, AlertState, decode_alert_frame, encode_alert_frame
-from main import RESUME_OPERATOR_MESSAGES, SerialAlertGate, Station, read_serial, serial_data
+from alert_frame import AlertFrameV2, AlertState, decode_alert_frame, encode_alert_frame
+from main import RESUME_OPERATOR_MESSAGES, Station, read_serial, serial_data
 from tactical_msg import (
     DOWN_MAGIC, GatewayStream, MessageDeduplicator, TacticalMessage, clean_operator_text,
     decode_tactical_msg, decode_tactical_relay, encode_tactical_msg, encode_tactical_relay,
@@ -262,7 +262,7 @@ class StationTests(unittest.IsolatedAsyncioTestCase):
             # Télémétrie à t=100, client à t=105 (5 s) ; nouvelle télémétrie à t=106, client à t=113 (7 s).
             clock.monotonic.side_effect = [100, 100, 105, 106, 113]
             station.publish("telemetry", older)
-            station.sample(data, alert=True)          # sans client : aucune annonce en file
+            station.sample(data, alert=1, voice=1)    # sans client : aucune annonce en file
             station.publish("voice", {"alert_id": 1, "language": "ht", "source": "text",
                                       "text": EXPECTED_ALERT_TEXT["structural_knock"]})
             original_alert = station.recent_alerts[-1]
@@ -463,98 +463,37 @@ class StationTests(unittest.IsolatedAsyncioTestCase):
                 frame = decode_alert_frame(encode_alert_frame(AlertFrameV2(dist_cm=distance)))
                 self.assertEqual(serial_data(frame)["dist_cm"], expected)
 
-    async def test_serial_alerts_follow_confirmed_class_and_idle(self):
-        station = Station("serial", None)
-        confirmed = FRAME
-        suspect = replace(confirmed, tinyml_state=AlertState.SUSPECT)
-        changed = replace(confirmed, tinyml_class=AlertClass.VITAL_SIGN)
-        idle = replace(confirmed, tinyml_state=AlertState.IDLE)
-        frames = [suspect, confirmed, confirmed, suspect, confirmed, changed, changed, idle, changed]
-        payload = b"".join(encode_alert_frame(frame) for frame in frames)
-        samples = asyncio.Queue()
-        with serial.serial_for_url("loop://", timeout=0.2) as connection, \
-                patch("main.serial.Serial", return_value=connection), \
-                patch.object(station, "publish", side_effect=lambda kind, data: samples.put_nowait((kind, data))):
-            connection.write(payload)
-            task = asyncio.create_task(read_serial(station, "COM5", 115200))
-            try:
-                async with asyncio.timeout(3):
-                    events = [await samples.get() for _ in range(1 + len(frames) + 3)]
-                self.assertEqual(events[0][0], "status")
-                self.assertEqual([data for kind, data in events if kind == "telemetry"],
-                                 [serial_data(frame) for frame in frames])
-                self.assertEqual([data["classification"] for kind, data in events if kind == "alert"],
-                                 ["structural_knock", "static", "static"])
-            finally:
-                task.cancel()
-                await asyncio.gather(task, return_exceptions=True)
-
-    def test_serial_presence_flapping_does_not_burst_alerts(self):
-        gate = SerialAlertGate()
-        static = replace(FRAME, tinyml_state=AlertState.CONFIRMED, tinyml_class=AlertClass.VITAL_SIGN)
-        dynamic = replace(static, tinyml_class=AlertClass.PRESENCE)
-        knock = replace(static, tinyml_class=AlertClass.STRUCTURAL_KNOCK)
-        idle = replace(static, tinyml_state=AlertState.IDLE)
-        other = replace(dynamic, node_id=static.node_id + 1)
-        # 4 min d'oscillation static ↔ dynamic toutes les 2 s, sans état calme.
-        alerts = [gate.update(static if i % 2 == 0 else dynamic, i * 2.0) for i in range(120)]
-        self.assertEqual(sum(alerts), 15, "première alerte puis au plus une par 15 s")
-        times = [i * 2.0 for i, alert in enumerate(alerts) if alert]
-        self.assertTrue(all(b - a >= 15 for a, b in zip(times, times[1:])))
-        self.assertEqual(gate.confirmed[static.node_id], AlertClass.PRESENCE,
-                         "classe courante tenue à jour sans alerte")
-        # Frappe piézo : toujours immédiate, même en plein délai de présence.
-        self.assertTrue(gate.update(knock, 241.0))
-        # Une autre Sonde n'est pas retenue par le délai de la première.
-        self.assertTrue(gate.update(other, 241.5))
-        # Retour au calme : la présence suivante est réarmée aussitôt.
-        gate.update(idle, 242.0)
-        self.assertTrue(gate.update(static, 243.0))
-        self.assertFalse(gate.update(dynamic, 244.0))
-        self.assertTrue(gate.update(static, 259.0))
-
-    async def test_serial_voice_cooldown_and_exception_fallback(self):
+    async def test_voice_exception_falls_back_to_text(self):
         station = Station("serial", None)
         messages = asyncio.Queue()
-        for job in ((1, "dynamic"), (2, "static"), (3, "unknown")):
+        jobs = ((1, "dynamic"), (2, "structural_knock"), (3, "unknown"))
+        for job in jobs:
             station.voice_jobs.put_nowait(job)
-        with patch("main.time", wraps=time) as clock, \
-                patch.object(station.voice, "prepare", side_effect=RuntimeError("MP3 illisible")) as prepare, \
+        with patch.object(station.voice, "prepare", side_effect=RuntimeError("MP3 illisible")), \
                 patch.object(station, "publish", side_effect=lambda kind, data: messages.put_nowait((kind, data))):
-            clock.monotonic.side_effect = [0, 0, 3.99, 4, 4]
             task = asyncio.create_task(station.announce())
             try:
                 async with asyncio.timeout(3):
-                    for expected_id, label in ((1, "dynamic"), (3, "unknown")):
+                    for expected_id, label in jobs:
                         kind, data = await messages.get()
                         self.assertEqual(kind, "voice")
                         self.assertEqual(data["alert_id"], expected_id)
                         self.assertEqual(data["source"], "text")
                         self.assertEqual(data["text"], EXPECTED_ALERT_TEXT[label])
-                self.assertEqual([call.args[0] for call in prepare.call_args_list], ["dynamic", "unknown"])
             finally:
                 task.cancel()
                 await asyncio.gather(task, return_exceptions=True)
 
-    async def test_serial_structural_knock_bypasses_cooldown(self):
+    def test_full_voice_queue_still_publishes_text(self):
         station = Station("serial", None)
-        messages = asyncio.Queue()
-        for job in ((1, "dynamic"), (2, "structural_knock")):
-            station.voice_jobs.put_nowait(job)
-        with patch("main.time", wraps=time) as clock,                 patch.object(station.voice, "prepare", side_effect=RuntimeError("MP3 illisible")),                 patch.object(station, "publish", side_effect=lambda kind, data: messages.put_nowait((kind, data))):
-            # Annonce radar à t=0, frappe à t=1 : en plein délai de 4 s.
-            clock.monotonic.side_effect = [0, 0, 1]
-            task = asyncio.create_task(station.announce())
-            try:
-                async with asyncio.timeout(3):
-                    for expected_id, label in ((1, "dynamic"), (2, "structural_knock")):
-                        kind, data = await messages.get()
-                        self.assertEqual(kind, "voice")
-                        self.assertEqual(data["alert_id"], expected_id)
-                        self.assertEqual(data["text"], EXPECTED_ALERT_TEXT[label])
-            finally:
-                task.cancel()
-                await asyncio.gather(task, return_exceptions=True)
+        station.clients.add(MagicMock())
+        while not station.voice_jobs.full():
+            station.voice_jobs.put_nowait((0, "dynamic"))
+        with patch.object(station, "publish") as publish:
+            station.sample(serial_data(FRAME), alert=1, voice=1)
+        self.assertEqual([call.args[0] for call in publish.call_args_list], ["telemetry", "alert", "voice"])
+        voice = publish.call_args.args[1]
+        self.assertEqual((voice["alert_id"], voice["text"]), (1, EXPECTED_ALERT_TEXT["structural_knock"]))
 
 
 class VoiceTests(unittest.TestCase):

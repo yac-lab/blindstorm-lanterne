@@ -1,10 +1,10 @@
-import 'dart:convert';
-import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:blindstorm/display_state.dart';
 import 'package:blindstorm/feed.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import 'support/sessions.dart';
 
 final _start = DateTime(2026, 12, 6, 9);
 
@@ -27,47 +27,6 @@ Reading frame({
   'flags': flags,
   'piezo_shock': piezo,
 });
-
-/// Journaux réels de la Station (5 et 6 décembre 2026), réduits à ce que lit le
-/// lissage : une ligne « #AAAAMMJJ-HHMMSS » par session, puis une ligne
-/// « écart_ms,état,classe,dist_cm,flags » par Trame. Ils précèdent l’étage
-/// LMC6482 et le seuil de choc 450 : ils mesurent la stabilité de l’écran, pas
-/// la qualité de la détection.
-Map<String, List<(int, Reading)>> loadSessions() {
-  const states = {'i': 'idle', 's': 'suspect', 'c': 'confirmed'};
-  const classes = {
-    'a': 'absent',
-    'd': 'dynamic',
-    's': 'static',
-    'k': 'structural_knock',
-    'u': 'unknown',
-  };
-  final sessions = <String, List<(int, Reading)>>{};
-  var frames = <(int, Reading)>[];
-  var time = 0;
-  final csv = gzip.decode(
-    File('test/fixtures/sessions.csv.gz').readAsBytesSync(),
-  );
-  for (final line in const LineSplitter().convert(ascii.decode(csv))) {
-    if (line.startsWith('#')) {
-      frames = sessions[line.substring(1)] = [];
-      time = 0;
-      continue;
-    }
-    final [gap, state, classification, distance, flags] = line.split(',');
-    time += int.parse(gap);
-    frames.add((
-      time,
-      frame(
-        state: states[state]!,
-        classification: classes[classification]!,
-        distance: int.tryParse(distance),
-        flags: int.parse(flags),
-      ),
-    ));
-  }
-  return sessions;
-}
 
 /// Rejoue une session comme l’écran : à chaque Trame, puis toutes les 100 ms
 /// jusqu’à la suivante (silence compris). Rend la dernière Trame reçue, son âge

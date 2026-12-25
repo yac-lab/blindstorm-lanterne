@@ -12,7 +12,8 @@ const qgColor = emerald;
 /// réception radio.
 const qgDeliveryNote = 'Transmis à la Passerelle · sans AR radio';
 
-/// Étiquette compacte du sens d’un message (`QG`, `SONDE → QG`…).
+/// Étiquette compacte du sens d’un message (`QG › SONDE`, `SONDE › QG`) : la
+/// flèche « → » manque à la police embarquée.
 class DirectionTag extends StatelessWidget {
   const DirectionTag(this.label, {required this.color, super.key});
   final String label;
@@ -351,7 +352,7 @@ class _FieldMessagesPanelState extends State<FieldMessagesPanel> {
           ),
           const SizedBox(height: 6),
           const Text(
-            'Sonde → QG relayés par la Passerelle, QG → Sonde émis par la Passerelle · 20 derniers',
+            'Sonde › QG relayés par la Passerelle, QG › Sonde émis par la Passerelle · 20 derniers',
             style: TextStyle(color: muted, fontSize: 12),
           ),
           if (feed.canComposeToProbe) ...[
@@ -444,7 +445,7 @@ class _StationComposerState extends State<_StationComposer> {
             runSpacing: 4,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              DirectionTag('QG → SONDE', color: qgColor),
+              DirectionTag('QG › SONDE', color: qgColor),
               Text(
                 'Consigne envoyée deux fois en LoRa par la Passerelle.',
                 style: TextStyle(color: muted, fontSize: 12),
@@ -514,7 +515,7 @@ class _MessageRow extends StatelessWidget {
             runSpacing: 4,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              DirectionTag(fromQg ? 'QG → SONDE' : 'SONDE → QG', color: color),
+              DirectionTag(fromQg ? 'QG › SONDE' : 'SONDE › QG', color: color),
               Text(
                 fromQg
                     ? '${clockTime(message.time)} · $target'
