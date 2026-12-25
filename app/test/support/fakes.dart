@@ -229,6 +229,23 @@ Map<String, dynamic> serialData({
   'ble_count': 0,
 };
 
+/// Message terrain Sonde → QG diffusé par la Station.
+Map<String, dynamic> operatorData(
+  String text, {
+  int seq = 42,
+  int node = 7,
+  int timestampMs = 1765030000000,
+  int? rssi = -97,
+  double? snr = -5.5,
+}) => {
+  'node_id': node,
+  'msg_seq': seq,
+  'text': text,
+  'timestamp_ms': timestampMs,
+  'rssi': rssi,
+  'snr': snr,
+};
+
 /// Évaluation telle que `station/analysis.py:SessionAnalyzer.snapshot`.
 Map<String, dynamic> assessmentData({
   int node = 42,

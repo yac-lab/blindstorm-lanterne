@@ -29,6 +29,27 @@ enum Scenario {
   }
 }
 
+/// État de la source choisie par l’opérateur, avant toute mesure.
+enum SourceState {
+  /// Aucune source : rien n’est mesuré.
+  none,
+
+  /// Première connexion à la Station, ou ouverture du port de la Sonde.
+  connecting,
+
+  /// Station injoignable : reconnexion automatique.
+  stationLost,
+
+  /// Station connectée, mais sans sa Passerelle.
+  gatewayLost,
+
+  /// Sonde USB-OTG débranchée ou port fermé.
+  probeClosed,
+
+  /// Liaison ouverte (ou démonstration en cours).
+  ready,
+}
+
 class Reading {
   Reading(Map<String, dynamic> data)
     : classification = data['classification'] as String,
@@ -65,14 +86,16 @@ class Reading {
   bool get radarLost => ((flags ?? 0) & 0x04) != 0;
   bool? get imuStable => flags == null ? null : (flags! & 0x01) != 0;
 
-  String get label => switch (classification) {
-    'absent' => 'Aucune présence détectée',
-    'static' => 'Présence immobile',
-    'dynamic' => 'Présence en mouvement',
-    'structural_knock' => 'Écoute structurelle · choc détecté',
-    _ => 'Classe inconnue',
-  };
+  String get label => classificationLabel(classification);
 }
+
+String classificationLabel(String? classification) => switch (classification) {
+  'absent' => 'Aucune présence détectée',
+  'static' => 'Présence immobile',
+  'dynamic' => 'Présence en mouvement',
+  'structural_knock' => 'Écoute structurelle · choc détecté',
+  _ => 'Classe inconnue',
+};
 
 class AlertEntry {
   AlertEntry(this.id, this.reading, this.time);
@@ -190,7 +213,9 @@ class BlindStormFeed extends ChangeNotifier {
   }
 
   static const defaultUrl = 'ws://127.0.0.1:8765';
-  static const _serialLostMessage = 'Passerelle déconnectée, reconnexion…';
+  static const stationLostMessage =
+      'Station indisponible. Reconnexion automatique…';
+  static const gatewayLostMessage = 'Passerelle déconnectée, reconnexion…';
   static const _reconnectDelay = Duration(seconds: 3);
 
   /// Même espacement minimal des annonces que la Station en Série
@@ -240,6 +265,10 @@ class BlindStormFeed extends ChangeNotifier {
   String? message;
   bool stationActive = false;
   bool connecting = false;
+
+  /// Démonstration lancée par l’opérateur : jamais d’elle-même, ni en repli
+  /// d’une liaison coupée.
+  bool demoActive = false;
   bool soundEnabled = false;
   String? soundMessage;
 
@@ -304,13 +333,12 @@ class BlindStormFeed extends ChangeNotifier {
 
   /// Balayage RF proposé : Sonde USB-OTG ou Station en Série (jamais en Démo
   /// ni en rejeu de scénario, où aucune Sonde n’écoute).
-  bool get rfScanAvailable =>
-      probeSelected || (stationActive && stationScenario == null);
+  bool get rfScanAvailable => serialMode;
   bool get rfScanActive => rfScanPhase == RfScanPhase.scanning;
   bool get canTriggerRfScan =>
       rfScanAvailable &&
       (rfScanPhase == RfScanPhase.idle || rfScanPhase == RfScanPhase.error) &&
-      (probeSelected ? probeOpen : stationSerialConnected);
+      (probeSelected ? probeOpen : stationActive && stationSerialConnected);
 
   /// Temps restant estimé du balayage en cours (jamais négatif).
   Duration? get rfScanRemaining {
@@ -342,10 +370,12 @@ class BlindStormFeed extends ChangeNotifier {
       probeOpen && !operatorSending && !operatorCoolingDown && !rfScanActive;
 
   /// Bloc d’envoi QG → Sonde : Station en Série uniquement (jamais en Démo ni
-  /// en rejeu, où aucune Passerelle n’existe).
-  bool get canComposeToProbe => stationActive && stationScenario == null;
+  /// en rejeu, où aucune Passerelle n’existe). Il reste visible, désactivé,
+  /// pendant une coupure : une saisie en cours n’est pas perdue.
+  bool get canComposeToProbe => serialMode && !probeSelected;
   bool get canSendToProbe =>
       canComposeToProbe &&
+      stationActive &&
       stationSerialConnected &&
       !operatorCoolingDown &&
       !rfScanActive;
@@ -355,17 +385,44 @@ class BlindStormFeed extends ChangeNotifier {
 
   /// Source réelle en cours : Station connectée ou port USB ouvert.
   bool get liveSource => stationActive || probeOpen;
+
+  /// Mesures réelles : Sonde USB-OTG ou Station en Série. Une coupure de la
+  /// Station ne change pas la nature des données déjà reçues.
   bool get serialMode =>
-      (stationActive && stationScenario == null) || probeSelected;
+      probeSelected ||
+      (_stationSerial ?? (stationActive && stationScenario == null));
+
+  /// Captures rejouées, ici ou par la Station : aucune mesure réelle.
+  bool get replaying => demoActive || stationScenario != null;
   bool get reconnecting => _reconnect?.isActive ?? false;
-  bool get stationSelected => _stationUri != null;
+  bool get stationSelected => _stationUri != null || stationActive;
   bool get canSelectScenario =>
-      !probeSelected && (!stationActive || stationScenario != null);
-  Scenario? get scenario => probeSelected
-      ? null
-      : stationActive
-      ? stationScenario
-      : demoScenario;
+      demoActive || (stationActive && stationScenario != null);
+  Scenario? get scenario => demoActive ? demoScenario : stationScenario;
+
+  /// Démonstration proposée tant qu’aucune source réelle n’a répondu : le
+  /// geste ne peut pas effacer une vraie alerte.
+  bool get demoOffered =>
+      !demoActive && !probeSelected && !stationActive && _stationSerial == null;
+
+  SourceState get sourceState {
+    if (probeSelected) {
+      return probeOpen
+          ? SourceState.ready
+          : probeBusy
+          ? SourceState.connecting
+          : SourceState.probeClosed;
+    }
+    if (stationActive) {
+      return serialMode && !stationSerialConnected && reading == null
+          ? SourceState.gatewayLost
+          : SourceState.ready;
+    }
+    if (stationSelected) {
+      return _stationFailed ? SourceState.stationLost : SourceState.connecting;
+    }
+    return demoActive ? SourceState.ready : SourceState.none;
+  }
 
   /// Dernière évaluation temporelle actuelle de la Station pour la Sonde
   /// affichée ; `null` hors Station, si elle manque ou si elle est périmée.
@@ -389,6 +446,13 @@ class BlindStormFeed extends ChangeNotifier {
   int _soundGeneration = 0;
   WebSocketChannel? _socket;
   Uri? _stationUri;
+
+  /// Dernier mode annoncé par la Station choisie ; `null` : jamais jointe.
+  bool? _stationSerial;
+
+  /// Une connexion a échoué depuis le dernier statut reçu : l’écran n’alterne
+  /// pas entre « connexion » et « injoignable » à chaque nouvel essai.
+  bool _stationFailed = false;
   Timer? _handshake;
   Timer? _reconnect;
   Timer? _replay;
@@ -396,6 +460,7 @@ class BlindStormFeed extends ChangeNotifier {
   Timer? _rfScanTimeout;
   Timer? _rfScanCooldownTimer;
   Map<String, dynamic>? _captures;
+  bool _capturesMissing = false;
   Set<String> _assets = {};
   final Map<int, Assessment> _assessments = {};
   final Map<int, AlertClass> _confirmedClass = {};
@@ -429,17 +494,19 @@ class BlindStormFeed extends ChangeNotifier {
     } on Object {
       // Nous conservons les annonces en texte si les assets audio sont indisponibles.
     }
+    // Textes des annonces et captures de la démonstration : nous ne lançons
+    // jamais celle-ci sans geste de l’opérateur.
     try {
       final asset = await rootBundle.loadString('assets/radar_replay.json');
       if (_disposed) return;
       _captures = jsonDecode(asset) as Map<String, dynamic>;
-      if (!stationActive && !probeSelected) _startReplay();
     } on Object {
       if (_disposed) return;
-      if (!stationActive && !probeSelected) {
-        message = 'Les captures radar de démonstration sont indisponibles.';
-        notifyListeners();
-      }
+      _capturesMissing = true;
+    }
+    if (demoActive) {
+      _startReplay();
+      notifyListeners();
     }
   }
 
@@ -454,21 +521,21 @@ class BlindStormFeed extends ChangeNotifier {
       return;
     }
 
-    _leaveProbe();
-    _stationUri = uri;
+    // Même Station : simple reconnexion, rien n’est effacé.
+    if (uri != _stationUri) {
+      _leaveSource();
+      _stationUri = uri;
+    }
+    _stationFailed = false;
+    message = null;
     _connectStation(uri);
   }
 
   void _connectStation(Uri uri) {
     _reconnect?.cancel();
     _closeSocket();
-    if (stationActive) {
-      stationActive = false;
-      _clearDisplay();
-      _startReplay();
-    }
+    _interruptStation();
     connecting = true;
-    message = null;
     try {
       final socket = _connector(uri);
       _socket = socket;
@@ -498,7 +565,7 @@ class BlindStormFeed extends ChangeNotifier {
         _receive(raw);
       }
     } on Object {
-      // Nous utilisons le même repli pour une fermeture et une erreur réseau.
+      // Nous traitons de la même façon une fermeture et une erreur réseau.
     }
     _stationLost(socket);
   }
@@ -516,24 +583,33 @@ class BlindStormFeed extends ChangeNotifier {
         final selected = Scenario.fromWire(data['scenario']);
         if (mode == 'replay' && selected == null) return;
         _handshake?.cancel();
-        _replay?.cancel();
-        if (!stationActive) _clearDisplay();
+        // Une reconnexion garde les alertes déjà reçues. Seule une Station
+        // relancée dans l’autre mode repart de zéro : rejeu et mesures
+        // réelles ne se mêlent jamais.
+        final serial = mode == 'serial';
+        if (_stationSerial != null && _stationSerial != serial) _clearDisplay();
+        _stationSerial = serial;
+        _stationFailed = false;
         stationActive = true;
         connecting = false;
         stationScenario = mode == 'replay' ? selected : null;
         stationSerialConnected = data['serial_connected'] == true;
-        message = data['serial_connected'] == false ? _serialLostMessage : null;
+        message = data['serial_connected'] == false ? gatewayLostMessage : null;
       } else {
         if (!stationActive) return;
         switch (type) {
           case 'telemetry':
             reading = Reading(data);
           case 'alert':
-            _addAlert(
-              data['alert_id'] as int,
-              Reading(data),
-              DateTime.fromMillisecondsSinceEpoch(event['timestamp_ms'] as int),
+            final id = data['alert_id'] as int;
+            final time = DateTime.fromMillisecondsSinceEpoch(
+              event['timestamp_ms'] as int,
             );
+            // À chaque connexion, la Station rejoue ses dernières alertes avec
+            // leur horodatage d’origine : nous gardons celles déjà affichées.
+            if (!alerts.any((entry) => entry.id == id && entry.time == time)) {
+              _addAlert(id, Reading(data), time);
+            }
           case 'voice':
             if (data['language'] != 'ht') return;
             final timestamp = event['timestamp_ms'];
@@ -551,7 +627,9 @@ class BlindStormFeed extends ChangeNotifier {
             // Message tactique LoRa (Station en Série), dans les deux sens ; la
             // reprise d’état les rejoue du plus ancien au plus récent.
             final incoming = OperatorMessage(data);
-            _addOperatorMessage(incoming);
+            if (!operatorMessages.any(incoming.sameAs)) {
+              _addOperatorMessage(incoming);
+            }
             if (incoming.fromQg && _stationSendPending) {
               // La Station a écrit la ligne sur l’USB de la Passerelle : rien
               // ne prouve encore la réception radio par la Sonde.
@@ -580,7 +658,7 @@ class BlindStormFeed extends ChangeNotifier {
             operatorFailed = true;
           case 'error':
             message = switch (data['code']) {
-              'serial_lost' => _serialLostMessage,
+              'serial_lost' => gatewayLostMessage,
               'invalid_command' =>
                 'La Station a refusé le changement de scénario.',
               _ => 'La Station a signalé une erreur.',
@@ -603,45 +681,79 @@ class BlindStormFeed extends ChangeNotifier {
   }
 
   void selectScenario(Scenario scenario) {
-    if (probeSelected) return;
+    if (!canSelectScenario) return;
     if (stationActive) {
-      if (!canSelectScenario) return;
       _socket?.sink.add(
         jsonEncode({'type': 'set_scenario', 'scenario': scenario.name}),
       );
-    } else {
-      demoScenario = scenario;
-      reading = null;
-      _startReplay();
-      notifyListeners();
+      return;
     }
+    demoScenario = scenario;
+    reading = null;
+    notifyListeners();
+    _startReplay();
   }
 
+  /// Lance la démonstration, sur un geste explicite uniquement.
   void useDemo() {
-    _stationUri = null;
-    _reconnect?.cancel();
-    _closeSocket();
-    connecting = false;
+    if (demoActive) return;
+    _leaveSource();
     message = null;
-    final live = stationActive || probeSelected;
-    _leaveProbe();
-    if (live) {
-      stationActive = false;
-      _clearDisplay();
-      _startReplay();
-    }
+    demoActive = true;
+    _startReplay();
     notifyListeners();
+  }
+
+  void stopDemo() {
+    if (!demoActive) return;
+    _leaveSource();
+    message = null;
+    notifyListeners();
+  }
+
+  /// Quitte la source en cours, sur un choix de l’opérateur : deux sources ne
+  /// sont jamais mêlées à l’écran. Une coupure, elle, n’efface rien
+  /// ([_interruptStation], [_probeClosed]).
+  void _leaveSource() {
+    _reconnect?.cancel();
+    _replay?.cancel();
+    _closeSocket();
+    _stationUri = null;
+    _stationSerial = null;
+    _stationFailed = false;
+    stationActive = false;
+    stationScenario = null;
+    stationSerialConnected = false;
+    connecting = false;
+    demoActive = false;
+    final usb = probeSelected;
+    probeSelected = false;
+    probeOpen = false;
+    _resetSensorMutes();
+    _clearDisplay();
+    if (usb) unawaited(_probe.close().catchError((Object _) {}));
+  }
+
+  /// Liaison Station coupée : plus aucune mesure n’est actuelle, mais alertes,
+  /// messages, bilans RF et dernière annonce restent consultables.
+  void _interruptStation() {
+    if (!stationActive) return;
+    stationActive = false;
+    stationSerialConnected = false;
+    reading = null;
+    _assessments.clear();
+    if (_stationSendPending) {
+      _stationSendPending = false;
+      operatorStatus = 'Station injoignable · envoi non confirmé.';
+      operatorFailed = true;
+    }
   }
 
   void _stationLost(WebSocketChannel socket) {
     if (_socket != socket) return;
     _closeSocket();
+    _interruptStation();
     _scheduleReconnect();
-    if (stationActive) {
-      stationActive = false;
-      _clearDisplay();
-      _startReplay();
-    }
     notifyListeners();
   }
 
@@ -649,7 +761,8 @@ class BlindStormFeed extends ChangeNotifier {
     connecting = false;
     final uri = _stationUri;
     if (uri == null) return;
-    message = 'Station indisponible. Reconnexion automatique…';
+    _stationFailed = true;
+    message = stationLostMessage;
     _reconnect?.cancel();
     _reconnect = Timer(_reconnectDelay, () => _connectStation(uri));
   }
@@ -757,25 +870,8 @@ class BlindStormFeed extends ChangeNotifier {
 
   void _selectProbe() {
     if (probeSelected) return;
-    // La Sonde USB remplace la Station et le rejeu : jamais deux sources mêlées.
-    _stationUri = null;
-    _reconnect?.cancel();
-    _closeSocket();
-    _replay?.cancel();
-    connecting = false;
-    stationActive = false;
-    stationScenario = null;
+    _leaveSource();
     probeSelected = true;
-    _clearDisplay();
-  }
-
-  void _leaveProbe() {
-    if (!probeSelected) return;
-    probeSelected = false;
-    probeOpen = false;
-    _resetSensorMutes();
-    _clearDisplay();
-    unawaited(_probe.close().catchError((Object _) {}));
   }
 
   void _receiveProbe(Uint8List bytes) {
@@ -812,6 +908,9 @@ class BlindStormFeed extends ChangeNotifier {
         _addAlert(id, current, _clock());
         _announce(id, current, throttle: true);
       }
+      // Un même bloc USB peut contenir plusieurs Trames : chacune compte pour
+      // la surveillance de la liaison et le lissage de l’affichage.
+      notifyListeners();
     }
     notifyListeners();
   }
@@ -1137,7 +1236,13 @@ class BlindStormFeed extends ChangeNotifier {
   void _startReplay() {
     _replay?.cancel();
     final captures = _captures;
-    if (captures == null || probeSelected) return;
+    if (captures == null) {
+      // Lecture en cours : [start] lancera le rejeu.
+      if (_capturesMissing) {
+        message = 'Les captures radar de démonstration sont indisponibles.';
+      }
+      return;
+    }
     final sequence = demoScenario == Scenario.auto
         ? [Scenario.absent, Scenario.static, Scenario.dynamic]
         : [demoScenario];
@@ -1153,9 +1258,7 @@ class BlindStormFeed extends ChangeNotifier {
         if (sample['voice'] != null) {
           final id = ++_nextId;
           _addAlert(id, current, _clock());
-          // Repli visuel d’une Station perdue : alertes fictives jamais lues
-          // automatiquement (seul « Réécouter » peut les jouer).
-          _announce(id, current, autoplay: !stationSelected);
+          _announce(id, current);
         }
         sampleIndex++;
         var delayMs = 105;
@@ -1168,9 +1271,7 @@ class BlindStormFeed extends ChangeNotifier {
         }
         _replay = Timer(Duration(milliseconds: delayMs), tick);
       } on Object {
-        if (!stationSelected) {
-          message = 'Le rejeu des captures radar est indisponible.';
-        }
+        message = 'Le rejeu des captures radar est indisponible.';
       }
       notifyListeners();
     }
@@ -1185,12 +1286,7 @@ class BlindStormFeed extends ChangeNotifier {
 
   /// Annonce locale d’une alerte (Démo ou Sonde USB) : texte créole des
   /// captures et MP3 embarqué de la classe.
-  void _announce(
-    int id,
-    Reading current, {
-    bool throttle = false,
-    bool autoplay = true,
-  }) {
+  void _announce(int id, Reading current, {bool throttle = false}) {
     final texts = _captures?['alert_text'];
     if (texts is! Map<String, dynamic>) return;
     final now = _clock();
@@ -1210,14 +1306,10 @@ class BlindStormFeed extends ChangeNotifier {
         'alert_id': id,
         'text': text,
       }, asset: _assets.contains(asset) ? asset : null),
-      autoplay: autoplay,
     );
   }
 
-  /// Station choisie mais injoignable : le rejeu Démo n’est qu’un repli visuel.
-  bool get _demoFallback => stationSelected && !stationActive;
-
-  void _setVoice(VoiceAlert announcement, {bool autoplay = true}) {
+  void _setVoice(VoiceAlert announcement) {
     voice = announcement;
     for (final entry in alerts) {
       if (entry.id == announcement.id) {
@@ -1225,7 +1317,7 @@ class BlindStormFeed extends ChangeNotifier {
         break;
       }
     }
-    if (!soundEnabled || !autoplay) return;
+    if (!soundEnabled) return;
     final signature = announcement._stationSignature(_stationUri);
     // La Station rejoue l’enveloppe originale, avec son horodatage inchangé.
     if (signature != null && signature == _lastPlayedStationVoice) return;
@@ -1280,7 +1372,7 @@ class BlindStormFeed extends ChangeNotifier {
     soundEnabled = true;
     soundMessage = null;
     notifyListeners();
-    if (replay && !_demoFallback) await playVoice();
+    if (replay) await playVoice();
   }
 
   /// Coupe le son : la lecture s’arrête, la file d’annonces est vidée et rien

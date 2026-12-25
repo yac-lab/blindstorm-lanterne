@@ -6,12 +6,6 @@ import 'feed.dart';
 import 'rf_scan.dart';
 import 'tactical.dart';
 
-String _clock(DateTime time) {
-  final local = time.toLocal();
-  String two(int value) => value.toString().padLeft(2, '0');
-  return '${two(local.hour)}:${two(local.minute)}:${two(local.second)}';
-}
-
 /// Badge mis en valeur des appareils très proches (RSSI ≥ −68 dBm). Le signe
 /// « ≥ » est absent de NotoSans : nous l’écrivons en toutes lettres.
 const rfCloseLabel = 'Proches (−68 dBm et plus)';
@@ -65,8 +59,8 @@ class _RfScanPanelState extends State<RfScanPanel> {
       RfScanPhase.cooldown => ('PAUSE', muted),
       RfScanPhase.error => ('ÉCHEC', amber),
       RfScanPhase.idle => (
-        feed.rfScanAvailable ? 'PRÊT' : 'INDISPONIBLE',
-        feed.rfScanAvailable ? emerald : muted,
+        ready ? 'PRÊT' : 'INDISPONIBLE',
+        ready ? emerald : muted,
       ),
     };
     return Surface(
@@ -225,7 +219,9 @@ class _RfScanPanelState extends State<RfScanPanel> {
         Text(
           feed.probeSelected
               ? 'Port USB fermé · ouvrez la Sonde pour lancer un balayage.'
-              : 'Passerelle déconnectée · balayage impossible.',
+              : feed.stationActive
+              ? 'Passerelle déconnectée · balayage impossible.'
+              : 'Station injoignable · balayage impossible.',
           style: const TextStyle(color: amber, fontSize: 12),
         ),
       ];
@@ -276,7 +272,7 @@ class RfScanSummary extends StatelessWidget {
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               Text(
-                'Dernier bilan · ${_clock(r.time)}',
+                'Dernier bilan · ${clockTime(r.time)}',
                 style: const TextStyle(
                   color: cyan,
                   fontSize: 12,
@@ -504,7 +500,7 @@ class _HistoryRow extends StatelessWidget {
           runSpacing: 2,
           children: [
             Text(
-              _clock(r.time),
+              clockTime(r.time),
               style: const TextStyle(fontWeight: FontWeight.w600),
             ),
             Text(

@@ -4,12 +4,6 @@ import 'feed.dart';
 import 'operator_message.dart';
 import 'tactical.dart';
 
-String _clock(DateTime time) {
-  final local = time.toLocal();
-  String two(int value) => value.toString().padLeft(2, '0');
-  return '${two(local.hour)}:${two(local.minute)}:${two(local.second)}';
-}
-
 /// Couleur du sens QG → Sonde : distincte du cyan des messages terrain, jamais
 /// le rouge (réservé aux alertes confirmées) ni l’ambre (avertissements).
 const qgColor = emerald;
@@ -287,7 +281,7 @@ class _QgOrderRow extends StatelessWidget {
             children: [
               const DirectionTag('QG', color: qgColor),
               Text(
-                _clock(message.time),
+                clockTime(message.time),
                 style: TextStyle(
                   color: latest ? qgColor : muted,
                   fontSize: 12,
@@ -365,11 +359,13 @@ class _FieldMessagesPanelState extends State<FieldMessagesPanel> {
             _StationComposer(feed: feed),
           ],
           if (messages.isEmpty)
-            const Padding(
-              padding: EdgeInsets.only(top: 14),
+            Padding(
+              padding: const EdgeInsets.only(top: 14),
               child: Text(
-                'Aucun message terrain reçu · écoute LoRa active.',
-                style: TextStyle(color: muted),
+                feed.stationSerialConnected
+                    ? 'Aucun message terrain reçu · écoute LoRa active.'
+                    : 'Aucun message terrain reçu · liaison coupée.',
+                style: const TextStyle(color: muted),
               ),
             ),
           for (final (index, message) in shown.indexed) ...[
@@ -427,7 +423,9 @@ class _StationComposerState extends State<_StationComposer> {
   Widget build(BuildContext context) {
     final ready = feed.canSendToProbe;
     final offline = !feed.stationSerialConnected;
-    final status = offline
+    final status = !feed.stationActive
+        ? 'Station injoignable · envoi impossible.'
+        : offline
         ? 'Passerelle déconnectée · envoi impossible.'
         : feed.rfScanActive
         ? 'Balayage RF en cours · la Sonde n’écoute pas la LoRa.'
@@ -519,8 +517,8 @@ class _MessageRow extends StatelessWidget {
               DirectionTag(fromQg ? 'QG → SONDE' : 'SONDE → QG', color: color),
               Text(
                 fromQg
-                    ? '${_clock(message.time)} · $target'
-                    : '${_clock(message.time)} · Sonde ${message.nodeId}',
+                    ? '${clockTime(message.time)} · $target'
+                    : '${clockTime(message.time)} · Sonde ${message.nodeId}',
                 style: TextStyle(
                   color: latest ? color : muted,
                   fontSize: 12,

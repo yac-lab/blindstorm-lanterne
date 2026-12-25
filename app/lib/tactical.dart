@@ -5,6 +5,7 @@ import 'dart:ui' as ui show Picture, PictureRecorder;
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 
+import 'display_state.dart';
 import 'feed.dart';
 
 const background = Color(0xff090b10);
@@ -77,49 +78,51 @@ ThemeData tacticalTheme() {
   );
 }
 
-(String, Color, IconData) detection(Reading? reading) =>
-    switch (reading?.state) {
-      'confirmed' => ('Alerte confirmée', alertRed, Icons.error_outline),
-      _ when reading?.radarLost == true => (
-        'Radar sans signal',
-        amber,
-        Icons.sensors_off,
-      ),
-      'suspect' => ('Présence suspectée', amber, Icons.warning_amber_rounded),
-      'idle' => ('Zone calme', emerald, Icons.check_circle_outline),
-      _ => ('En attente', muted, Icons.sensors_outlined),
-    };
+/// Libellé, couleur et icône d’un verdict. Le rouge reste réservé à l’alerte
+/// confirmée ; l’ambre couvre l’indice et toute mesure qui ne permet pas de
+/// conclure ; le vert exige une Sonde qui mesure.
+(String, Color, IconData) verdictStyle(Verdict verdict) => switch (verdict) {
+  Verdict.alert => ('Alerte confirmée', alertRed, Icons.error_outline),
+  Verdict.hint => ('Indice à vérifier', amber, Icons.warning_amber_rounded),
+  Verdict.radarLost => ('Radar sans signal', amber, Icons.sensors_off),
+  Verdict.moving => ('Posez la Sonde', amber, Icons.vibration),
+  Verdict.clear => ('Rien détecté', emerald, Icons.sensors),
+  Verdict.waiting => ('Mesure en cours', muted, Icons.sensors_outlined),
+};
 
-/// Gravité des ondes du scope : couleur, période de propagation et épaisseur.
-/// Le rouge reste réservé à l’alerte confirmée ; l’ambre couvre la présence
-/// suspectée et le choc piézo au-dessus du seuil (`flags & 0x08`).
-(String, Color, Duration, double) rippleTone(Reading? reading) {
-  if (reading?.state == 'confirmed') {
-    return (
-      'Alerte confirmée',
-      alertRed,
-      const Duration(milliseconds: 1200),
-      2.4,
-    );
-  }
-  final shock = ((reading?.flags ?? 0) & 0x08) != 0;
-  if (reading?.state == 'suspect' || shock) {
-    return (
-      shock ? 'Vibration forte' : 'Présence suspectée',
-      amber,
-      const Duration(milliseconds: 2000),
-      1.8,
-    );
-  }
-  return ('Veille', emerald, const Duration(milliseconds: 3200), 1.2);
-}
+/// Ondes du scope, accordées au verdict lissé : couleur, période de propagation
+/// et épaisseur. Gris quand la Sonde ne peut pas conclure.
+(Color, Duration, double) rippleTone(Verdict verdict) => switch (verdict) {
+  Verdict.alert => (alertRed, const Duration(milliseconds: 1200), 2.4),
+  Verdict.hint => (amber, const Duration(milliseconds: 2000), 1.8),
+  Verdict.clear => (emerald, const Duration(milliseconds: 3200), 1.2),
+  _ => (muted, const Duration(milliseconds: 3200), 1.2),
+};
+
+/// Distance déjà arrondie au demi-mètre : « 1 m », « 1,5 m ».
+String halfMetres(int cm) => '${decimal(cm / 100, cm % 100 == 0 ? 0 : 1)} m';
 
 /// Nombre décimal à la française (virgule), affiché en chiffres tabulaires.
 String decimal(num value, int digits) =>
     value.toStringAsFixed(digits).replaceAll('.', ',');
 
-/// Couches du scope pour une lecture. Le LD2420 ne mesure qu’une distance
-/// radiale : aucune couche ne place une cible à gauche ou à droite.
+String _two(int value) => value.toString().padLeft(2, '0');
+
+/// Heure locale : « 09:32:10 ».
+String clockTime(DateTime time) {
+  final local = time.toLocal();
+  return '${_two(local.hour)}:${_two(local.minute)}:${_two(local.second)}';
+}
+
+/// Date et heure locales : « 24/12/2026 · 09:32:10 ».
+String formatTimestamp(DateTime time) {
+  final local = time.toLocal();
+  return '${_two(local.day)}/${_two(local.month)}/${local.year} · ${clockTime(time)}';
+}
+
+/// Couches du scope pour une lecture et sa décision lissée. Le LD2420 ne mesure
+/// qu’une distance radiale : aucune couche ne place une cible à gauche ou à
+/// droite.
 @immutable
 class ScopeLayers {
   const ScopeLayers._({
@@ -129,16 +132,18 @@ class ScopeLayers {
     required this.rawEcho,
   });
 
-  factory ScopeLayers.of(Reading? reading) {
+  factory ScopeLayers.of(Reading? reading, Decision decision) {
     final signal = reading != null && !reading.radarLost;
-    final distance = signal ? reading.distance : null;
-    // 0 cm : artefact de démarrage du LD2420, jamais tracé comme une cible.
-    final arc = distance != null && distance > 0 && distance <= rangeCm;
+    final distance = signal ? decision.distanceCm : null;
+    final arc = distance != null && distance <= rangeCm;
     return ScopeLayers._(
       ripples: signal,
-      sweep: distance != null && distance > 0,
+      sweep: distance != null,
       arc: arc,
-      rawEcho: arc && reading!.state == 'idle',
+      rawEcho:
+          arc &&
+          decision.verdict != Verdict.alert &&
+          decision.verdict != Verdict.hint,
     );
   }
 
@@ -154,22 +159,24 @@ class ScopeLayers {
   /// Arc d’équidistance complet : distance reçue dans l’échelle 0–6 m.
   final bool arc;
 
-  /// Zone calme avec distance brute : arc atténué, écho non confirmé.
+  /// Distance sans alerte ni indice : arc atténué, écho non confirmé.
   final bool rawEcho;
 }
 
 /// Surveillance de la liaison Série, calculée côté interface sans toucher au
-/// flux : âge de la dernière trame, silence au-delà de [staleAfter] et trames
-/// manquantes déduites des trous de `seq` (radio LoRa ou file de la Sonde).
+/// flux : âge de la dernière trame, silence au-delà de [staleAfter], trames
+/// manquantes déduites des trous de `seq` (radio LoRa ou file de la Sonde) et
+/// décision lissée à afficher.
 class LinkMonitor extends ChangeNotifier {
   LinkMonitor({DateTime Function()? clock}) : _clock = clock ?? DateTime.now;
 
-  static const staleAfter = Duration(seconds: 6);
+  static const staleAfter = DecisionSmoother.silence;
   static const _seqModulo = 0x10000;
   static const _maxGap = 1000; // au-delà : Sonde redémarrée ou trame étrangère
   static const _minFramesForLoss = 10;
 
   final DateTime Function() _clock;
+  final _smoother = DecisionSmoother();
   Timer? _ticker;
   Reading? _reading;
   DateTime? _lastAt;
@@ -180,11 +187,16 @@ class LinkMonitor extends ChangeNotifier {
 
   bool get live => _live;
 
+  DateTime get now => _clock();
+
   /// Âge de la dernière trame reçue, ou `null` sans trame.
   Duration? get age => _lastAt == null ? null : _clock().difference(_lastAt!);
 
   /// Liaison active mais muette : l’état affiché n’est plus actuel.
   bool get stale => _live && _lastAt != null && age! >= staleAfter;
+
+  /// Décision lissée ; [Verdict.waiting] sans Trame récente.
+  Decision get decision => _smoother.at(_clock());
 
   /// Part de trames manquantes (en %), dès [_minFramesForLoss] trames attendues.
   double? get lossPct {
@@ -194,7 +206,8 @@ class LinkMonitor extends ChangeNotifier {
         : 100 * _missing / expected;
   }
 
-  /// Nous observons chaque mise à jour du flux (Série uniquement).
+  /// Nous observons chaque mise à jour du flux ; âge et pertes ne concernent
+  /// qu’une liaison réelle.
   void update(Reading? reading, {required bool live}) {
     if (live != _live) {
       _live = live;
@@ -204,11 +217,14 @@ class LinkMonitor extends ChangeNotifier {
           ? Timer.periodic(const Duration(seconds: 1), (_) => notifyListeners())
           : null;
     }
-    if (!live || reading == null || identical(reading, _reading)) {
-      _reading = reading;
+    if (identical(reading, _reading)) return;
+    _reading = reading;
+    if (reading == null) {
+      _smoother.reset();
       return;
     }
-    _reading = reading;
+    _smoother.add(reading, _clock());
+    if (!live) return;
     _lastAt = _clock();
     final seq = reading.seq;
     if (seq == null) return;
@@ -228,6 +244,7 @@ class LinkMonitor extends ChangeNotifier {
   }
 
   void _reset() {
+    _smoother.reset();
     _reading = null;
     _lastAt = null;
     _lastSeq = null;
@@ -249,11 +266,15 @@ class LiveBadge extends StatefulWidget {
     required this.label,
     required this.reading,
     required this.link,
+    this.fault,
     super.key,
   });
   final String label;
   final Reading? reading;
   final LinkMonitor link;
+
+  /// Liaison coupée : remplace l’âge de la dernière trame.
+  final String? fault;
 
   @override
   State<LiveBadge> createState() => _LiveBadgeState();
@@ -293,22 +314,23 @@ class _LiveBadgeState extends State<LiveBadge>
   @override
   Widget build(BuildContext context) {
     final link = widget.link;
-    final live = link.live;
+    final fault = widget.fault;
+    final live = link.live && fault == null;
     final age = link.age;
-    final stale = age == null || link.stale;
+    final stale = fault != null || age == null || link.stale;
     final loss = link.lossPct;
-    final dot = !live ? muted : (stale ? amber : emerald);
+    final dot = !live && fault == null ? muted : (stale ? amber : emerald);
     final lossText = loss == null
         ? ''
         : ' · pertes ${loss.toStringAsFixed(0)} %';
     final status = !live
-        ? null
+        ? fault
         : age == null
         ? 'LIVE · en attente'
         : '${stale ? 'SILENCE' : 'LIVE'} · ${age.inSeconds} s$lossText';
     return Semantics(
-      label: status == null
-          ? widget.label
+      label: !live
+          ? (fault == null ? widget.label : '${widget.label}, liaison coupée')
           : '${widget.label}, ${stale ? 'aucune trame récente' : 'connectée'}, dernière trame il y a ${age?.inSeconds ?? '—'} secondes'
                 '${loss == null ? '' : ', ${loss.toStringAsFixed(0)} % de trames manquantes'}',
       excludeSemantics: true,
@@ -336,6 +358,8 @@ class _LiveBadgeState extends State<LiveBadge>
             Flexible(
               child: Text(
                 widget.label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
                   color: cyan,
                   fontSize: 10,
@@ -349,6 +373,8 @@ class _LiveBadgeState extends State<LiveBadge>
               Flexible(
                 child: Text(
                   status,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     color: stale ? amber : emerald,
                     fontSize: 10,
@@ -398,7 +424,7 @@ class ImuIndicator extends StatefulWidget {
   const ImuIndicator({required this.reading, this.stale = false, super.key});
   final Reading? reading;
 
-  /// Liaison muette : l’état IMU reçu n’est plus actuel.
+  /// Liaison muette ou coupée : l’état IMU reçu n’est plus actuel.
   final bool stale;
 
   @override
@@ -441,7 +467,7 @@ class _ImuIndicatorState extends State<ImuIndicator> {
   Widget build(BuildContext context) {
     final imu = widget.reading?.imuStable;
     final (text, color, icon) = widget.stale
-        ? ('IMU · inconnue (liaison muette)', muted, Icons.sensors_off_outlined)
+        ? ('IMU · inconnue', muted, Icons.sensors_off_outlined)
         : imu == false || _held
         ? ('IMU · Sonde en mouvement', amber, Icons.vibration)
         : imu == true
@@ -465,6 +491,8 @@ class _ImuIndicatorState extends State<ImuIndicator> {
             Flexible(
               child: Text(
                 text,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   color: color,
                   fontSize: 10,
@@ -529,6 +557,8 @@ class StatusBadge extends StatelessWidget {
     ),
     child: Text(
       text,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
       style: TextStyle(
         color: color,
         fontSize: 10,
@@ -612,10 +642,14 @@ bool _realShock(Reading? reading) {
 class RadarScope extends StatefulWidget {
   const RadarScope({
     required this.reading,
+    required this.decision,
     required this.serialMode,
     super.key,
   });
   final Reading? reading;
+
+  /// Décision lissée : couleur des ondes et distance au demi-mètre.
+  final Decision decision;
   final bool serialMode;
 
   @override
@@ -633,7 +667,7 @@ class _RadarScopeState extends State<RadarScope> with TickerProviderStateMixin {
   );
   late final ripple = AnimationController(
     vsync: this,
-    duration: rippleTone(widget.reading).$3,
+    duration: rippleTone(widget.decision.verdict).$2,
   );
   late final animation = Listenable.merge([sweep, shock, ripple]);
   final _RadarResources _resources = _RadarResources();
@@ -647,9 +681,9 @@ class _RadarScopeState extends State<RadarScope> with TickerProviderStateMixin {
   @override
   void didUpdateWidget(RadarScope oldWidget) {
     super.didUpdateWidget(oldWidget);
+    _animate();
     final reading = widget.reading;
     if (identical(reading, oldWidget.reading)) return;
-    _animate();
     // Nous déclenchons l’onde uniquement à réception d’une nouvelle mesure de choc.
     if (widget.serialMode &&
         _realShock(reading) &&
@@ -660,7 +694,7 @@ class _RadarScopeState extends State<RadarScope> with TickerProviderStateMixin {
 
   void _animate() {
     final still = MediaQuery.disableAnimationsOf(context);
-    final layers = ScopeLayers.of(widget.reading);
+    final layers = ScopeLayers.of(widget.reading, widget.decision);
     // Distance inconnue : le faisceau s’arrête, rien n’est mesuré.
     if (still || !layers.sweep) {
       sweep.stop();
@@ -671,7 +705,7 @@ class _RadarScopeState extends State<RadarScope> with TickerProviderStateMixin {
       ripple.stop();
     } else {
       // Nous accélérons les ondes avec la gravité sans réinitialiser leur phase.
-      final period = rippleTone(widget.reading).$3;
+      final period = rippleTone(widget.decision.verdict).$2;
       if (ripple.duration != period || !ripple.isAnimating) {
         ripple.duration = period;
         ripple.repeat();
@@ -694,16 +728,16 @@ class _RadarScopeState extends State<RadarScope> with TickerProviderStateMixin {
   @override
   Widget build(BuildContext context) {
     final reading = widget.reading;
-    final distance = reading?.distance;
+    final distance = widget.decision.distanceCm;
     final label = [
       if (reading == null)
-        'Radar en attente de télémétrie'
+        'Radar : aucune mesure'
       else if (reading.radarLost)
         'Radar sans signal'
       else if (distance == null)
         'Distance radar indisponible'
       else
-        'Distance radar : $distance centimètres, aucune direction mesurée',
+        'Distance radar : environ ${halfMetres(distance)}, aucune direction mesurée',
       if (widget.serialMode && reading != null)
         'Choc piézo : ${reading.piezoShock ?? 'indisponible'}',
     ].join('. ');
@@ -722,6 +756,7 @@ class _RadarScopeState extends State<RadarScope> with TickerProviderStateMixin {
                   painter: _RadarPainter(
                     resources: _resources,
                     reading: reading,
+                    decision: widget.decision,
                     serialMode: widget.serialMode,
                     sweep: sweep,
                     shock: shock,
@@ -887,18 +922,19 @@ class _RadarPainter extends CustomPainter {
   _RadarPainter({
     required this.resources,
     required Reading? reading,
+    required Decision decision,
     required bool serialMode,
     required this.sweep,
     required this.shock,
     required this.ripple,
     required this.animated,
     required Listenable animation,
-  }) : distance = reading?.distance,
+  }) : distance = decision.distanceCm,
        lost = reading?.radarLost == true,
        waiting = reading == null,
-       layers = ScopeLayers.of(reading),
-       tone = rippleTone(reading).$2,
-       weight = rippleTone(reading).$4,
+       layers = ScopeLayers.of(reading, decision),
+       tone = rippleTone(decision.verdict).$1,
+       weight = rippleTone(decision.verdict).$3,
        hasShock = serialMode && _realShock(reading),
        super(repaint: animated ? animation : null);
 
@@ -970,7 +1006,10 @@ class _RadarPainter extends CustomPainter {
         origin,
         radius * (.12 + shock.value * .85),
         stroke
-          ..color = tone.withValues(alpha: (1 - shock.value) * .8)
+          // Un choc n’est jamais vert : ambre tant qu’il n’est pas confirmé.
+          ..color = (tone == alertRed ? alertRed : amber).withValues(
+            alpha: (1 - shock.value) * .8,
+          )
           ..strokeWidth = 2.5,
       );
     }
@@ -984,7 +1023,7 @@ class _RadarPainter extends CustomPainter {
       final ring = Rect.fromCircle(center: origin, radius: reach);
       final phase = animated ? ripple.value * .96 + .04 : 1.0;
       final impact = math.max(0.0, 1 - (phase * radius - reach).abs() / 28);
-      // Écho brut en zone calme : arc atténué, sans halo d’impact.
+      // Écho non confirmé : arc atténué, sans halo d’impact.
       final dim = layers.rawEcho;
       final arcTone = dim ? muted : tone;
       if (!dim) {
@@ -1020,7 +1059,7 @@ class _RadarPainter extends CustomPainter {
     canvas.drawCircle(origin, 3, fill..color = cyan);
     if (!layers.arc) {
       final text = waiting
-          ? 'EN ATTENTE'
+          ? 'AUCUNE MESURE'
           : lost
           ? 'RADAR SANS SIGNAL'
           : distance != null && distance > ScopeLayers.rangeCm
@@ -1041,7 +1080,7 @@ class _RadarPainter extends CustomPainter {
 
   late final String? distanceLabel = distance == null
       ? null
-      : '${decimal(distance! / 100, 2)} m';
+      : '~${halfMetres(distance!)}';
 
   @override
   bool shouldRepaint(_RadarPainter oldDelegate) =>

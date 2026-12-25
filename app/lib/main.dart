@@ -1,6 +1,10 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
+import 'decision_panel.dart';
+import 'display_state.dart';
 import 'feed.dart';
 import 'operator_panel.dart';
 import 'platform/probe_link.dart';
@@ -59,17 +63,29 @@ class _ConsoleState extends State<Console> {
   /// Lecture affichable comme actuelle (masquée quand la liaison est muette).
   Reading? get _current => _stale ? null : feed.reading;
 
-  /// L’annonce affichée reste d’actualité : la situation est encore en alerte.
-  bool get _voiceActive {
-    final current = _current;
-    return feed.voice != null && current != null && current.state != 'idle';
-  }
+  /// L’annonce affichée reste d’actualité : son alerte est encore à l’écran.
+  bool get _voiceActive =>
+      feed.voice != null && link.decision.verdict == Verdict.alert;
 
   String get _sourceLabel => feed.probeSelected
       ? 'SONDE · USB-OTG'
-      : feed.stationActive
-      ? (feed.serialMode ? 'STATION · SÉRIE' : 'STATION · REJEU')
-      : 'DÉMO · REJEU LOCAL';
+      : feed.stationSelected
+      ? (feed.serialMode
+            ? 'STATION · SÉRIE'
+            : feed.replaying
+            ? 'STATION · REJEU'
+            : 'STATION')
+      : feed.demoActive
+      ? 'DÉMO · REJEU LOCAL'
+      : 'AUCUNE SOURCE';
+
+  /// Liaison coupée : mot affiché à la place de « LIVE ».
+  bool get _cut => switch (feed.sourceState) {
+    SourceState.stationLost ||
+    SourceState.gatewayLost ||
+    SourceState.probeClosed => true,
+    _ => false,
+  };
 
   @override
   void dispose() {
@@ -88,32 +104,39 @@ class _ConsoleState extends State<Console> {
         builder: (context, _) => LayoutBuilder(
           builder: (context, constraints) {
             final wide = constraints.maxWidth >= 900;
+            final margin = wide ? 28.0 : 12.0;
             return SingleChildScrollView(
-              padding: EdgeInsets.all(wide ? 28 : 12),
+              padding: EdgeInsets.all(margin),
               child: Center(
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 1180),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      _header(),
+                      _header(
+                        math.min(1180, constraints.maxWidth - 2 * margin),
+                      ),
                       const SizedBox(height: 16),
-                      _radar(),
-                      const SizedBox(height: 16),
+                      // La décision d’abord, le scope ensuite.
                       if (wide)
                         // Nous alignons la hauteur des deux cartes (grille bento).
                         IntrinsicHeight(
                           child: Row(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              Expanded(child: _decision()),
+                              Expanded(
+                                child: DecisionPanel(feed: feed, link: link),
+                              ),
                               const SizedBox(width: 16),
                               Expanded(child: _voiceBanner()),
                             ],
                           ),
                         )
-                      else ...[
-                        _decision(),
+                      else
+                        DecisionPanel(feed: feed, link: link),
+                      const SizedBox(height: 16),
+                      _radar(wide),
+                      if (!wide) ...[
                         const SizedBox(height: 16),
                         _voiceBanner(),
                       ],
@@ -125,12 +148,13 @@ class _ConsoleState extends State<Console> {
                       ],
                       // Messagerie tactique LoRa bidirectionnelle : côté Sonde
                       // (USB-OTG) saisie et consignes du QG, côté QG (Station en
-                      // Série) fil des deux sens et envoi. Absente en Démo.
+                      // Série) fil des deux sens et envoi, gardé pendant une
+                      // coupure. Absente en Démo.
                       if (feed.probeSelected) ...[
                         const SizedBox(height: 16),
                         OperatorComposer(feed: feed),
                       ],
-                      if (feed.stationActive &&
+                      if (feed.stationSelected &&
                           (feed.serialMode ||
                               feed.operatorMessages.isNotEmpty)) ...[
                         const SizedBox(height: 16),
@@ -161,54 +185,106 @@ class _ConsoleState extends State<Console> {
     ),
   );
 
-  Widget _header() => Wrap(
-    alignment: WrapAlignment.spaceBetween,
-    crossAxisAlignment: WrapCrossAlignment.center,
-    spacing: 16,
-    runSpacing: 12,
-    children: [
-      Row(
-        mainAxisSize: MainAxisSize.min,
+  /// Rangées fixes, une ligne par badge : un texte plus long (IMU, SILENCE,
+  /// pertes) ne déplace jamais la décision placée dessous.
+  Widget _header(double width) {
+    final live = LiveBadge(
+      label: _sourceLabel,
+      reading: feed.reading,
+      link: link,
+      fault: _cut ? 'COUPÉE' : null,
+    );
+    final rf = _rfBadge(_current?.bleCount);
+    final imu = ImuIndicator(reading: feed.reading, stale: _stale || _cut);
+    // Texte agrandi : un élément par rangée plutôt que des libellés tronqués.
+    final enlarged = MediaQuery.textScalerOf(context).scale(10) > 11;
+    final single = width >= 1130 && !enlarged;
+    final badges = Row(
+      mainAxisAlignment: single
+          ? MainAxisAlignment.end
+          : MainAxisAlignment.start,
+      children: [
+        Flexible(flex: 3, child: live),
+        const SizedBox(width: 8),
+        Flexible(flex: 2, child: rf),
+        const SizedBox(width: 8),
+        Flexible(flex: 2, child: imu),
+      ],
+    );
+    if (single) {
+      return Row(
         children: [
-          Semantics(
-            label: 'Logo BlindStorm · Lanterne et radar',
-            image: true,
-            child: const CustomPaint(
-              size: Size(44, 44),
-              painter: LogoPainter(),
-            ),
-          ),
+          _brand(),
+          const SizedBox(width: 16),
+          Expanded(child: badges),
           const SizedBox(width: 12),
-          const Flexible(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+          _soundToggle(),
+        ],
+      );
+    }
+    final brand = FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: Alignment.centerLeft,
+      child: _brand(),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (enlarged) ...[
+          brand,
+          const SizedBox(height: 8),
+          _soundToggle(),
+        ] else
+          Row(
+            children: [
+              Expanded(child: brand),
+              const SizedBox(width: 8),
+              _soundToggle(),
+            ],
+          ),
+        const SizedBox(height: 10),
+        if (width >= 700 && !enlarged)
+          badges
+        else ...[
+          live,
+          const SizedBox(height: 8),
+          if (enlarged) ...[
+            rf,
+            const SizedBox(height: 8),
+            imu,
+          ] else
+            Row(
               children: [
-                Text(
-                  'BlindStorm',
-                  style: TextStyle(fontSize: 23, fontWeight: FontWeight.w700),
-                ),
-                Text(
-                  'POSTE DE COMMANDEMENT',
-                  style: TextStyle(
-                    fontSize: 10,
-                    color: muted,
-                    letterSpacing: 1.3,
-                  ),
-                ),
+                rf,
+                const SizedBox(width: 8),
+                Flexible(child: imu),
               ],
             ),
-          ),
         ],
+      ],
+    );
+  }
+
+  Widget _brand() => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Semantics(
+        label: 'Logo BlindStorm · Lanterne et radar',
+        image: true,
+        child: const CustomPaint(size: Size(44, 44), painter: LogoPainter()),
       ),
-      Wrap(
-        crossAxisAlignment: WrapCrossAlignment.center,
-        spacing: 12,
-        runSpacing: 8,
+      const SizedBox(width: 12),
+      const Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          LiveBadge(label: _sourceLabel, reading: feed.reading, link: link),
-          _rfBadge(_current?.bleCount),
-          ImuIndicator(reading: feed.reading, stale: _stale),
-          _soundToggle(),
+          Text(
+            'BlindStorm',
+            style: TextStyle(fontSize: 23, fontWeight: FontWeight.w700),
+          ),
+          Text(
+            'POSTE DE COMMANDEMENT',
+            style: TextStyle(fontSize: 10, color: muted, letterSpacing: 1.3),
+          ),
         ],
       ),
     ],
@@ -230,9 +306,10 @@ class _ConsoleState extends State<Console> {
           ? feed.disableSound
           : () => feed.enableSound(replay: _voiceActive),
       // Nous rendons l’appel à l’action évident tant que le son est coupé.
-      style: on
-          ? null
-          : OutlinedButton.styleFrom(side: const BorderSide(color: cyan)),
+      style: OutlinedButton.styleFrom(
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        side: BorderSide(color: on ? border : cyan),
+      ),
       icon: Icon(
         on ? Icons.volume_up_outlined : Icons.volume_off_outlined,
         size: 18,
@@ -241,13 +318,21 @@ class _ConsoleState extends State<Console> {
     );
   }
 
-  Widget _radar() {
+  Widget _radar(bool wide) {
     final reading = _current;
-    final stale = _stale;
     final lost = reading?.radarLost == true;
-    final distance = reading?.distance;
-    final status = stale
-        ? 'LIAISON SONDE MUETTE'
+    var decision = link.decision;
+    if (decision.verdict == Verdict.clear && feed.mutedSensors.isNotEmpty) {
+      // Un capteur est coupé : ni ondes vertes ni « Rien détecté ».
+      decision = Decision(Verdict.waiting, distanceCm: decision.distanceCm);
+    }
+    final distance = reading == null || lost ? null : decision.distanceCm;
+    final detected =
+        decision.verdict == Verdict.alert || decision.verdict == Verdict.hint;
+    final status = _cut
+        ? 'LIAISON COUPÉE'
+        : _stale
+        ? 'SONDE MUETTE'
         : lost
         ? 'RADAR SANS SIGNAL'
         : reading == null
@@ -257,6 +342,32 @@ class _ConsoleState extends State<Console> {
         : feed.serialMode
         ? 'MESURE SÉRIE'
         : 'CAPTURE REJOUÉE · 16 PORTES';
+    // Une ligne par information : la longueur d’une valeur ne déplace rien.
+    final measures = [
+      Text(
+        reading == null
+            ? 'Aucune mesure en cours'
+            : distance == null
+            ? (lost ? 'Distance indisponible' : 'Aucune distance mesurée')
+            : '${detected ? 'Distance' : 'Écho non confirmé'} · ${distance > ScopeLayers.rangeCm ? 'au-delà de 6 m' : 'environ ${halfMetres(distance)}'}',
+        style: TextStyle(
+          color: lost
+              ? amber
+              : distance != null && detected
+              ? ink
+              : muted,
+        ),
+      ),
+      if (feed.serialMode)
+        Text(
+          'Piézo · ${reading?.piezoShock ?? '—'}',
+          style: const TextStyle(color: muted),
+        ),
+      const Text(
+        'Arc d’équidistance · aucune direction mesurée',
+        style: TextStyle(color: muted, fontSize: 12),
+      ),
+    ];
     return Surface(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -267,59 +378,58 @@ class _ConsoleState extends State<Console> {
             runSpacing: 8,
             children: [
               const SectionTitle('Scope radar'),
-              StatusBadge(status, color: lost || stale ? amber : cyan),
+              StatusBadge(
+                status,
+                color: _cut || _stale || lost
+                    ? amber
+                    : reading == null
+                    ? muted
+                    : cyan,
+              ),
             ],
           ),
-          RadarScope(reading: reading, serialMode: feed.serialMode),
-          Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            spacing: 16,
-            runSpacing: 8,
-            children: [
-              Wrap(
-                spacing: 20,
-                runSpacing: 4,
-                children: [
-                  Text(
-                    stale
-                        ? 'Distance périmée · aucune trame depuis ${link.age!.inSeconds} s'
-                        : lost
-                        ? 'Distance indisponible'
-                        : distance == null || distance == 0
-                        ? 'Aucune cible radar · distance non mesurée'
-                        : '${reading?.state == 'idle' ? 'Écho brut · non confirmé' : 'Distance reçue'} · ${decimal(distance / 100, 2)} m${distance > ScopeLayers.rangeCm ? ' · hors échelle' : ''}',
-                    style: TextStyle(
-                      color: lost || stale
-                          ? amber
-                          : distance != null && reading?.state == 'idle'
-                          ? muted
-                          : ink,
+          RadarScope(
+            reading: reading,
+            decision: decision,
+            serialMode: feed.serialMode,
+          ),
+          if (wide)
+            Row(
+              children: [
+                for (final (index, measure) in measures.indexed)
+                  Expanded(
+                    child: Align(
+                      alignment: index == 0
+                          ? Alignment.centerLeft
+                          : index == measures.length - 1
+                          ? Alignment.centerRight
+                          : Alignment.center,
+                      child: measure,
                     ),
                   ),
-                  if (reading?.piezoShock case final piezo?)
-                    Text(
-                      'Piézo · $piezo',
-                      style: TextStyle(
-                        color: rippleTone(reading).$2,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                ],
+              ],
+            )
+          else
+            for (final measure in measures)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: measure,
               ),
-              const Text(
-                'Arc d’équidistance · aucune direction mesurée',
-                style: TextStyle(color: muted, fontSize: 12),
-              ),
-            ],
-          ),
           // Les Trames d’alerte ne transportent pas les portes : profil en
           // Démo et en rejeu Station uniquement.
-          if (!feed.serialMode) ...[
+          if (feed.replaying) ...[
             const SizedBox(height: 14),
             GateProfile(gates: reading?.gates),
           ],
           const SizedBox(height: 10),
-          _rippleLegend(reading),
+          _rippleLegend(
+            reading == null || lost ? Verdict.waiting : decision.verdict,
+          ),
+          // Analyse temporelle de la Station (Série), masquée si périmée.
+          if (_stale ? null : feed.assessment case final assessment?) ...[
+            const SizedBox(height: 16),
+            AssessmentSummary(assessment: assessment),
+          ],
           if (_notice() case final notice?) ...[
             const SizedBox(height: 12),
             notice,
@@ -329,14 +439,12 @@ class _ConsoleState extends State<Console> {
     );
   }
 
-  /// Légende des ondes : la gravité courante est soulignée, sans dépendre
-  /// uniquement de la couleur.
-  Widget _rippleLegend(Reading? reading) {
-    final current = reading == null || reading.radarLost
-        ? null
-        : rippleTone(reading).$2;
-    Widget item(String text, Color color) {
-      final active = color == current;
+  /// Légende des ondes : l’état affiché est coché, sans dépendre uniquement de
+  /// la couleur. La graisse ne change pas, donc la largeur non plus.
+  Widget _rippleLegend(Verdict current) {
+    Widget item(Verdict verdict) {
+      final (text, color, _) = verdictStyle(verdict);
+      final active = verdict == current;
       return Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -349,11 +457,7 @@ class _ConsoleState extends State<Console> {
           Flexible(
             child: Text(
               text,
-              style: TextStyle(
-                color: active ? color : muted,
-                fontSize: 12,
-                fontWeight: active ? FontWeight.w700 : FontWeight.w400,
-              ),
+              style: TextStyle(color: active ? color : muted, fontSize: 12),
             ),
           ),
         ],
@@ -366,18 +470,23 @@ class _ConsoleState extends State<Console> {
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         const Text('Ondes', style: TextStyle(color: muted, fontSize: 12)),
-        item('Veille · vibration faible', emerald),
-        item('Suspect · présence ou vibration forte', amber),
-        item('Alerte confirmée', alertRed),
+        item(Verdict.clear),
+        item(Verdict.hint),
+        item(Verdict.alert),
       ],
     );
   }
 
-  /// Nous regroupons repli Démo et message technique dans un seul avis ambre.
+  /// Avis technique ambre, sauf ce que la carte « Décision » dit déjà : Station
+  /// ou Passerelle coupée, port de la Sonde fermé ou en cours d’ouverture.
   Widget? _notice() {
-    final fallback = feed.stationSelected && !feed.stationActive;
     final message = feed.message;
-    if (!fallback && message == null) return null;
+    if (message == null ||
+        message == BlindStormFeed.stationLostMessage ||
+        message == BlindStormFeed.gatewayLostMessage ||
+        (feed.probeSelected && !feed.probeOpen)) {
+      return null;
+    }
     return Semantics(
       liveRegion: true,
       child: Row(
@@ -389,96 +498,7 @@ class _ConsoleState extends State<Console> {
           ),
           const SizedBox(width: 10),
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  fallback
-                      ? 'Station indisponible · données de démonstration affichées'
-                      : message!,
-                  style: const TextStyle(color: amber),
-                ),
-                if (fallback && message != null) ...[
-                  const SizedBox(height: 2),
-                  Text(
-                    message,
-                    style: const TextStyle(color: muted, fontSize: 12),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _decision() {
-    final stale = _stale;
-    final reading = _current;
-    final previous = feed.reading;
-    final (state, color, icon) = stale
-        ? ('Liaison Sonde perdue', amber, Icons.link_off)
-        : detection(reading);
-    return Surface(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const SectionTitle('Décision et confiance'),
-          const SizedBox(height: 20),
-          Semantics(
-            liveRegion: true,
-            child: Row(
-              children: [
-                Icon(icon, color: color),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    state,
-                    style: TextStyle(
-                      color: color,
-                      fontSize: 25,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            stale
-                ? 'Aucune trame depuis ${link.age!.inSeconds} s${previous == null ? '' : ' · dernier état reçu : ${detection(previous).$1.toLowerCase()}'}. Vérifier ${feed.probeSelected ? 'le câble USB-OTG' : 'la Passerelle, l’antenne'} et l’alimentation de la Sonde.'
-                : reading == null
-                ? 'En attente des mesures de la Sonde.'
-                : reading.radarLost && reading.state == 'idle'
-                ? 'Présence indéterminée : signal radar indisponible.'
-                : reading.label,
-            style: const TextStyle(color: muted),
-          ),
-          const SizedBox(height: 20),
-          Metric(
-            'Confiance du classifieur',
-            reading == null ? '—' : '${reading.confidence} %',
-          ),
-          const SizedBox(height: 10),
-          ExcludeSemantics(
-            child: LinearProgressIndicator(
-              value: (reading?.confidence ?? 0).clamp(0, 100) / 100,
-              color: color,
-              backgroundColor: border,
-              minHeight: 3,
-            ),
-          ),
-          // Analyse temporelle de la Station (Série), masquée si périmée.
-          if (stale ? null : feed.assessment case final assessment?) ...[
-            const SizedBox(height: 16),
-            AssessmentSummary(assessment: assessment),
-          ],
-          const SizedBox(height: 14),
-          const Text(
-            'Score du modèle, pas une probabilité calibrée de présence ni une certitude. Une confirmation reste à vérifier sur le terrain.',
-            style: TextStyle(color: muted, fontSize: 12, height: 1.6),
+            child: Text(message, style: const TextStyle(color: amber)),
           ),
         ],
       ),
@@ -490,7 +510,7 @@ class _ConsoleState extends State<Console> {
     final confirmed = feed.alerts.any(
       (entry) => entry.id == voice?.id && entry.reading.state == 'confirmed',
     );
-    // Nous ne colorons l’annonce que si la situation reste en alerte.
+    // Nous ne colorons l’annonce que tant que son alerte est à l’écran.
     final active = _voiceActive;
     final color = !active
         ? muted
@@ -524,42 +544,45 @@ class _ConsoleState extends State<Console> {
               ),
             ),
           ),
-          if (voice != null) ...[
-            const SizedBox(height: 12),
-            Text(
-              active
-                  ? 'Dernière annonce reçue · indépendante de l’état courant'
-                  : 'Annonce précédente · la situation actuelle n’est plus en alerte',
-              style: const TextStyle(color: muted, fontSize: 12),
-            ),
-            const SizedBox(height: 12),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton.icon(
-                // Réécouter son coupé est un geste explicite : il réactive le
-                // son puis relit l’annonce, même en repli Démo.
-                onPressed: !voice.hasAudio
-                    ? null
-                    : sound
-                    ? feed.playVoice
-                    : () async {
-                        await feed.enableSound(replay: false);
-                        await feed.playVoice();
-                      },
-                icon: const Icon(Icons.play_circle_outline, size: 18),
-                label: Text(
-                  sound
-                      ? 'Réécouter l’annonce'
-                      : 'Réactiver le son et réécouter',
-                ),
+          // Lignes et bouton toujours présents : la carte ne s’agrandit pas à la
+          // première annonce.
+          const SizedBox(height: 12),
+          Text(
+            voice == null
+                ? 'Aucune annonce reçue'
+                : active
+                ? 'Dernière annonce, indépendante de l’état actuel'
+                : _cut || _stale
+                ? 'Annonce précédente · état actuel inconnu'
+                : 'Annonce précédente · plus d’alerte en cours',
+            style: const TextStyle(color: muted, fontSize: 12),
+          ),
+          const SizedBox(height: 12),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              // Réécouter son coupé est un geste explicite : il réactive le
+              // son puis relit l’annonce.
+              onPressed: voice == null || !voice.hasAudio
+                  ? null
+                  : sound
+                  ? feed.playVoice
+                  : () async {
+                      await feed.enableSound(replay: false);
+                      await feed.playVoice();
+                    },
+              icon: const Icon(Icons.play_circle_outline, size: 18),
+              label: Text(
+                sound ? 'Réécouter l’annonce' : 'Réactiver le son et réécouter',
               ),
             ),
-          ],
-          if (!sound)
-            const Text(
-              'Son coupé · aucune lecture automatique',
-              style: TextStyle(color: muted, fontSize: 12),
-            ),
+          ),
+          Text(
+            sound
+                ? 'Son actif · lecture automatique des alertes'
+                : 'Son coupé · aucune lecture automatique',
+            style: const TextStyle(color: muted, fontSize: 12),
+          ),
           if (feed.soundMessage case final message?) ...[
             const SizedBox(height: 4),
             Text(message, style: const TextStyle(color: amber)),
@@ -605,8 +628,8 @@ class _ConsoleState extends State<Console> {
         children: [
           ChoiceChip(
             label: const Text('Démo autonome'),
-            selected: !feed.stationSelected && !feed.probeSelected,
-            onSelected: (_) => feed.useDemo(),
+            selected: feed.demoActive,
+            onSelected: (on) => on ? feed.useDemo() : feed.stopDemo(),
           ),
           if (feed.stationSupported)
             ChoiceChip(
@@ -650,7 +673,11 @@ class _ConsoleState extends State<Console> {
             isDense: true,
             value: feed.scenario,
             disabledHint: Text(
-              feed.probeSelected ? 'Sonde · USB-OTG' : 'Passerelle · Série',
+              feed.probeSelected
+                  ? 'Sonde · USB-OTG'
+                  : feed.serialMode
+                  ? 'Passerelle · Série'
+                  : 'Aucun rejeu en cours',
             ),
             items: [
               for (final scenario in Scenario.values)
@@ -679,14 +706,19 @@ class _ConsoleState extends State<Console> {
           ? 'USB-OTG · aucune Sonde branchée'
           : 'USB-OTG · port fermé';
     }
-    if (!feed.stationSupported) return 'Démo autonome · rejeu local';
-    return feed.connecting
-        ? 'WebSocket · connexion en cours…'
-        : feed.stationActive
-        ? 'WebSocket · Station connectée'
-        : feed.reconnecting
-        ? 'WebSocket · reconnexion automatique · rejeu local actif'
-        : 'WebSocket · déconnecté · Démo autonome';
+    if (feed.demoActive) return 'Démo autonome · rejeu local';
+    if (!feed.stationSupported) {
+      return feed.probeDevices.isEmpty
+          ? 'USB-OTG · aucune Sonde branchée'
+          : 'USB-OTG · Sonde à choisir';
+    }
+    return switch (feed.sourceState) {
+      SourceState.connecting => 'WebSocket · connexion en cours…',
+      SourceState.stationLost =>
+        'WebSocket · Station injoignable · reconnexion automatique',
+      SourceState.none => 'WebSocket · déconnecté',
+      _ => 'WebSocket · Station connectée',
+    };
   }
 
   /// Recherche, ouverture et fermeture du port de la Sonde (APK Android).
@@ -769,8 +801,9 @@ class _ConsoleState extends State<Console> {
     );
   }
 
+  /// Valeurs brutes de la dernière Trame, vides dès que la liaison est muette.
   Widget _sensors() {
-    final reading = feed.reading;
+    final reading = _current;
     final flags = reading?.flags;
     final imu = reading?.imuStable;
     return Column(
@@ -782,6 +815,10 @@ class _ConsoleState extends State<Console> {
           spacing: 28,
           runSpacing: 20,
           children: [
+            Metric(
+              'Radar · dist_cm',
+              reading?.distance == null ? '—' : '${reading!.distance} cm',
+            ),
             Metric(
               'Piézo · piezo_shock',
               reading?.piezoShock?.toString() ?? '—',
@@ -834,8 +871,8 @@ class _ConsoleState extends State<Console> {
           alignment: WrapAlignment.spaceBetween,
           children: [
             Text(
-              '${detection(entry.reading).$1} · ${entry.reading.confidence} %',
-              style: TextStyle(color: detection(entry.reading).$2),
+              _alertStyle(entry).$1,
+              style: TextStyle(color: _alertStyle(entry).$2),
             ),
             Text(
               formatTimestamp(entry.time),
@@ -850,10 +887,8 @@ class _ConsoleState extends State<Console> {
       ],
     ],
   );
-}
 
-String formatTimestamp(DateTime time) {
-  final local = time.toLocal();
-  String two(int value) => value.toString().padLeft(2, '0');
-  return '${two(local.day)}/${two(local.month)}/${local.year} · ${two(local.hour)}:${two(local.minute)}:${two(local.second)}';
+  (String, Color, IconData) _alertStyle(AlertEntry entry) => verdictStyle(
+    entry.reading.state == 'confirmed' ? Verdict.alert : Verdict.hint,
+  );
 }

@@ -63,22 +63,6 @@ class OperatorFeed extends BlindStormFeed {
   }
 }
 
-Map<String, dynamic> operatorData(
-  String text, {
-  int seq = 42,
-  int node = 7,
-  int timestampMs = 1765030000000,
-  int? rssi = -97,
-  double? snr = -5.5,
-}) => {
-  'node_id': node,
-  'msg_seq': seq,
-  'text': text,
-  'timestamp_ms': timestampMs,
-  'rssi': rssi,
-  'snr': snr,
-};
-
 /// Envoi QG → Sonde diffusé par la Station (`direction: "qg_to_probe"`).
 Map<String, dynamic> qgData(String text, {int timestampMs = 1765030005000}) => {
   'direction': 'qg_to_probe',
@@ -293,18 +277,23 @@ void main() {
       expect(feed.operatorMessages, hasLength(20));
       expect(feed.operatorMessages.first.text, 'M24');
 
-      // Station perdue : repli Démo sans messages ; la reconnexion les rejoue.
+      // Station perdue : le fil reste lisible. La reconnexion rejoue les 20
+      // derniers messages : aucun doublon, et le nouveau arrive en tête.
       await feed.socket.sink.close();
       await tester.pump();
       expect(feed.stationActive, isFalse);
-      expect(feed.operatorMessages, isEmpty);
+      expect(feed.operatorMessages, hasLength(20));
       await tester.pump(const Duration(seconds: 3));
-      feed.socket
-        ..emit('status', {'scenario': null, 'serial_connected': true})
-        ..emit('operator_message', operatorData('Victime localisée'));
+      feed.socket.emit('status', {'scenario': null, 'serial_connected': true});
+      for (var seq = 6; seq < 26; seq++) {
+        feed.socket.emit('operator_message', operatorData('M$seq', seq: seq));
+      }
       await tester.pump();
-      expect(feed.operatorMessages.map((m) => m.text), ['Victime localisée']);
+      expect(feed.operatorMessages.map((m) => m.text), [
+        for (var seq = 25; seq >= 6; seq--) 'M$seq',
+      ]);
       feed.useDemo();
+      expect(feed.operatorMessages, isEmpty, reason: 'source quittée');
     });
 
     for (final size in const [Size(375, 812), Size(1440, 900)]) {
@@ -479,7 +468,13 @@ void main() {
             'Évacuez la zone',
           ]);
           expect(find.text('QG'), findsNWidgets(3));
-          expect(find.textContaining('14:03:'), findsNWidgets(3));
+          expect(
+            find.descendant(
+              of: find.byType(OperatorComposer),
+              matching: find.textContaining('14:03:'),
+            ),
+            findsNWidgets(3),
+          );
           expectNoLayoutError(tester);
           await tester.pumpWidget(const SizedBox());
         },
@@ -638,16 +633,29 @@ void main() {
           expect(feed.operatorMessages[1].msgSeq, isNull);
           expectNoLayoutError(tester);
 
-          // Station perdue puis reprise : la Station rejoue les deux sens.
+          // Station perdue : le fil et le bloc d’envoi restent, désactivé.
           await feed.socket.sink.close();
           await tester.pump();
-          expect(feed.operatorMessages, isEmpty);
+          expect(feed.operatorMessages, hasLength(3));
+          expect(
+            find.text('Station injoignable · envoi impossible.'),
+            findsOneWidget,
+          );
+          final quick = tester.widget<OutlinedButton>(
+            find.widgetWithText(OutlinedButton, 'Évacuez la zone'),
+          );
+          expect(quick.onPressed, isNull);
+          expectNoLayoutError(tester);
+
+          // Reprise : la Station rejoue les deux sens, sans doublon.
           await tester.pump(const Duration(seconds: 3));
           feed.socket
             ..emit('status', {'scenario': null, 'serial_connected': true})
+            ..emit('operator_message', operatorData('Victime localisée'))
             ..emit('operator_message', qgData('Reçu, renforts en route'));
           await tester.pump();
-          expect(feed.operatorMessages.single.fromQg, isTrue);
+          expect(feed.operatorMessages, hasLength(3));
+          expect(feed.operatorMessages[1].fromQg, isTrue);
           expect(
             feed.operatorStatus,
             isNull,

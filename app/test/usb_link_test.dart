@@ -223,10 +223,7 @@ void main() {
         findsNWidgets(2),
       ); // décision + légende
       expect(find.text('MESURE SONDE · USB-OTG'), findsOneWidget);
-      expect(
-        find.text('Distance reçue · 11,27 m · hors échelle'),
-        findsOneWidget,
-      );
+      expect(find.text('Distance · au-delà de 6 m'), findsOneWidget);
       expect(find.textContaining('LIVE · 0 s'), findsOneWidget);
       expect(find.byType(GateProfile), findsNothing, reason: 'pas de portes');
 
@@ -248,7 +245,7 @@ void main() {
       await settleReal(tester);
       expect(channels.methods.where((m) => m == 'close'), hasLength(1));
       expect(find.text('USB-OTG · port fermé'), findsOneWidget);
-      expect(find.text('EN ATTENTE DE TÉLÉMÉTRIE'), findsOneWidget);
+      expect(find.text('LIAISON COUPÉE'), findsOneWidget);
 
       final reopen = tester.widget<OutlinedButton>(
         find.ancestor(
@@ -297,7 +294,7 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(find.text('EN ATTENTE DE TÉLÉMÉTRIE'), findsOneWidget);
+      expect(find.text('LIAISON COUPÉE'), findsOneWidget);
       expect(find.textContaining('LIVE'), findsNothing);
 
       channels.devices = [device];
@@ -383,7 +380,7 @@ void main() {
         find.text('Connexion USB impossible : Permission USB refusée'),
         findsOneWidget,
       );
-      expect(find.text('EN ATTENTE DE TÉLÉMÉTRIE'), findsOneWidget);
+      expect(find.text('LIAISON COUPÉE'), findsOneWidget);
       expect(find.textContaining('LIVE'), findsNothing);
       expect(feed.reading, isNull);
       await tester.pumpWidget(const SizedBox());

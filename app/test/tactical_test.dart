@@ -1,3 +1,4 @@
+import 'package:blindstorm/display_state.dart';
 import 'package:blindstorm/feed.dart';
 import 'package:blindstorm/main.dart';
 import 'package:blindstorm/tactical.dart';
@@ -85,25 +86,33 @@ Widget host(FixtureFeed feed, {double scale = 1, LinkMonitor? link}) =>
     );
 
 void main() {
-  test(
-    'Nous réservons le rouge aux confirmations et l’ambre aux pertes radar',
-    () {
-      expect(detection(sample()).$2, emerald);
-      expect(detection(sample(state: 'suspect')).$2, amber);
-      expect(detection(sample(flags: 4)).$2, amber);
-      expect(detection(sample(state: 'confirmed', flags: 4)).$2, alertRed);
-      expect(detection(null).$2, muted);
-    },
-  );
-
-  test('Nous graduons les ondes du vert au rouge selon la gravité', () {
-    expect(rippleTone(sample()).$2, emerald);
-    expect(rippleTone(sample(flags: 0x09)).$2, amber);
-    expect(rippleTone(sample(state: 'suspect')).$2, amber);
-    expect(rippleTone(sample(state: 'confirmed')).$2, alertRed);
+  test('Rouge réservé à l’alerte confirmée, vert à une Sonde qui conclut', () {
+    const colors = {
+      Verdict.alert: alertRed,
+      Verdict.hint: amber,
+      Verdict.radarLost: amber,
+      Verdict.moving: amber,
+      Verdict.clear: emerald,
+      Verdict.waiting: muted,
+    };
+    for (final verdict in Verdict.values) {
+      expect(verdictStyle(verdict).$2, colors[verdict], reason: '$verdict');
+    }
+    // Ondes du scope : même échelle, grises quand rien ne permet de conclure.
+    expect(rippleTone(Verdict.alert).$1, alertRed);
+    expect(rippleTone(Verdict.hint).$1, amber);
+    expect(rippleTone(Verdict.clear).$1, emerald);
+    for (final verdict in [
+      Verdict.radarLost,
+      Verdict.moving,
+      Verdict.waiting,
+    ]) {
+      expect(rippleTone(verdict).$1, muted, reason: '$verdict');
+    }
     expect(
-      rippleTone(sample(state: 'confirmed')).$3 < rippleTone(sample()).$3,
+      rippleTone(Verdict.alert).$2 < rippleTone(Verdict.clear).$2,
       isTrue,
+      reason: 'plus rapides en alerte',
     );
   });
 
@@ -130,12 +139,6 @@ void main() {
       expect(find.text('Source & connexion'), findsNothing);
     }
     await tester.pumpWidget(const SizedBox());
-  });
-
-  test('Seul le bit piézo déclenche l’ambre en présence du bruit de repos', () {
-    expect(rippleTone(sample(shock: 310)).$2, emerald);
-    expect(rippleTone(sample(shock: 1000)).$2, emerald);
-    expect(rippleTone(sample(shock: 310, flags: 0x09)).$2, amber);
   });
 
   testWidgets('Nous affichons LIVE et maintenons l’ambre IMU 2 s', (
@@ -167,14 +170,17 @@ void main() {
       (tester) async {
         await tester.binding.setSurfaceSize(size);
         addTearDown(() => tester.binding.setSurfaceSize(null));
-        final feed = FixtureFeed()..reading = sample();
+        final feed = FixtureFeed()
+          ..demoActive = true
+          ..reading = sample();
         addTearDown(feed.dispose);
         await tester.pumpWidget(host(feed));
         await tester.pump();
         expect(find.byType(RadarScope), findsOneWidget);
         expect(find.text('Source & connexion'), findsNothing);
         expect(find.text('DÉMO · REJEU LOCAL'), findsOneWidget);
-        expect(find.text('Décision et confiance'), findsOneWidget);
+        expect(find.text('Décision'), findsOneWidget);
+        expect(find.text('DONNÉES REJOUÉES'), findsOneWidget);
         await tester.tap(find.text('Activer le son'));
         await tester.pump();
         expect(feed.soundRequests, 1);
@@ -204,27 +210,37 @@ void main() {
       addTearDown(() => tester.binding.setSurfaceSize(null));
       final feed = FixtureFeed()
         ..stationActive = true
+        ..stationSerialConnected = true
         ..reading = sample();
       addTearDown(feed.dispose);
       await tester.pumpWidget(host(feed));
       expect(find.text('STATION · SÉRIE'), findsOneWidget);
       expect(find.text('RF · 2 appareils BLE'), findsOneWidget);
-      expect(find.text('Écho brut · non confirmé · 2,40 m'), findsOneWidget);
+      expect(find.text('Écho non confirmé · environ 2,5 m'), findsOneWidget);
       expect(find.text('En attente d’une alerte confirmée'), findsOneWidget);
-      expect(find.byIcon(Icons.play_circle_outline), findsNothing);
+      final replay = find.ancestor(
+        of: find.byIcon(Icons.play_circle_outline),
+        matching: find.byWidgetPredicate((widget) => widget is TextButton),
+      );
+      expect(
+        tester.widget<TextButton>(replay).onPressed,
+        isNull,
+        reason: 'réécoute visible, inactive sans annonce',
+      );
       feed.publish(sample(shock: 120));
       await tester.pump();
       feed.publish(sample(flags: 4));
       await tester.pump();
       expect(find.text('RADAR SANS SIGNAL'), findsOneWidget);
-      expect(find.text('Écho brut · non confirmé · 2,40 m'), findsNothing);
-      expect(find.text('Zone calme'), findsNothing);
+      expect(find.text('Distance indisponible'), findsOneWidget);
+      expect(
+        find.text('Rien détecté'),
+        findsOneWidget,
+        reason: 'légende seule',
+      );
       feed.publish(sample(distance: 800));
       await tester.pump();
-      expect(
-        find.text('Écho brut · non confirmé · 8,00 m · hors échelle'),
-        findsOneWidget,
-      );
+      expect(find.text('Écho non confirmé · au-delà de 6 m'), findsOneWidget);
       feed.publish(null);
       await tester.pump();
       expect(find.byType(RadarScope), findsOneWidget);
@@ -305,10 +321,14 @@ void main() {
     );
     now = now.add(const Duration(seconds: 7));
     await tester.pump(const Duration(seconds: 1));
-    expect(find.text('Liaison Sonde perdue'), findsOneWidget);
-    expect(find.text('LIAISON SONDE MUETTE'), findsOneWidget);
+    expect(find.text('Sonde muette'), findsOneWidget);
+    expect(find.text('depuis 7 s'), findsOneWidget);
+    expect(find.text('SONDE MUETTE'), findsOneWidget);
+    expect(find.text('Alerte confirmée'), findsOneWidget, reason: 'légende');
+    expect(find.textContaining('Dernière alerte'), findsOneWidget);
+    expect(find.text('20:00:00 · Présence immobile'), findsOneWidget);
     expect(find.text('RF · veille'), findsOneWidget);
-    expect(find.text('IMU · inconnue (liaison muette)'), findsOneWidget);
+    expect(find.text('IMU · inconnue'), findsOneWidget);
     expect(find.textContaining('SILENCE · 7 s'), findsOneWidget);
     expect(
       tester.widget<Text>(find.text('Prezans konfime.')).style!.color,
@@ -316,15 +336,22 @@ void main() {
     );
     feed.publish(sample(seq: 2));
     await tester.pump();
-    expect(find.text('Zone calme'), findsOneWidget);
-    expect(find.text('Liaison Sonde perdue'), findsNothing);
+    expect(find.text('Rien détecté'), findsNWidgets(2)); // décision + légende
+    expect(find.text('Sonde muette'), findsNothing);
     await tester.pumpWidget(const SizedBox());
     link.dispose();
   });
 
   test('Scope 1D : faisceau et arc uniquement avec une distance reçue', () {
+    ScopeLayers layers(Reading? r) {
+      final now = DateTime(2026, 12, 6, 9);
+      final smoother = DecisionSmoother();
+      if (r != null) smoother.add(r, now);
+      return ScopeLayers.of(r, smoother.at(now));
+    }
+
     (bool, bool, bool) of(Reading? r) {
-      final l = ScopeLayers.of(r);
+      final l = layers(r);
       return (l.ripples, l.sweep, l.arc);
     }
 
@@ -333,10 +360,11 @@ void main() {
     expect(of(sample(distance: 800)), (true, true, false));
     expect(of(sample(flags: 4)), (false, false, false));
     expect(of(sample(distance: 0)), (true, false, false), reason: 'artefact');
-    expect(ScopeLayers.of(sample()).rawEcho, isTrue, reason: 'zone calme');
-    expect(ScopeLayers.of(sample(state: 'confirmed')).rawEcho, isFalse);
+    expect(layers(sample()).rawEcho, isTrue, reason: 'écho non confirmé');
+    expect(layers(sample(state: 'confirmed')).rawEcho, isFalse);
     expect(of(null), (false, false, false));
     expect(decimal(2.4, 2), '2,40');
+    expect((halfMetres(50), halfMetres(100)), ('0,5 m', '1 m'));
   });
 
   testWidgets('Nous affichons l’analyse temporelle de la Station en Série', (
@@ -395,6 +423,8 @@ void main() {
   ) async {
     await tester.binding.setSurfaceSize(const Size(375, 812));
     addTearDown(() => tester.binding.setSurfaceSize(null));
+    var now = DateTime(2026, 12, 6, 9);
+    final link = LinkMonitor(clock: () => now);
     final confirmed = sample(state: 'confirmed');
     final feed = FixtureFeed()
       ..stationActive = true
@@ -405,7 +435,7 @@ void main() {
       'text': 'Prezans konfime.',
     }, asset: 'assets/audio/static.mp3');
     addTearDown(feed.dispose);
-    await tester.pumpWidget(host(feed));
+    await tester.pumpWidget(host(feed, link: link));
     expect(find.text('Son coupé · aucune lecture automatique'), findsOneWidget);
     expect(find.text('Réactiver le son et réécouter'), findsOneWidget);
     await tester.tap(find.text('Activer le son'));
@@ -415,22 +445,25 @@ void main() {
     await tester.tap(find.text('Couper le son'));
     await tester.pump();
     expect(feed.soundEnabled, isFalse);
+    Color? announcement() =>
+        tester.widget<Text>(find.text('Prezans konfime.')).style!.color;
+    now = now.add(const Duration(seconds: 4));
     feed.publish(sample(seq: 43));
     await tester.pump();
+    expect(announcement(), alertRed, reason: 'alerte encore à l’écran');
+    now = now.add(const Duration(seconds: 2));
+    feed.publish(sample(seq: 44));
+    await tester.pump();
+    expect(announcement(), ink.withValues(alpha: .7));
     expect(
-      tester.widget<Text>(find.text('Prezans konfime.')).style!.color,
-      ink.withValues(alpha: .7),
-    );
-    expect(
-      find.text(
-        'Annonce précédente · la situation actuelle n’est plus en alerte',
-      ),
+      find.text('Annonce précédente · plus d’alerte en cours'),
       findsOneWidget,
     );
     await tester.tap(find.text('Activer le son'));
     await tester.pump();
     expect(feed.lastReplay, isFalse);
     await tester.pumpWidget(const SizedBox());
+    link.dispose();
   });
 
   for (final scale in [1.0, 1.3]) {
@@ -450,7 +483,7 @@ void main() {
       addTearDown(feed.dispose);
       await tester.pumpWidget(host(feed, scale: scale));
       expect(find.text('SONDE · USB-OTG'), findsOneWidget);
-      expect(find.text('Décision et confiance'), findsOneWidget);
+      expect(find.text('Décision'), findsOneWidget);
       expect(find.text('RF · 2 appareils BLE'), findsOneWidget);
       await tester.ensureVisible(find.text('Télémétrie avancée'));
       await tester.tap(find.text('Télémétrie avancée'));

@@ -104,50 +104,6 @@ void main() {
     );
 
     testWidgets(
-      'Station coupée, son actif : le repli Démo ne lit aucune alerte fictive',
-      (tester) async {
-        final h = Harness();
-        await tester.runAsync(h.feed.start);
-        await h.connectSerial(tester);
-        await h.feed.enableSound(replay: false);
-
-        // Coupure Station : repli visuel sur le rejeu Démo (absent → statique).
-        unawaited(h.socket.incoming.close());
-        await tester.pump();
-        expect(h.feed.stationActive, isFalse);
-        expect(h.feed.stationSelected, isTrue);
-        for (var i = 0; i < 25; i++) {
-          await tester.pump(const Duration(seconds: 1));
-          // Reconnexions successives sans réponse de la Station.
-          for (final socket in h.sockets) {
-            if (!socket.closed) unawaited(socket.incoming.close());
-          }
-        }
-        expect(h.feed.voice, isNotNull, reason: 'annonce Démo affichée');
-        expect(h.feed.alerts, isNotEmpty);
-        expect(h.player.played, isEmpty, reason: 'aucun play() automatique');
-
-        // Activer le son pendant le repli ne relit pas l’alerte fictive.
-        h.feed.disableSound();
-        await h.feed.enableSound();
-        expect(h.player.played, isEmpty);
-
-        // Seule la réécoute manuelle peut la jouer.
-        await h.feed.playVoice();
-        expect(h.player.played, hasLength(1));
-
-        // Passage volontaire en Démo : lecture automatique rétablie.
-        h.feed.useDemo();
-        h.player.finish();
-        for (var i = 0; i < 25 && h.player.played.length < 2; i++) {
-          await tester.pump(const Duration(seconds: 1));
-        }
-        expect(h.player.played, hasLength(2));
-        h.feed.dispose();
-      },
-    );
-
-    testWidgets(
       'Une annonce reçue son coupé reste éligible à sa première lecture',
       (tester) async {
         final h = Harness();
@@ -263,6 +219,191 @@ void main() {
         h.feed.dispose();
       },
     );
+  });
+
+  group('Station coupée', () {
+    /// Refuse chaque reconnexion pendant [seconds] s et contrôle l’affichage.
+    Future<void> stayCut(
+      WidgetTester tester,
+      Harness h, {
+      required int seconds,
+      required void Function() check,
+    }) async {
+      for (var i = 0; i < seconds; i++) {
+        for (final socket in h.sockets) {
+          if (!socket.closed) unawaited(socket.incoming.close());
+        }
+        await tester.pump();
+        check();
+        h.advance(const Duration(seconds: 1));
+        await tester.pump(const Duration(seconds: 1));
+      }
+    }
+
+    testWidgets(
+      'Alertes, annonce, messages et bilans conservés, zéro donnée de Démo',
+      (tester) async {
+        final h = Harness();
+        // Captures de démonstration chargées : elles pourraient être rejouées.
+        await tester.runAsync(h.feed.start);
+        await h.connectSerial(tester);
+        await h.feed.enableSound(replay: false);
+        h.alert(1);
+        h.alert(2);
+        h.socket
+          ..emit(
+            'telemetry',
+            serialData(classification: 'static', state: 'confirmed'),
+          )
+          ..emit('assessment', assessmentData())
+          ..emit('operator_message', operatorData('Victime localisée'))
+          ..emit('rf_scan_result', rfScanData());
+        await tester.pump();
+        h.player.finish();
+        final alerts = List.of(h.feed.alerts);
+        final played = h.player.played.length;
+        expect(alerts.map((entry) => entry.id), [2, 1]);
+
+        await stayCut(
+          tester,
+          h,
+          seconds: 60,
+          check: () {
+            expect(h.feed.sourceState, SourceState.stationLost);
+            expect(h.feed.message, contains('Reconnexion automatique'));
+            expect(h.feed.demoActive, isFalse);
+            expect(h.feed.replaying, isFalse);
+            expect(h.feed.scenario, isNull);
+            expect(h.feed.reading, isNull, reason: 'aucune mesure figée');
+            expect(h.feed.assessment, isNull);
+            expect(
+              h.feed.alerts,
+              alerts,
+              reason: 'mêmes alertes, aucune autre',
+            );
+            expect(h.feed.voice?.text, 'Anons 2');
+            expect(h.feed.operatorMessages.single.text, 'Victime localisée');
+            expect(h.feed.rfScans, hasLength(1));
+            // Les commandes restent visibles, mais n’envoient plus rien.
+            expect(h.feed.serialMode, isTrue);
+            expect(h.feed.canSendToProbe, isFalse);
+            expect(h.feed.canTriggerRfScan, isFalse);
+            expect(h.feed.demoOffered, isFalse, reason: 'elle les effacerait');
+          },
+        );
+        expect(h.sockets.length, greaterThan(10), reason: 'essais répétés');
+        expect(h.player.played, hasLength(played), reason: 'aucune lecture');
+        h.feed.dispose();
+      },
+    );
+
+    testWidgets(
+      'Reconnexion : la reprise d’état complète le journal sans doublon',
+      (tester) async {
+        final h = Harness();
+        await h.connectSerial(tester);
+        void alert(int id, int timestampMs) => h.socket.emit('alert', {
+          ...serialData(classification: 'static', state: 'confirmed'),
+          'alert_id': id,
+        }, timestampMs: timestampMs);
+        alert(1, 1000);
+        alert(2, 2000);
+        await tester.pump();
+
+        await stayCut(tester, h, seconds: 3, check: () {});
+        h.socket.emit('status', {'scenario': null, 'serial_connected': true});
+        alert(1, 1000);
+        alert(2, 2000);
+        alert(3, 3000); // survenue pendant la coupure
+        await tester.pump();
+        expect(h.feed.sourceState, SourceState.ready);
+        expect(h.feed.message, isNull);
+        expect(h.feed.alerts.map((entry) => entry.id), [3, 2, 1]);
+
+        // Station redémarrée : ses numéros repartent à 1, l’heure les distingue.
+        await stayCut(tester, h, seconds: 3, check: () {});
+        h.socket.emit('status', {'scenario': null, 'serial_connected': true});
+        alert(1, 9000);
+        await tester.pump();
+        expect(h.feed.alerts.map((entry) => entry.id), [1, 3, 2, 1]);
+
+        // Relancée en rejeu : ses captures ne se mêlent pas aux vraies alertes.
+        await stayCut(tester, h, seconds: 3, check: () {});
+        h.socket.emit('status', {'scenario': 'static'}, mode: 'replay');
+        await tester.pump();
+        expect(h.feed.replaying, isTrue);
+        expect(h.feed.alerts, isEmpty);
+        h.feed.dispose();
+      },
+    );
+
+    testWidgets('Passerelle absente : alertes conservées, puis reprise', (
+      tester,
+    ) async {
+      final h = Harness();
+      await h.connectSerial(tester);
+      h.alert(1);
+      h.socket.emit('telemetry', serialData());
+      await tester.pump();
+      expect(h.feed.sourceState, SourceState.ready);
+      h.socket.emit('error', {'code': 'serial_lost'});
+      await tester.pump();
+      expect(h.feed.sourceState, SourceState.gatewayLost);
+      expect(h.feed.alerts, hasLength(1));
+      expect(h.feed.reading, isNull);
+      h.socket.emit('status', {'scenario': null, 'serial_connected': true});
+      await tester.pump();
+      expect(h.feed.sourceState, SourceState.ready);
+      expect(h.feed.alerts, hasLength(1));
+      h.feed.dispose();
+    });
+
+    testWidgets('La démonstration ne démarre que sur un geste explicite', (
+      tester,
+    ) async {
+      final h = Harness();
+      await tester.runAsync(h.feed.start);
+      await tester.pump(const Duration(seconds: 30));
+      expect(h.feed.sourceState, SourceState.none);
+      expect(h.feed.reading, isNull);
+      expect(h.feed.demoOffered, isTrue);
+
+      // Station jamais jointe : toujours rien de fictif.
+      h.feed.connect(stationUrl);
+      expect(h.feed.sourceState, SourceState.connecting);
+      await stayCut(
+        tester,
+        h,
+        seconds: 30,
+        check: () {
+          expect(h.feed.sourceState, SourceState.stationLost);
+          expect(h.feed.reading, isNull);
+          expect(h.feed.alerts, isEmpty);
+          expect(h.feed.voice, isNull);
+        },
+      );
+      expect(h.feed.demoOffered, isTrue);
+
+      await h.feed.enableSound(replay: false);
+      h.feed.useDemo();
+      expect(h.feed.demoActive, isTrue);
+      expect(h.feed.reconnecting, isFalse);
+      expect(h.feed.liveSource, isFalse);
+      for (var i = 0; i < 40 && h.player.played.isEmpty; i++) {
+        await tester.pump(const Duration(seconds: 1));
+      }
+      expect(h.feed.replaying, isTrue);
+      expect(h.feed.alerts, isNotEmpty);
+      expect(h.player.played, hasLength(1), reason: 'annonce lue en Démo');
+
+      h.feed.stopDemo();
+      await tester.pump(const Duration(seconds: 30));
+      expect(h.feed.sourceState, SourceState.none);
+      expect(h.feed.reading, isNull);
+      expect(h.feed.alerts, isEmpty);
+      expect(h.player.played, hasLength(1));
+      h.feed.dispose();
+    });
   });
 
   group('Station', () {
@@ -389,10 +530,11 @@ void main() {
         h.feed.selectScenario(Scenario.dynamic);
         expect(h.socket.sent.single, contains('"scenario":"dynamic"'));
 
-        // Station perdue : repli Démo puis reconnexion automatique (3 s).
+        // Station perdue : reconnexion automatique (3 s), sans Démo.
         unawaited(h.socket.incoming.close());
         await tester.pump();
         expect(h.feed.stationActive, isFalse);
+        expect(h.feed.demoActive, isFalse);
         expect(h.feed.reconnecting, isTrue);
         expect(
           h.feed.message,
@@ -490,6 +632,8 @@ void main() {
         probe.unplug();
         await tester.pump();
         expect(h.feed.probeOpen, isFalse);
+        expect(h.feed.sourceState, SourceState.probeClosed);
+        expect(h.feed.alerts, hasLength(1), reason: 'journal conservé');
         expect(h.feed.probeSelected, isTrue);
         expect(h.feed.reading, isNull, reason: 'jamais de mesure figée');
         expect(h.feed.liveSource, isFalse);

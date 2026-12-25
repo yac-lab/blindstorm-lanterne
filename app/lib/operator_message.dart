@@ -123,6 +123,15 @@ class OperatorMessage {
   final double? snr;
 
   bool get fromQg => direction == OperatorDirection.qgToProbe;
+
+  /// Même message, rejoué par la Station à la reconnexion (horodatage
+  /// d’origine conservé).
+  bool sameAs(OperatorMessage other) =>
+      time == other.time &&
+      direction == other.direction &&
+      nodeId == other.nodeId &&
+      msgSeq == other.msgSeq &&
+      text == other.text;
 }
 
 // -----------------------------------------------------------------------------
