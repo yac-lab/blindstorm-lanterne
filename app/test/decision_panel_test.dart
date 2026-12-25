@@ -394,6 +394,48 @@ void main() {
     await bench.close();
   });
 
+  testWidgets('Disque de la Station plein : avis ambre, direct intact', (
+    tester,
+  ) async {
+    const notice =
+        'Enregistrement de la session arrêté · Disque plein. '
+        'Mesures et alertes continuent.';
+    final bench = Bench(tester);
+    await bench.open(const Size(375, 812));
+    await bench.connect();
+    await bench.alert();
+    expect(find.text(notice), findsNothing);
+    bench.socket.emit('status', {
+      'scenario': null,
+      'serial_connected': true,
+      'journal_error': 'Disque plein',
+    });
+    await bench.settle();
+    expect(tester.widget<Text>(find.text(notice)).style!.color, amber);
+    expectPanel('Alerte confirmée', 'en cours', 'Présence immobile');
+    await bench.frame(state: 'confirmed');
+    expectPanel('Alerte confirmée', 'en cours', 'Présence immobile');
+
+    // Ni une coupure de la Passerelle ni un autre avis ne le remplacent.
+    bench.socket
+      ..emit('error', {'code': 'serial_lost'})
+      ..emit('error', {'code': 'type_futur'});
+    await bench.settle();
+    expect(find.text(notice), findsOneWidget);
+    expect(find.text('La Station a signalé une erreur.'), findsOneWidget);
+    expectNoLayoutError(tester, 'Deux avis');
+
+    // Station relancée : elle enregistre à nouveau, l’avis disparaît.
+    await bench.cut();
+    expect(find.text(notice), findsNothing);
+    await bench.wait(const Duration(seconds: 3));
+    bench.socket.emit('status', {'scenario': null, 'serial_connected': true});
+    await bench.settle();
+    expectPanel('Sonde en attente', 'aucune Trame reçue');
+    expect(find.text(notice), findsNothing);
+    await bench.close();
+  });
+
   testWidgets('Démonstration : bouton explicite, données toujours signalées', (
     tester,
   ) async {

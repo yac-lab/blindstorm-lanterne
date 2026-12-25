@@ -1,17 +1,23 @@
 """Vérifions l'analyse temporelle isolée des Trames d'alerte de la Station."""
 
 import asyncio
+import errno
+import io
 import json
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import serial
+from websockets.asyncio.client import connect
+from websockets.asyncio.server import serve
 
 from alert_frame import DIST_UNKNOWN, AlertClass, AlertFrameV2, AlertState, encode_alert_frame
 from analysis import SessionAnalyzer, describe, replay_journal, replay_simulated_csv
 from main import Station, read_serial
+from rf_scan import RfScanResult
+from tactical_msg import TacticalMessage
 
 
 def frame(seq: int, uptime_ms: int, *, flags: int = 0x01, dist: int = DIST_UNKNOWN,
@@ -22,6 +28,33 @@ def frame(seq: int, uptime_ms: int, *, flags: int = 0x01, dist: int = DIST_UNKNO
 
 
 SIMULATED = Path(__file__).resolve().parents[1] / "data" / "simulated"
+
+
+class FillingDisk(io.RawIOBase):
+    """Disque qui se remplit : après `room` lignes, toute écriture échoue, y compris
+    celle que retente la fermeture du fichier."""
+
+    def __init__(self, room: int) -> None:
+        super().__init__()
+        self.room = room
+        self.lines: list[bytes] = []
+
+    def writable(self) -> bool:
+        return True
+
+    def write(self, line: bytes) -> int:
+        if len(self.lines) == self.room:
+            raise OSError(errno.ENOSPC, "No space left on device")
+        self.lines.append(bytes(line))
+        return len(line)
+
+
+def station_recording_on(disk: FillingDisk) -> Station:
+    station = Station("serial", None)
+    file = io.TextIOWrapper(io.BufferedWriter(disk), encoding="utf-8", line_buffering=True)
+    with tempfile.TemporaryDirectory() as directory, patch("analysis.Path.open", return_value=file):
+        station.enable_analysis(Path(directory))
+    return station
 
 
 class AnalyzerTests(unittest.TestCase):
@@ -129,6 +162,9 @@ class AnalyzerTests(unittest.TestCase):
 
 
 class StationAnalysisTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.enterContext(patch("builtins.print"))  # lignes de console de la Station
+
     async def test_serial_frames_feed_journal_and_report_replays(self):
         frames = [frame(seq, seq * 500, flags=0x09 if seq % 4 == 0 else 0x01, dist=250,
                         state=AlertState.CONFIRMED, ble=seq % 5) for seq in range(14) if seq not in (6, 7)]
@@ -163,6 +199,7 @@ class StationAnalysisTests(unittest.IsolatedAsyncioTestCase):
         station = Station("serial", None)
         with patch("builtins.print"):
             station.enable_analysis(None)
+        station.journal = MagicMock()
         published = []
         with patch.object(station.analyzer, "observe", side_effect=RuntimeError("panne")), \
                 patch.object(station, "publish", side_effect=lambda kind, data: published.append(kind)), \
@@ -180,6 +217,81 @@ class StationAnalysisTests(unittest.IsolatedAsyncioTestCase):
                 await asyncio.gather(task, return_exceptions=True)
         self.assertIsNone(station.analyzer)
         self.assertEqual(published.count("telemetry"), 2)
+        self.assertEqual([call.args[0] for call in station.journal.write.call_args_list], ["frame"] * 2)
+
+    async def test_full_disk_stops_only_the_journal(self):
+        """Le disque se remplit à la troisième Trame : direct et analyse continuent, le
+        client présent puis le suivant apprennent l'arrêt du journal."""
+        disk = FillingDisk(room=2)
+        station = station_recording_on(disk)
+        frames = [frame(seq, seq * 500) for seq in range(6)]
+        async with serve(station.handle, "127.0.0.1", 0) as server:
+            url = f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}"
+            with serial.serial_for_url("loop://", timeout=0.2) as connection, \
+                    patch("main.serial.Serial", return_value=connection):
+                connection.write(b"".join(encode_alert_frame(f) for f in frames))
+                async with connect(url) as client, asyncio.timeout(5):
+                    self.assertNotIn("journal_error", json.loads(await client.recv())["data"])
+                    task = asyncio.create_task(read_serial(station, "COM5", 115200))
+                    try:
+                        events = [json.loads(await client.recv()) for _ in range(8)]
+                    finally:
+                        task.cancel()
+                        await asyncio.gather(task, return_exceptions=True)
+                    async with connect(url) as late:
+                        resumed = json.loads(await late.recv())
+        self.assertEqual([event["type"] for event in events],
+                         ["status", *["telemetry"] * 3, "status", *["telemetry"] * 3])
+        self.assertEqual([event["data"]["seq"] for event in events if event["type"] == "telemetry"],
+                         [0, 1, 2, 3, 4, 5])
+        stopped = {"scenario": None, "serial_connected": True, "journal_error": "Disque plein"}
+        self.assertEqual((events[4]["data"], resumed["data"]), (stopped, stopped))
+        self.assertEqual(station.analyzer.snapshot()[0]["frames"], len(frames))
+        self.assertEqual([json.loads(line)["data"]["seq"] for line in disk.lines], [0, 1])
+        self.assertTrue(disk.closed)
+
+    async def test_no_journal_line_can_interrupt_the_station(self):
+        async def report(station: Station) -> None:
+            station.serial_connected = True
+            station.analyzer.observe(frame(0, 0))
+            with patch("main.ASSESSMENT_PUBLISH_SECONDS", 0.01), patch("main.ANALYSIS_REPORT_SECONDS", 0.01):
+                task = asyncio.create_task(station.report_analysis())
+                try:
+                    async with asyncio.timeout(3):
+                        while station.journal is not None and not task.done():
+                            await asyncio.sleep(0.005)
+                    self.assertFalse(task.done())
+                finally:
+                    task.cancel()
+                    await asyncio.gather(task, return_exceptions=True)
+
+        async def observe(station: Station) -> None:
+            station.observe(frame(0, 0), {})
+
+        async def receive_message(station: Station) -> None:
+            self.assertTrue(station.operator_message(TacticalMessage(7, 1, "Victime localisée"), 0.0))
+
+        async def receive_rf_scan(station: Station) -> None:
+            self.assertTrue(station.rf_scan_result(RfScanResult(1, 3, 0x06, 12, 0, 0, -127, 0, 0, -127, 0, 3), 0.0))
+
+        for step in (observe, report, receive_message, receive_rf_scan):
+            with self.subTest(step.__name__):
+                station = station_recording_on(FillingDisk(room=0))
+                await step(station)
+                self.assertIsNone(station.journal)
+                self.assertIsNotNone(station.analyzer)
+                self.assertEqual(station.status()["journal_error"], "Disque plein")
+
+    def test_journal_that_cannot_open_is_reported(self):
+        station = Station("serial", None)
+        with patch("main.SessionJournal", side_effect=PermissionError(errno.EACCES, "Accès refusé")):
+            station.enable_analysis(Path("dossier-protege"))
+        self.assertIsNotNone(station.analyzer)
+        self.assertEqual(station.status()["journal_error"], "Écriture impossible")
+        # `--no-journal` : un choix de l'opérateur, pas une panne.
+        station = Station("serial", None)
+        station.enable_analysis(None)
+        self.assertNotIn("journal_error", station.status())
 
 
 if __name__ == "__main__":
@@ -189,6 +301,7 @@ if __name__ == "__main__":
 class AssessmentPublishTests(unittest.IsolatedAsyncioTestCase):
     async def test_assessment_is_published_often_and_reported_less_often(self):
         station = Station("serial", None)
+        station.serial_connected = True
         with patch("builtins.print") as printed:
             station.enable_analysis(None)
         station.observe(frame(1, 500, dist=250, state=AlertState.CONFIRMED), {})
@@ -215,10 +328,29 @@ class AssessmentPublishTests(unittest.IsolatedAsyncioTestCase):
         self.assertLessEqual(printed.call_count, len(published) // 2 + 1)
         self.assertGreaterEqual(printed.call_count, 1)
 
-    async def test_websocket_client_receives_assessment_message(self):
-        from websockets.asyncio.client import connect
-        from websockets.asyncio.server import serve
+    async def test_no_assessment_while_the_gateway_is_missing(self):
         station = Station("serial", None)
+        station.enable_analysis(None)
+        station.observe(frame(1, 500), {})
+        published = []
+        with patch.object(station, "publish", side_effect=lambda kind, data: published.append(kind)), \
+                patch("main.ASSESSMENT_PUBLISH_SECONDS", 0.005), patch("builtins.print"):
+            task = asyncio.create_task(station.report_analysis())
+            try:
+                await asyncio.sleep(0.1)
+                self.assertEqual((published, station.resume_messages()), ([], []))
+                station.serial_connected = True
+                async with asyncio.timeout(3):
+                    while not published:
+                        await asyncio.sleep(0.005)
+                self.assertEqual(json.loads(station.resume_messages()[0])["type"], "assessment")
+            finally:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+
+    async def test_websocket_client_receives_assessment_message(self):
+        station = Station("serial", None)
+        station.serial_connected = True
         with patch("builtins.print"):
             station.enable_analysis(None)
         station.observe(frame(1, 500, dist=250, state=AlertState.CONFIRMED), {})

@@ -295,6 +295,10 @@ class BlindStormFeed extends ChangeNotifier {
   /// Passerelle ouverte par la Station en Série (`serial_connected`).
   bool stationSerialConnected = false;
 
+  /// Raison pour laquelle la Station n’enregistre plus la session sur son
+  /// disque (`journal_error`) ; `null` sinon. Le direct n’en dépend pas.
+  String? stationJournalError;
+
   /// Bilans de balayage RF passif, du plus récent au plus ancien (10 au plus).
   final List<RfScanResult> rfScans = [];
 
@@ -590,6 +594,8 @@ class BlindStormFeed extends ChangeNotifier {
         connecting = false;
         stationScenario = mode == 'replay' ? selected : null;
         stationSerialConnected = data['serial_connected'] == true;
+        final journalError = data['journal_error'];
+        stationJournalError = journalError is String ? journalError : null;
         message = data['serial_connected'] == false ? gatewayLostMessage : null;
       } else {
         if (!stationActive) return;
@@ -720,6 +726,7 @@ class BlindStormFeed extends ChangeNotifier {
     stationActive = false;
     stationScenario = null;
     stationSerialConnected = false;
+    stationJournalError = null;
     connecting = false;
     demoActive = false;
     final usb = probeSelected;
@@ -736,6 +743,7 @@ class BlindStormFeed extends ChangeNotifier {
     if (!stationActive) return;
     stationActive = false;
     stationSerialConnected = false;
+    stationJournalError = null;
     reading = null;
     _assessments.clear();
     if (_stationSendPending) {

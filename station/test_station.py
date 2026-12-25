@@ -1,5 +1,6 @@
 """Vérifions le WebSocket du rejeu, le flux Série et la cascade vocale."""
 
+from argparse import Namespace
 import asyncio
 from dataclasses import replace
 import json
@@ -14,10 +15,11 @@ import requests
 import serial
 from websockets.asyncio.client import connect
 from websockets.asyncio.server import serve
+from websockets.exceptions import InvalidStatus
 
 from analysis import SessionAnalyzer
 from alert_frame import AlertFrameV2, AlertState, decode_alert_frame, encode_alert_frame
-from main import RESUME_OPERATOR_MESSAGES, Station, read_serial, serial_data
+from main import RESUME_OPERATOR_MESSAGES, Station, read_serial, run, serial_data
 from tactical_msg import (
     DOWN_MAGIC, GatewayStream, MessageDeduplicator, TacticalMessage, clean_operator_text,
     decode_tactical_msg, decode_tactical_relay, encode_tactical_msg, encode_tactical_relay,
@@ -138,7 +140,46 @@ class TacticalMessageTests(unittest.TestCase):
         self.assertTrue(dedup.accept(message, 105.0))       # fenêtre écoulée
 
 
+class EndOfPort(Exception):
+    """Arrête `read_serial()` après le dernier essai prévu."""
+
+
 class StationTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.enterContext(patch("builtins.print"))  # lignes de console de la Station
+
+    async def test_only_pages_served_by_this_pc_may_connect(self):
+        """Serveur ouvert par `run()`, comme au lancement réel de la Station."""
+        args = Namespace(mode="serial", host="127.0.0.1", ws_port=0, port="COM5", baud=115200, no_journal=True)
+        console = asyncio.Queue()
+        with patch("main.load_dotenv"), \
+                patch("main.serial.Serial", side_effect=serial.SerialException("Port absent")), \
+                patch("builtins.print", side_effect=lambda line, **_: console.put_nowait(line)):
+            task = asyncio.create_task(run(args))
+            try:
+                async with asyncio.timeout(5):
+                    url = (await console.get()).split()[-1]
+                    self.assertIn("Passerelle absente", await console.get())
+                for origin in ("https://tiers.example", "null", "http://localhost.tiers.example",
+                               "http://127.0.0.1.tiers.example:8080", "http://192.168.1.20:8080"):
+                    with self.subTest(origin=origin):
+                        async with asyncio.timeout(5):
+                            for _ in range(2):  # la page réessaie : une seule ligne en console
+                                with self.assertRaises(InvalidStatus) as refused:
+                                    await connect(url, origin=origin)
+                                self.assertEqual(refused.exception.response.status_code, 403)
+                            self.assertIn(repr(origin), await console.get())
+                for origin in ("http://127.0.0.1:8080", "http://localhost:8080", "http://[::1]:8080",
+                               None):  # outil local, sans navigateur
+                    with self.subTest(origin=origin):
+                        async with asyncio.timeout(5), connect(url, origin=origin) as socket:
+                            status = json.loads(await socket.recv())
+                            self.assertEqual(status["data"], {"scenario": None, "serial_connected": False})
+                self.assertTrue(console.empty())
+            finally:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+
     async def test_replay_cli_websocket(self):
         process = subprocess.Popen(
             [sys.executable, "-X", "utf8", str(STATION_DIR / "main.py"),
@@ -234,13 +275,12 @@ class StationTests(unittest.IsolatedAsyncioTestCase):
                     ]) as open_serial:
                         task = asyncio.create_task(read_serial(station, "COM5", 115200))
                         try:
-                            initial, lost, missing, ready, sample = [
-                                json.loads(await socket.recv()) for _ in range(5)
-                            ]
+                            initial, lost = [json.loads(await socket.recv()) for _ in range(2)]
                             self.assertTrue(initial["data"]["serial_connected"])
-                            for event in (lost, missing):
-                                self.assertEqual(event["type"], "error")
-                                self.assertEqual(event["data"], {"code": "serial_lost"})
+                            self.assertEqual((lost["type"], lost["data"]), ("error", {"code": "serial_lost"}))
+                            async with connect(f"ws://127.0.0.1:{port}") as late:  # pendant la coupure
+                                self.assertFalse(json.loads(await late.recv())["data"]["serial_connected"])
+                            ready, sample = [json.loads(await socket.recv()) for _ in range(2)]
                             self.assertEqual(ready["type"], "status")
                             self.assertTrue(ready["data"]["serial_connected"])
                             self.assertGreaterEqual(ready["timestamp_ms"] - lost["timestamp_ms"], 1900)
@@ -252,8 +292,39 @@ class StationTests(unittest.IsolatedAsyncioTestCase):
                             task.cancel()
                             await asyncio.gather(task, return_exceptions=True)
 
+    async def test_serial_port_reports_each_change_once(self):
+        """Absent, trouvé, perdu, retrouvé : un message et une ligne de console chacun,
+        quel que soit le nombre d'essais entre deux."""
+        def port(error: OSError) -> MagicMock:
+            connection = MagicMock()
+            connection.__enter__.return_value.in_waiting = len(GOLDEN)
+            connection.__enter__.return_value.read.side_effect = [encode_alert_frame(AlertFrameV2()), error]
+            return connection
+
+        absent = [serial.SerialException("Port absent")] * 30
+        attempts = [*absent, port(serial.SerialException("USB retiré")),
+                    *absent, port(OSError(5, "Erreur d'entrée-sortie")),  # `in_waiting` sous Linux
+                    *absent, EndOfPort]
+        station = Station("serial", None)
+        events = []
+        with patch("main.serial.Serial", side_effect=attempts) as open_serial, \
+                patch("main.SERIAL_RETRY_SECONDS", 0), \
+                patch("builtins.print") as printed, \
+                patch.object(station, "publish", side_effect=lambda kind, data: events.append((kind, data))), \
+                self.assertRaises(EndOfPort):
+            await read_serial(station, "COM5", 115200)
+        self.assertEqual(open_serial.call_count, len(attempts))
+        missing = ("status", {"scenario": None, "serial_connected": False})
+        ready = ("status", {"scenario": None, "serial_connected": True})
+        telemetry = ("telemetry", serial_data(AlertFrameV2()))
+        lost = ("error", {"code": "serial_lost"})
+        self.assertEqual(events, [missing, ready, telemetry, lost, ready, telemetry, lost])
+        self.assertEqual([call.args[0].split()[1].strip(",") for call in printed.call_args_list],
+                         ["absente", "connectée", "perdue", "connectée", "perdue"])
+
     async def test_new_client_resumes_last_known_state(self):
         station = Station("serial", None)
+        station.serial_connected = True
         station.analyzer = SessionAnalyzer()
         station.analyzer.observe(FRAME)
         older = serial_data(replace(FRAME, seq=FRAME.seq - 1))
@@ -273,7 +344,7 @@ class StationTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual([event["type"] for event in events],
                                      ["status", "alert", "voice", "telemetry", "assessment"])
                     status, alert, voice, telemetry, assessment = events
-                    self.assertEqual(status["data"], {"scenario": None, "serial_connected": False})
+                    self.assertEqual(status["data"], {"scenario": None, "serial_connected": True})
                     # L'alerte est rejouée telle quelle, horodatage d'origine compris.
                     self.assertEqual(alert, json.loads(original_alert))
                     self.assertEqual(alert["data"]["alert_id"], 1)
@@ -282,17 +353,20 @@ class StationTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(assessment["data"]["node_id"], FRAME.node_id)
                     self.assertEqual(assessment["data"]["frames"], 1)
                     # Le client est ensuite abonné au direct, sans doublon.
+                    station.serial_connected = False
                     station.publish("error", {"code": "serial_lost"})
                     live = json.loads(await socket.recv())
                     self.assertEqual((live["type"], live["data"]), ("error", {"code": "serial_lost"}))
 
-                # Après la perte de la Passerelle, la télémétrie n'est plus rejouée.
+                # Après la perte de la Passerelle, ni télémétrie ni analyse ne sont rejouées.
                 async with connect(f"ws://127.0.0.1:{port}") as socket, asyncio.timeout(5):
-                    events = [json.loads(await socket.recv()) for _ in range(4)]
-                    self.assertEqual([event["type"] for event in events],
-                                     ["status", "alert", "voice", "assessment"])
+                    events = [json.loads(await socket.recv()) for _ in range(3)]
+                    self.assertEqual([event["type"] for event in events], ["status", "alert", "voice"])
+                    station.publish("status", {"repère": True})  # rien d'autre avant le direct
+                    self.assertEqual(json.loads(await socket.recv())["data"], {"repère": True})
 
                 # Une télémétrie de plus de 6 s n'est plus présentée comme actuelle.
+                station.serial_connected = True
                 station.publish("telemetry", data)        # t=106
                 async with connect(f"ws://127.0.0.1:{port}") as socket, asyncio.timeout(5):
                     events = [json.loads(await socket.recv()) for _ in range(4)]
@@ -428,6 +502,51 @@ class StationTests(unittest.IsolatedAsyncioTestCase):
         replay = Station("replay", "auto")
         self.assertEqual((await replay.send_operator_message("Reçu"))["code"], "operator_message_failed")
 
+    async def test_qg_messages_closer_than_three_seconds_are_refused(self):
+        station = Station("serial", None)
+        station.serial_connection = MagicMock()
+        write = station.serial_connection.write
+        async with serve(station.handle, "127.0.0.1", 0) as server:
+            port = server.sockets[0].getsockname()[1]
+            url = f"ws://127.0.0.1:{port}"
+            async with connect(url) as first, connect(url) as second, asyncio.timeout(5):
+                for socket in (first, second):
+                    await socket.recv()
+                await first.send(json.dumps({"type": "send_operator_message", "text": "Restez en position"}))
+                for socket in (first, second):
+                    self.assertEqual(json.loads(await socket.recv())["type"], "operator_message")
+                # Délai commun à tous les clients : refus au seul demandeur, rien sur l'USB.
+                await second.send(json.dumps({"type": "send_operator_message", "text": "Évacuez la zone"}))
+                error = json.loads(await second.recv())
+                self.assertEqual((error["type"], error["data"]), ("error", {
+                    "code": "operator_message_failed",
+                    "reason": "Un message vient de partir, réessayez dans 3 s"}))
+                write.assert_called_once_with(b"MSG:Restez en position\n")
+                self.assertEqual(len(station.recent_operator_messages), 1)
+                with self.assertRaises(TimeoutError):
+                    async with asyncio.timeout(0.3):
+                        await first.recv()
+
+        with patch("main.time", wraps=time) as clock:
+            async def send(now: float, text: str = "Reçu") -> str | None:
+                clock.monotonic.return_value = now
+                error = await station.send_operator_message(text)
+                return None if error is None else error["reason"]
+
+            start = station.last_operator_send = 1000.0
+            self.assertEqual(await send(start + 1.5), "Un message vient de partir, réessayez dans 2 s")
+            self.assertEqual(await send(start + 2.9), "Un message vient de partir, réessayez dans 1 s")
+            self.assertIsNone(await send(start + 3))
+            # Texte invalide, Passerelle absente ou écriture en échec : le délai n'est pas consommé.
+            self.assertEqual(await send(start + 10, ""), "Message vide")
+            station.serial_connection = None
+            self.assertEqual(await send(start + 10), "Passerelle non connectée")
+            station.serial_connection = MagicMock()
+            station.serial_connection.write.side_effect = serial.SerialTimeoutException("Write timeout")
+            self.assertEqual(await send(start + 10), "Écriture USB impossible")
+            station.serial_connection.write.side_effect = None
+            self.assertIsNone(await send(start + 10))
+
     async def test_resume_keeps_both_directions_in_order(self):
         station = Station("serial", None)
         station.serial_connection = MagicMock()
@@ -442,8 +561,9 @@ class StationTests(unittest.IsolatedAsyncioTestCase):
                          [("probe_to_qg", "Victime localisée"), ("qg_to_probe", "Reçu, renforts en route"),
                           ("probe_to_qg", "Besoin médical")])
         # Plafond commun de 20 messages, deux sens confondus.
-        for index in range(RESUME_OPERATOR_MESSAGES):
-            await station.send_operator_message(f"Ordre {index}")
+        with patch("main.OPERATOR_COOLDOWN_SECONDS", 0):
+            for index in range(RESUME_OPERATOR_MESSAGES):
+                await station.send_operator_message(f"Ordre {index}")
         self.assertEqual(len(station.recent_operator_messages), RESUME_OPERATOR_MESSAGES)
         self.assertEqual(json.loads(station.recent_operator_messages[0])["data"]["text"], "Ordre 0")
 
@@ -634,6 +754,9 @@ class RfScanFrameTests(unittest.TestCase):
 
 
 class RfScanStationTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.enterContext(patch("builtins.print"))
+
     async def test_serial_rf_scan_deduplicated_broadcast_and_journaled(self):
         station = Station("serial", None)
         station.journal = MagicMock()
@@ -660,7 +783,8 @@ class RfScanStationTests(unittest.IsolatedAsyncioTestCase):
                 }
                 self.assertEqual({key: data[key] for key in expected}, expected)
                 self.assertIsInstance(data["timestamp_ms"], int)
-                station.journal.write.assert_called_once_with("rf_scan_result", data)
+                self.assertEqual([call.args for call in station.journal.write.call_args_list
+                                  if call.args[0] != "frame"], [("rf_scan_result", data)])
             finally:
                 task.cancel()
                 await asyncio.gather(task, return_exceptions=True)

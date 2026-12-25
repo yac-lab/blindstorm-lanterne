@@ -430,9 +430,9 @@ class _ConsoleState extends State<Console> {
             const SizedBox(height: 16),
             AssessmentSummary(assessment: assessment),
           ],
-          if (_notice() case final notice?) ...[
+          for (final notice in _notices) ...[
             const SizedBox(height: 12),
-            notice,
+            _notice(notice),
           ],
         ],
       ),
@@ -477,33 +477,35 @@ class _ConsoleState extends State<Console> {
     );
   }
 
-  /// Avis technique ambre, sauf ce que la carte « Décision » dit déjà : Station
-  /// ou Passerelle coupée, port de la Sonde fermé ou en cours d’ouverture.
-  Widget? _notice() {
-    final message = feed.message;
-    if (message == null ||
-        message == BlindStormFeed.stationLostMessage ||
-        message == BlindStormFeed.gatewayLostMessage ||
-        (feed.probeSelected && !feed.probeOpen)) {
-      return null;
-    }
-    return Semantics(
-      liveRegion: true,
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Padding(
-            padding: EdgeInsets.only(top: 2),
-            child: Icon(Icons.warning_amber_rounded, color: amber, size: 18),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(message, style: const TextStyle(color: amber)),
-          ),
-        ],
-      ),
-    );
-  }
+  /// Avis techniques, sauf ce que la carte « Décision » dit déjà : Station ou
+  /// Passerelle coupée, port de la Sonde fermé ou en cours d’ouverture.
+  List<String> get _notices => [
+    if (feed.message case final message?
+        when message != BlindStormFeed.stationLostMessage &&
+            message != BlindStormFeed.gatewayLostMessage &&
+            (!feed.probeSelected || feed.probeOpen))
+      message,
+    if (feed.stationJournalError case final reason?)
+      'Enregistrement de la session arrêté · $reason. '
+          'Mesures et alertes continuent.',
+  ];
+
+  Widget _notice(String text) => Semantics(
+    liveRegion: true,
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Padding(
+          padding: EdgeInsets.only(top: 2),
+          child: Icon(Icons.warning_amber_rounded, color: amber, size: 18),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Text(text, style: const TextStyle(color: amber)),
+        ),
+      ],
+    ),
+  );
 
   Widget _voiceBanner() {
     final voice = feed.voice;

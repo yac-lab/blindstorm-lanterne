@@ -503,10 +503,17 @@ void main() {
             'telemetry',
             serialData(classification: 'static', state: 'confirmed'),
           )
-          ..emit('assessment', assessmentData());
+          ..emit('assessment', assessmentData())
+          ..emit('status', {
+            'scenario': null,
+            'serial_connected': true,
+            'journal_error': 'Disque plein',
+          });
         h.alert(1);
         await tester.pump();
         expect(h.feed.alerts, hasLength(1));
+        expect(h.feed.reading, isNotNull);
+        expect(h.feed.stationJournalError, 'Disque plein');
         expect(h.feed.liveSource, isTrue);
         expect(h.feed.canSelectScenario, isFalse, reason: 'Série');
 
@@ -519,6 +526,7 @@ void main() {
         expect(h.feed.voice, isNull);
         expect(h.feed.alerts, isEmpty);
         expect(h.feed.assessment, isNull);
+        expect(h.feed.stationJournalError, isNull);
         expect(h.feed.scenario, Scenario.auto);
 
         // Station en rejeu : le scénario est piloté par la Station.

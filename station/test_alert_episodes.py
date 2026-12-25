@@ -95,6 +95,7 @@ class AlertEpisodesTests(unittest.IsolatedAsyncioTestCase):
                 connection.__enter__.return_value.read.side_effect = read
                 with patch("main.serial.Serial", return_value=connection), \
                         patch("main.SERIAL_RETRY_SECONDS", 0), \
+                        patch("builtins.print"), \
                         patch("main.time", wraps=time) as clock, \
                         patch.object(station.voice_jobs, "put_nowait",
                                      side_effect=lambda job: events.append(("voice", job))), \

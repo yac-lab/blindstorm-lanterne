@@ -3,9 +3,14 @@
 import argparse
 import asyncio
 from collections import deque
+from contextlib import suppress
+import errno
+from http import HTTPStatus
 from itertools import count
 import json
+import math
 from pathlib import Path
+import re
 import threading
 import time
 
@@ -15,6 +20,7 @@ import numpy as np
 import serial
 from websockets.asyncio.server import ServerConnection, broadcast, serve
 from websockets.exceptions import ConnectionClosed
+from websockets.http11 import Request, Response
 
 from analysis import SessionAnalyzer, SessionJournal, describe
 from rf_scan import RfScanDeduplicator, RfScanResult, scan_command
@@ -28,6 +34,9 @@ from voice_service import VoiceService, text_message
 
 
 HOST = "127.0.0.1"
+# Seules les pages servies par ce PC se connectent : un navigateur annonce toujours
+# l'origine de la page. `None` laisse passer les outils locaux, qui n'en ont pas.
+LOCAL_ORIGINS = (re.compile(r"https?://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?"), None)
 SCENARIOS = (*CLASSES, "auto")
 WINDOW_MS = 3000
 SERIAL_RETRY_SECONDS = 1
@@ -41,6 +50,7 @@ RESUME_TELEMETRY_MAX_AGE_S = 6
 RESUME_ALERTS = 30            # capacité du journal d'alertes de l'interface
 RESUME_OPERATOR_MESSAGES = 20  # messages terrain (LoRa) rejoués à un nouveau client
 OPERATOR_DEDUP_SECONDS = 5     # absorbe la double émission LoRa d'un message
+OPERATOR_COOLDOWN_SECONDS = 3  # même délai anti-rafale que l'interface (`operatorCooldown`)
 RESUME_RF_SCANS = 10           # bilans de balayage RF rejoués à un nouveau client
 RF_SCAN_DEDUP_SECONDS = 5      # absorbe la double émission LoRa d'un bilan FE 4F
 RF_SCAN_COOLDOWN_SECONDS = 10  # même délai anti-rafale que la Sonde (kRfScanCooldownMs)
@@ -65,6 +75,7 @@ class Station:
         self.voice_jobs: asyncio.Queue[tuple[int, str]] = asyncio.Queue(maxsize=16)
         self.analyzer: SessionAnalyzer | None = None
         self.journal: SessionJournal | None = None
+        self.journal_error: str | None = None  # raison de l'arrêt du journal, jointe à `status`
         # Derniers messages diffusés, rejoués tels quels (horodatage d'origine compris)
         # à chaque nouveau client : un rechargement en pleine alerte retrouve son état.
         self.recent_alerts: deque[str] = deque(maxlen=RESUME_ALERTS)
@@ -75,6 +86,8 @@ class Station:
         self.recent_rf_scans: deque[str] = deque(maxlen=RESUME_RF_SCANS)
         self.rf_scan_dedup = RfScanDeduplicator(RF_SCAN_DEDUP_SECONDS)
         self.last_rf_trigger = float("-inf")
+        self.last_operator_send = float("-inf")
+        self.refused_origin: str | None = None
         # Port Série de la Passerelle ouvert par read_serial() ; les écritures QG -> Sonde
         # (fils de travail) sont sérialisées, la lecture continue en parallèle.
         self.serial_connection: serial.Serial | None = None
@@ -88,35 +101,54 @@ class Station:
                 self.journal = SessionJournal(journal_dir)
                 print(f"Journal de session — {self.journal.path}", flush=True)
             except OSError as error:
-                print(f"Journal de session désactivé — {error}", flush=True)
+                self.stop_journal(error)
 
     def observe(self, frame: AlertFrameV2, data: dict) -> None:
-        """Copie isolée : une panne d'analyse ou de journal n'affecte jamais le direct."""
-        if self.analyzer is None:
+        """Copie isolée : une panne d'analyse n'affecte ni le direct ni le journal."""
+        if self.analyzer is not None:
+            try:
+                self.analyzer.observe(frame)
+            except Exception as error:  # noqa: BLE001 — l'analyse ne doit jamais interrompre le direct
+                print(f"Analyse désactivée — {error!r}", flush=True)
+                self.analyzer = None
+        self.record("frame", data)
+
+    def record(self, kind: str, data: dict) -> None:
+        """Ajoutons une ligne au journal de session, s'il est ouvert. Un disque plein
+        n'arrête que lui : l'analyse et le direct continuent."""
+        if self.journal is None:
             return
         try:
-            self.analyzer.observe(frame)
-            if self.journal is not None:
-                self.journal.write("frame", data)
-        except Exception as error:  # noqa: BLE001 — l'analyse ne doit jamais interrompre le direct
-            print(f"Analyse désactivée — {error!r}", flush=True)
-            self.analyzer = None
-            self.close_journal()
+            self.journal.write(kind, data)
+        except Exception as error:  # noqa: BLE001 — le journal ne doit jamais interrompre le direct
+            self.stop_journal(error)
+
+    def stop_journal(self, error: Exception) -> None:
+        """Arrêtons le journal jusqu'au prochain lancement ; `status` en avertit les
+        clients présents, puis chaque nouveau client."""
+        print(f"Journal de session arrêté — {error}", flush=True)
+        self.close_journal()
+        full = getattr(error, "errno", None) == errno.ENOSPC
+        self.journal_error = "Disque plein" if full else "Écriture impossible"
+        self.publish("status", self.status())
 
     def close_journal(self) -> None:
-        if self.journal is not None:
-            self.journal.close()
-            self.journal = None
+        journal, self.journal = self.journal, None
+        if journal is not None:
+            # La fermeture retente la ligne en attente : elle échoue aussi sur un disque plein.
+            with suppress(OSError):
+                journal.close()
 
     async def report_analysis(self) -> None:
         """Publions l'évaluation temporelle aux clients (message optionnel
         `assessment`, ignoré par un client plus ancien) et résumons-la
-        périodiquement dans la console et le journal."""
+        périodiquement dans la console et le journal. Rien pendant une coupure de la
+        Passerelle : ces chiffres ne sont plus actuels."""
         report_every = max(1, round(ANALYSIS_REPORT_SECONDS / ASSESSMENT_PUBLISH_SECONDS))
         tick = 0
         while True:
             await asyncio.sleep(ASSESSMENT_PUBLISH_SECONDS)
-            if self.analyzer is None:
+            if self.analyzer is None or not self.serial_connected:
                 continue
             tick += 1
             report = tick % report_every == 0
@@ -125,12 +157,10 @@ class Station:
                     self.publish("assessment", snapshot)
                     if report:
                         print(describe(snapshot), flush=True)
-                        if self.journal is not None:
-                            self.journal.write("assessment", snapshot)
+                        self.record("assessment", snapshot)
             except Exception as error:  # noqa: BLE001
                 print(f"Analyse désactivée — {error!r}", flush=True)
                 self.analyzer = None
-                self.close_journal()
 
     def message(self, kind: str, data: dict) -> str:
         return json.dumps({
@@ -167,7 +197,7 @@ class Station:
             stamp, raw = self.last_telemetry
             if time.monotonic() - stamp <= RESUME_TELEMETRY_MAX_AGE_S:
                 messages.append(raw)
-        if self.analyzer is not None:
+        if self.analyzer is not None and self.serial_connected:
             try:
                 messages.extend(self.message("assessment", snapshot)
                                 for snapshot in self.analyzer.snapshot())
@@ -179,14 +209,26 @@ class Station:
         data = {"scenario": self.scenario}
         if self.mode == "serial":
             data["serial_connected"] = self.serial_connected
+            if self.journal_error is not None:
+                data["journal_error"] = self.journal_error
         return data
+
+    def report_refusal(self, _socket: ServerConnection, request: Request, response: Response) -> None:
+        """Le navigateur cache à la page la raison du refus : disons-la en console, une
+        seule fois malgré ses reconnexions."""
+        if response.status_code != HTTPStatus.FORBIDDEN:
+            return
+        origin = request.headers.get("Origin")
+        if origin != self.refused_origin:
+            self.refused_origin = origin
+            print(f"Connexion refusée — page {origin!r}, non servie par ce PC", flush=True)
 
     async def handle(self, socket: ServerConnection) -> None:
         try:
-            await socket.send(self.message("status", self.status()))
-            # Reprise d'état puis abonnement sans `await` intermédiaire : aucun
-            # message diffusé entre-temps ne peut être perdu ni doublé.
-            for raw in self.resume_messages():
+            # État, reprise puis abonnement sans `await` intermédiaire : aucun message
+            # diffusé entre-temps (une coupure n'est signalée qu'une fois) ne peut être
+            # perdu ni doublé.
+            for raw in (self.message("status", self.status()), *self.resume_messages()):
                 broadcast({socket}, raw)
             self.clients.add(socket)
             async for raw in socket:
@@ -236,12 +278,7 @@ class Station:
     def publish_operator_message(self, data: dict) -> None:
         """Diffusion, historique de reprise (20 derniers, deux sens) et journal."""
         self.publish("operator_message", data)
-        if self.journal is not None:
-            try:
-                self.journal.write("operator_message", data)
-            except OSError as error:
-                print(f"Journal de session désactivé — {error}", flush=True)
-                self.close_journal()
+        self.record("operator_message", data)
 
     def write_serial(self, payload: bytes) -> None:
         """Écriture sur l'USB de la Passerelle depuis un fil de travail : les écritures
@@ -254,17 +291,25 @@ class Station:
 
     async def send_operator_message(self, text: object) -> dict | None:
         """QG -> Sonde : écrivons `MSG:<texte>` sur l'USB de la Passerelle, qui l'émet
-        deux fois en LoRa (trame FE 4E, sans accusé de réception radio). Retourne
-        l'erreur destinée au seul demandeur, ou None si la ligne a été écrite."""
+        deux fois en LoRa (trame FE 4E, sans accusé de réception radio). Délai anti-rafale
+        de 3 s, commun à tous les clients. Retourne l'erreur destinée au seul demandeur,
+        ou None si la ligne a été écrite."""
         try:
             line = operator_command(text)
         except ValueError as error:
             return {"code": "operator_message_invalid", "reason": str(error)}
         if self.mode != "serial" or self.serial_connection is None:
             return {"code": "operator_message_failed", "reason": "Passerelle non connectée"}
+        now = time.monotonic()
+        wait = self.last_operator_send + OPERATOR_COOLDOWN_SECONDS - now
+        if wait > 0:
+            return {"code": "operator_message_failed",
+                    "reason": f"Un message vient de partir, réessayez dans {math.ceil(wait)} s"}
+        self.last_operator_send = now
         try:
             await asyncio.to_thread(self.write_serial, line)
         except (serial.SerialException, OSError) as error:
+            self.last_operator_send = float("-inf")
             print(f"Message QG non transmis — {error}", flush=True)
             return {"code": "operator_message_failed", "reason": "Écriture USB impossible"}
         self.publish_operator_message({
@@ -284,12 +329,7 @@ class Station:
             return False
         data = result.to_data(time.time_ns() // 1_000_000)
         self.publish("rf_scan_result", data)
-        if self.journal is not None:
-            try:
-                self.journal.write("rf_scan_result", data)
-            except OSError as error:
-                print(f"Journal de session désactivé — {error}", flush=True)
-                self.close_journal()
+        self.record("rf_scan_result", data)
         return True
 
     async def trigger_rf_scan(self, mode: object) -> dict | None:
@@ -356,8 +396,12 @@ def serial_data(frame: AlertFrameV2) -> dict:
 
 
 async def read_serial(station: Station, port: str, baud: int) -> None:
+    """Lisons la Passerelle et rouvrons son port chaque seconde s'il manque. Un seul
+    message par changement : port absent (`status`), perdu (`serial_lost`), retrouvé
+    (`status`)."""
     # Hors de la boucle : une coupure USB de moins de 6 s ne répète aucune alerte.
     episodes = AlertEpisodes()
+    missing = False  # absence ou perte déjà signalée
     while True:
         try:
             with serial.Serial(port, baudrate=baud, timeout=0.2,
@@ -365,6 +409,8 @@ async def read_serial(station: Station, port: str, baud: int) -> None:
                 stream = GatewayStream()
                 station.serial_connection = connection
                 station.serial_connected = True
+                missing = False
+                print(f"Passerelle connectée — {port}", flush=True)
                 station.publish("status", station.status())
                 try:
                     while True:
@@ -385,9 +431,16 @@ async def read_serial(station: Station, port: str, baud: int) -> None:
                             station.observe(frame, data)
                 finally:
                     station.serial_connection = None
-        except serial.SerialException:
-            station.serial_connected = False
-            station.publish("error", {"code": "serial_lost"})
+        except OSError as error:  # dont serial.SerialException
+            if not missing:
+                missing = True
+                lost = station.serial_connected
+                station.serial_connected = False
+                print(f"Passerelle {'perdue' if lost else 'absente'}, la Station réessaie — {error}", flush=True)
+                if lost:
+                    station.publish("error", {"code": "serial_lost"})
+                else:
+                    station.publish("status", station.status())
             await asyncio.sleep(SERIAL_RETRY_SECONDS)
 
 
@@ -456,7 +509,8 @@ async def run(args: argparse.Namespace) -> None:
     replay = Replay() if args.mode == "replay" else None
     if args.mode == "serial":
         station.enable_analysis(None if args.no_journal else args.journal_dir)
-    async with serve(station.handle, args.host, args.ws_port, max_size=4096) as server:
+    async with serve(station.handle, args.host, args.ws_port, max_size=4096, origins=LOCAL_ORIGINS,
+                     process_response=station.report_refusal) as server:
         port = server.sockets[0].getsockname()[1]
         host = f"[{args.host}]" if ":" in args.host else args.host
         print(f"Station {args.mode} — ws://{host}:{port}", flush=True)
