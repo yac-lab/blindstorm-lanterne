@@ -1,8 +1,11 @@
 """Tests sur données simulées : collecte terrain + export C++ TinyML.
 
   station/.venv/Scripts/python.exe -m unittest station/tools/test_field_tools.py -v
+
+Les tests du ré-entraînement exigent `station/requirements-ml.txt`, sinon ils sont sautés.
 """
 
+import importlib.util
 import random
 import shutil
 import struct
@@ -16,7 +19,11 @@ TOOLS_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(TOOLS_DIR))
 
 import collect_field as cf  # noqa: E402
-import retrain_and_export as rx  # noqa: E402
+
+ML_INSTALLED = importlib.util.find_spec("sklearn") is not None
+if ML_INSTALLED:
+    import retrain_and_export as rx  # noqa: E402
+REPO_DIR = TOOLS_DIR.parents[1]
 
 
 def energy_frame(state: int, dist: int, gates: list[int]) -> bytes:
@@ -101,15 +108,26 @@ class CollectTests(unittest.TestCase):
             meta = {"label": "static", "env": "test", "obstacle": "aucun", "distance_cm": "60"}
             self.assertEqual(cf.write_capture(path, meta, records), 20)
             lines = path.read_text(encoding="utf-8").splitlines()
-            bench_header = (rx.BENCH_DIR / "absent.csv").read_text(encoding="utf-8").splitlines()[0]
+            bench = REPO_DIR / "data" / "radar_bench" / "absent.csv"
+            bench_header = bench.read_text(encoding="utf-8").splitlines()[0]
             self.assertEqual(lines[4], bench_header)  # Format exact du banc après 4 lignes `#`.
+            self.assertEqual(len(lines), 4 + 1 + 20)
+        finally:
+            shutil.rmtree(tmp)
+
+
+@unittest.skipUnless(ML_INSTALLED, "scikit-learn absent (station/requirements-ml.txt)")
+class RetrainExportTests(unittest.TestCase):
+    def test_retraining_reads_a_collected_capture(self) -> None:
+        tmp = Path(tempfile.mkdtemp())
+        try:
+            path = tmp / "static_test.csv"
+            cf.write_capture(path, {"label": "static"}, synth_frames("static", 20, random.Random(7)))
             cap = rx.read_capture(path)
             self.assertEqual((cap.label, len(cap.features), cap.skipped), ("static", 20, 0))
         finally:
             shutil.rmtree(tmp)
 
-
-class RetrainExportTests(unittest.TestCase):
     def test_pipeline_generates_compilable_cpp(self) -> None:
         rng = random.Random(7)
         tmp = Path(tempfile.mkdtemp())
@@ -122,20 +140,18 @@ class RetrainExportTests(unittest.TestCase):
             cf.write_capture(field / "knock_terrain_x.csv", {"label": "knock"},
                              synth_frames("absent", 10, rng))
             out_cpp = tmp / "generated_tinyml_classifier.cpp"
-            results = rx.run(bench, field, out_cpp, tmp / "rf.joblib")
-            self.assertGreater(results["tree"]["accuracy"], 0.9)
-            self.assertLess(results["tree"]["fp_absent"], 0.1)
+            results = rx.run(bench, field, out_cpp)
+            self.assertGreater(results["accuracy"], 0.9)
+            self.assertLess(results["fp_absent"], 0.1)
             code = out_cpp.read_text(encoding="utf-8")
             self.assertIn("classifyRadarFeatures", code)
             self.assertIn("RadarClass::Absent", code)
-            self.assertTrue((tmp / "rf.joblib").exists())
 
             gxx = shutil.which("g++")
             if gxx:
-                repo = TOOLS_DIR.parents[1]
                 proc = subprocess.run(
                     [gxx, "-std=c++17", "-Wall", "-Wextra", "-Werror", "-pedantic", "-fno-exceptions",
-                     "-fno-rtti", "-DBS_NODE_ROLE=1", f"-I{repo / 'src'}", "-fsyntax-only", str(out_cpp)],
+                     "-fno-rtti", "-DBS_NODE_ROLE=1", f"-I{REPO_DIR / 'src'}", "-fsyntax-only", str(out_cpp)],
                     capture_output=True, text=True)
                 self.assertEqual(proc.returncode, 0, proc.stderr)
         finally:

@@ -10,8 +10,8 @@ import serial
 
 from alert_episodes import AlertEpisodes
 from alert_frame import FRAME_SIZE, AlertFrameV2, AlertState, encode_alert_frame
+from captures import STATION_DIR
 from main import SERIAL_CLASS, Station, read_serial, serial_data
-from train_model import STATION_DIR
 
 
 FIXTURES = STATION_DIR.parent / "app" / "test" / "fixtures"

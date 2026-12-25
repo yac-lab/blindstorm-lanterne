@@ -1,17 +1,18 @@
-"""Vérifions le WebSocket du rejeu, le flux Série et la cascade vocale."""
+"""Vérifions le WebSocket du rejeu, le flux Série et les annonces vocales."""
 
 from argparse import Namespace
 import asyncio
+from base64 import b64decode
 from dataclasses import replace
 import json
-import os
+from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
 from unittest.mock import MagicMock, patch
 
-import requests
 import serial
 from websockets.asyncio.client import connect
 from websockets.asyncio.server import serve
@@ -19,6 +20,7 @@ from websockets.exceptions import InvalidStatus
 
 from analysis import SessionAnalyzer
 from alert_frame import AlertFrameV2, AlertState, decode_alert_frame, encode_alert_frame
+from captures import STATION_DIR
 from main import RESUME_OPERATOR_MESSAGES, Station, read_serial, run, serial_data
 from tactical_msg import (
     DOWN_MAGIC, GatewayStream, MessageDeduplicator, TacticalMessage, clean_operator_text,
@@ -26,8 +28,7 @@ from tactical_msg import (
     operator_command,
 )
 from test_alert_frame import FRAME, GOLDEN
-from train_model import STATION_DIR
-from voice_service import VoiceService
+from voice_service import MAX_AUDIO_BYTES, VoiceService, text_message
 
 
 EXPECTED_ALERT_TEXT = {
@@ -152,8 +153,7 @@ class StationTests(unittest.IsolatedAsyncioTestCase):
         """Serveur ouvert par `run()`, comme au lancement réel de la Station."""
         args = Namespace(mode="serial", host="127.0.0.1", ws_port=0, port="COM5", baud=115200, no_journal=True)
         console = asyncio.Queue()
-        with patch("main.load_dotenv"), \
-                patch("main.serial.Serial", side_effect=serial.SerialException("Port absent")), \
+        with patch("main.serial.Serial", side_effect=serial.SerialException("Port absent")), \
                 patch("builtins.print", side_effect=lambda line, **_: console.put_nowait(line)):
             task = asyncio.create_task(run(args))
             try:
@@ -184,8 +184,7 @@ class StationTests(unittest.IsolatedAsyncioTestCase):
         process = subprocess.Popen(
             [sys.executable, "-X", "utf8", str(STATION_DIR / "main.py"),
              "--mode", "replay", "--ws-port", "0"],
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-            env={**os.environ, "ELEVENLABS_API_KEY": ""}, text=True, encoding="utf-8",
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
         )
         try:
             line = await asyncio.wait_for(asyncio.to_thread(process.stdout.readline), timeout=20)
@@ -617,45 +616,28 @@ class StationTests(unittest.IsolatedAsyncioTestCase):
 
 
 class VoiceTests(unittest.TestCase):
-    def setUp(self):
-        self.audio_dir = STATION_DIR / "models"
+    def test_every_announcement_uses_its_embedded_clip(self):
+        """MP3 réels de `station/audio` ; une classe inconnue prend l'annonce générique."""
+        voice = VoiceService(STATION_DIR / "audio")
+        for label in (*EXPECTED_ALERT_TEXT, "unrecognized"):
+            with self.subTest(label=label):
+                clip = label if label in EXPECTED_ALERT_TEXT else "unknown"
+                message = voice.prepare(label)
+                self.assertEqual(message["text"], EXPECTED_ALERT_TEXT[clip])
+                self.assertEqual((message["source"], message["mime"]), ("local", "audio/mpeg"))
+                self.assertEqual(b64decode(message["audio_base64"]),
+                                 (STATION_DIR / "audio" / f"{clip}.mp3").read_bytes())
 
-    def test_local_clip_precedes_api(self):
-        file = MagicMock()
-        file.__enter__.return_value.read.return_value = b"MP3"
-        with patch("voice_service.Path.open", return_value=file) as open_file, \
-                patch("voice_service.requests.post") as post, \
-                patch.dict(os.environ, ELEVENLABS_API_KEY="test"):
-            voice = VoiceService(self.audio_dir)
-            for label in (*EXPECTED_ALERT_TEXT, "unrecognized"):
-                with self.subTest(label=label):
-                    clip = label if label in EXPECTED_ALERT_TEXT else "unknown"
-                    message = voice.prepare(label)
-                    self.assertEqual(open_file.call_args.args[0], "rb")
-                    self.assertEqual(message["text"], EXPECTED_ALERT_TEXT[clip])
-                    self.assertEqual(message["source"], "local")
-                    self.assertEqual(message["audio_base64"], "TVAz")
-        post.assert_not_called()
-
-    def test_api_failure_falls_back_to_text(self):
-        with patch("voice_service.requests.post", side_effect=requests.ConnectionError) as post, \
-                patch.dict(os.environ, ELEVENLABS_API_KEY="test"):
-            message = VoiceService(self.audio_dir).prepare("dynamic")
-        post.assert_called_once()
-        self.assertEqual(message["source"], "text")
-        self.assertIsNone(message["audio_base64"])
-
-    def test_successful_api_audio_is_cached(self):
-        with patch("voice_service.requests.post") as post, patch.dict(os.environ, ELEVENLABS_API_KEY="test"):
-            response = post.return_value.__enter__.return_value
-            response.headers = {"Content-Type": "audio/mpeg"}
-            response.iter_content.return_value = [b"MP3"]
-            voice = VoiceService(self.audio_dir)
-            first = voice.prepare("dynamic")
-            self.assertEqual(voice.prepare("dynamic"), first)
-        post.assert_called_once()
-        self.assertEqual(first["source"], "elevenlabs")
-        self.assertEqual(first["audio_base64"], "TVAz")
+    def test_unusable_clip_falls_back_to_text(self):
+        with tempfile.TemporaryDirectory() as folder:
+            voice = VoiceService(Path(folder))
+            for case, content in (("absent", None), ("vide", b""), ("trop gros", bytes(MAX_AUDIO_BYTES + 1))):
+                with self.subTest(clip=case):
+                    if content is not None:
+                        (Path(folder) / "dynamic.mp3").write_bytes(content)
+                    message = voice.prepare("dynamic")
+                    self.assertEqual(message, text_message("dynamic"))
+                    self.assertEqual((message["source"], message["audio_base64"]), ("text", None))
 
 
 # -----------------------------------------------------------------------------

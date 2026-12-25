@@ -1,6 +1,2 @@
-scikit-learn==1.9.1
-numpy==2.5.4
 pyserial==3.5
 websockets==17.4
-python-dotenv==1.2.1
-requests==2.34.0

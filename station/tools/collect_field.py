@@ -42,7 +42,6 @@ class FrameDecoder:
     def __init__(self, clock_ms: Callable[[], int]) -> None:
         self._buf = bytearray()
         self._clock_ms = clock_ms
-        self.invalid = 0
 
     def feed(self, chunk: bytes) -> list[dict]:
         self._buf.extend(chunk)
@@ -73,7 +72,6 @@ class FrameDecoder:
             return None, False
         payload_len = self._buf[4] | (self._buf[5] << 8)
         if payload_len < 3 or payload_len > MAX_PAYLOAD_BYTES:
-            self.invalid += 1
             del self._buf[:1]
             return None, True
         total = 6 + payload_len + 4
@@ -81,7 +79,6 @@ class FrameDecoder:
             return None, False
         frame = bytes(self._buf[:total])
         if frame[-4:] != DATA_TAIL:
-            self.invalid += 1
             del self._buf[:1]
             return None, True
         del self._buf[:total]
@@ -91,7 +88,6 @@ class FrameDecoder:
         state = payload[0]
         dist = payload[1] | (payload[2] << 8)
         if state > 2 or dist > MAX_RANGE_CM:
-            self.invalid += 1
             return None
         has_gates = len(payload) == ENERGY_PAYLOAD_BYTES
         gates = [0] * GATE_COUNT

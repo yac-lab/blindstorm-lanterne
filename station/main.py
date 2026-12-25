@@ -14,9 +14,6 @@ import re
 import threading
 import time
 
-from dotenv import load_dotenv
-from joblib import load
-import numpy as np
 import serial
 from websockets.asyncio.server import ServerConnection, broadcast, serve
 from websockets.exceptions import ConnectionClosed
@@ -26,10 +23,10 @@ from analysis import SessionAnalyzer, SessionJournal, describe
 from rf_scan import RfScanDeduplicator, RfScanResult, scan_command
 from alert_episodes import AlertEpisodes
 from alert_frame import DIST_UNKNOWN, AlertClass, AlertFrameV2
+from captures import CLASSES, STATION_DIR, load_captures
 from tactical_msg import (
     BROADCAST_NODE, GatewayStream, MessageDeduplicator, TacticalMessage, operator_command,
 )
-from train_model import CLASSES, DATA_DIR, FEATURE_NAMES, MODEL_PATH, STATION_DIR, load_capture_rows
 from voice_service import VoiceService, text_message
 
 
@@ -38,7 +35,7 @@ HOST = "127.0.0.1"
 # l'origine de la page. `None` laisse passer les outils locaux, qui n'en ont pas.
 LOCAL_ORIGINS = (re.compile(r"https?://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?"), None)
 SCENARIOS = (*CLASSES, "auto")
-WINDOW_MS = 3000
+WINDOW_MS = 3000  # rejeu : confiance moyennée sur 3 s, présence confirmée au-delà
 SERIAL_RETRY_SECONDS = 1
 # Une Passerelle qui ne lit plus son USB ne bloque jamais un envoi QG -> Sonde.
 SERIAL_WRITE_TIMEOUT_S = 1
@@ -447,12 +444,7 @@ async def read_serial(station: Station, port: str, baud: int) -> None:
 class Replay:
     def __init__(self) -> None:
         self.alert_ids = count(1)
-        self.model = load(MODEL_PATH)
-        if self.model.n_features_in_ != len(FEATURE_NAMES) or set(self.model.classes_) != set(CLASSES):
-            raise ValueError("Le modèle Station ne correspond pas aux captures radar")
-        self.captures = {label: load_capture_rows(DATA_DIR / f"{label}.csv") for label in CLASSES}
-        if any(len(rows) < 2 or rows[-1][0] <= rows[0][0] for rows in self.captures.values()):
-            raise ValueError("Chaque capture doit contenir au moins deux instants distincts")
+        self.captures = load_captures()
 
     async def run(self, station: Station) -> None:
         while True:
@@ -464,47 +456,36 @@ class Replay:
                     break
 
     async def play_capture(self, station: Station, label: str, revision: int) -> None:
-        window = deque()
-        active_alert = None
+        alerted = False
         loop = asyncio.get_running_loop()
         started_at = loop.time()
         capture = self.captures[label]
         first_ms = capture[0][0]
-        for capture_ms, values in capture:
+        for capture_ms, values, confidence in capture:
             elapsed_ms = capture_ms - first_ms
             await asyncio.sleep(max(0, started_at + elapsed_ms / 1000 - loop.time()))
             if revision != station.revision:
                 return
-            scores, = await asyncio.to_thread(self.model.predict_proba, [values])
-            if revision != station.revision:
-                return
-            window.append((capture_ms, scores))
-            while window[0][0] < capture_ms - WINDOW_MS:
-                window.popleft()
-            average = np.mean([scores for _, scores in window], axis=0)
-            best = int(average.argmax())
-            classification = str(self.model.classes_[best])
             state = "idle"
-            if classification != "absent":
+            if label != "absent":
                 state = "confirmed" if elapsed_ms >= WINDOW_MS else "suspect"
-            confirmed = classification if state == "confirmed" else None
-            alert = None if confirmed in (None, active_alert) else next(self.alert_ids)
+            alert = None
+            if state == "confirmed" and not alerted:  # une seule alerte par capture
+                alerted = True
+                alert = next(self.alert_ids)
             station.sample({
-                "classification": classification, "state": state,
-                "confidence_pct": round(float(average[best]) * 100),
+                "classification": label, "state": state, "confidence_pct": confidence,
                 "dist_cm": None if values[0] == DIST_UNKNOWN else values[0],
                 "gates": values[1:], "capture": label, "capture_ms": capture_ms,
                 "window_ms": WINDOW_MS, "frame_type": None, "seq": None,
                 "uptime_ms": None, "node_id": None, "flags": None, "radar_state": None,
                 "piezo_shock": None, "ble_count": None,
             }, alert=alert, voice=alert)
-            active_alert = confirmed
         # Nous conservons un intervalle radar au raccord entre deux captures.
         await asyncio.sleep((capture[-1][0] - first_ms) / (len(capture) - 1) / 1000)
 
 
 async def run(args: argparse.Namespace) -> None:
-    load_dotenv(STATION_DIR / ".env")
     station = Station(args.mode, args.scenario if args.mode == "replay" else None)
     replay = Replay() if args.mode == "replay" else None
     if args.mode == "serial":

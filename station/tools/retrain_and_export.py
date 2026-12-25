@@ -1,7 +1,9 @@
-"""Fusionnons banc + terrain, ré-entraînons RandomForest et arbre TinyML, exportons le C++17.
+"""Fusionnons banc + terrain, ré-entraînons l'arbre TinyML de la Sonde, exportons le C++17.
 
+  python -m pip install -r station/requirements-ml.txt        (une fois, avec Internet)
   python station/tools/retrain_and_export.py
-  python station/tools/retrain_and_export.py --field-dir data/field_captures --install-rf
+  python station/tools/retrain_and_export.py --field-dir <dossier vide>
+                                                 (banc seul : l'arbre embarqué dans la Sonde)
 
 Validation : chaque capture est découpée en N blocs chronologiques contigus ; le bloc k
 de chaque capture forme le pli k (PredefinedSplit) → aucune trame future d'une même
@@ -22,14 +24,14 @@ import numpy as np
 
 REPO_DIR = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_DIR / "station"))
-from train_model import (  # noqa: E402  — réutilisons les constantes de référence
-    CLASSES, FEATURE_NAMES, N_FOLDS, RANDOM_SEED, TINYML_MAX_DEPTH)
+from captures import CLASSES, FEATURE_NAMES  # noqa: E402  — réutilisons les constantes de référence
 
+N_FOLDS = 5
+RANDOM_SEED = 42
+TINYML_MAX_DEPTH = 3
 BENCH_DIR = REPO_DIR / "data" / "radar_bench"
 FIELD_DIR = REPO_DIR / "data" / "field_captures"
 OUT_CPP = REPO_DIR / "build" / "generated_tinyml_classifier.cpp"
-OUT_RF = REPO_DIR / "build" / "rf_station_field.joblib"
-INSTALLED_RF = REPO_DIR / "station" / "models" / "rf_station.joblib"
 EVAL_ONLY = ("knock", "imu_shake")
 CPP_CLASS = {"absent": "RadarClass::Absent", "static": "RadarClass::Static",
              "dynamic": "RadarClass::Dynamic"}
@@ -169,8 +171,7 @@ TinyMlResult classifyRadarReading(const RadarReading& reading) noexcept {{
 """
 
 
-def run(bench_dir: Path, field_dir: Path, out_cpp: Path, out_rf: Path | None) -> dict:
-    from sklearn.ensemble import RandomForestClassifier
+def run(bench_dir: Path, field_dir: Path, out_cpp: Path) -> dict:
     from sklearn.model_selection import PredefinedSplit, cross_val_predict
     from sklearn.tree import DecisionTreeClassifier
 
@@ -185,15 +186,9 @@ def run(bench_dir: Path, field_dir: Path, out_cpp: Path, out_rf: Path | None) ->
     print(f"\n{len(labels)} trames — " + ", ".join(
         f"{c}={np.count_nonzero(labels == c)}" for c in CLASSES))
 
-    forest = RandomForestClassifier(n_estimators=32, max_depth=6, random_state=RANDOM_SEED)
     tree = DecisionTreeClassifier(max_depth=TINYML_MAX_DEPTH, random_state=RANDOM_SEED)
-    results = {
-        "rf": report("RandomForest Station", labels, cross_val_predict(forest, features, labels, cv=folds)),
-        "tree": report("Arbre TinyML Sonde", labels, cross_val_predict(tree, features, labels, cv=folds)),
-    }
-    tree_cv_acc = results["tree"]["accuracy"]
+    results = report("Arbre TinyML Sonde", labels, cross_val_predict(tree, features, labels, cv=folds))
 
-    forest.fit(features, labels)
     tree.fit(features, labels)
     for cap in captures:
         if cap.label in EVAL_ONLY and len(cap.features):
@@ -202,14 +197,8 @@ def run(bench_dir: Path, field_dir: Path, out_cpp: Path, out_rf: Path | None) ->
             print(f"\n[{cap.label}] {cap.path.name} → arbre : {dist}")
 
     out_cpp.parent.mkdir(parents=True, exist_ok=True)
-    out_cpp.write_text(generate_cpp(tree, len(labels), tree_cv_acc), encoding="utf-8")
+    out_cpp.write_text(generate_cpp(tree, len(labels), results["accuracy"]), encoding="utf-8")
     print(f"\nC++ TinyML généré → {out_cpp}")
-    if out_rf is not None:
-        from joblib import dump
-        out_rf.parent.mkdir(parents=True, exist_ok=True)
-        dump(forest, out_rf, compress=3)
-        print(f"RandomForest → {out_rf}")
-    results["cpp_path"] = out_cpp
     return results
 
 
@@ -221,10 +210,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--bench-dir", type=Path, default=BENCH_DIR)
     parser.add_argument("--field-dir", type=Path, default=FIELD_DIR)
     parser.add_argument("--out-cpp", type=Path, default=OUT_CPP)
-    parser.add_argument("--install-rf", action="store_true",
-                        help=f"écrase {INSTALLED_RF} (sinon {OUT_RF})")
     args = parser.parse_args(argv)
-    run(args.bench_dir, args.field_dir, args.out_cpp, INSTALLED_RF if args.install_rf else OUT_RF)
+    run(args.bench_dir, args.field_dir, args.out_cpp)
     return 0
 
 

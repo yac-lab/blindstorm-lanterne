@@ -1,0 +1,3 @@
+# Pour les seuls outils de laboratoire (station/tools/) : la Station s'en passe.
+scikit-learn==1.9.1
+numpy==2.5.4
