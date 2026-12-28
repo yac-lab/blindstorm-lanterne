@@ -75,7 +75,7 @@ Map<String, Object?> messageFields(OperatorMessage message) => {
 Map<String, Object?> scanFields(RfScanResult scan) => {
   'node_id': scan.nodeId,
   'scan_seq': scan.scanSeq,
-  'mode': scan.mode.wire,
+  'mode': scan.mode.name,
   'triggered_by': scan.origin.name,
   'ble_ok': scan.bleOk,
   'wifi_ok': scan.wifiOk,
@@ -154,7 +154,7 @@ void main() {
 
     test('Balayage RF et scénarios', () {
       expect([
-        for (final mode in RfScanMode.values) mode.wire,
+        for (final mode in RfScanMode.values) mode.name,
       ], (codes['rf_scan_mode'] as ContractData).keys);
       expect(codes['rf_scan_flags'], {
         'full': rfFlagFull,
@@ -200,7 +200,8 @@ void main() {
         'voice_interval_ms': AlertEpisodes.voiceIntervalMs,
         'message_dedup_ms': OperatorChannel.downlinkDedupWindow.inMilliseconds,
         'message_cooldown_ms': OperatorChannel.operatorCooldown.inMilliseconds,
-        'rf_scan_dedup_ms': RfScanSession.rfScanDedupWindow.inMilliseconds,
+        'rf_scan_result_dedup_ms':
+            RfScanSession.rfScanDedupWindow.inMilliseconds,
         'rf_scan_cooldown_ms': RfScanSession.rfScanCooldown.inMilliseconds,
         'alerts_kept': FeedBase.alertsMax,
         'messages_kept': OperatorChannel.operatorMessagesMax,
@@ -331,10 +332,6 @@ void main() {
       for (final name in ['rf_scan_full', 'rf_scan_partial'])
         name: (feed, data) =>
             expectFields(scanFields(feed.rfScans.single), data),
-      'rf_scan_requested': (feed, data) {
-        expect(feed.rfScanActive, isTrue);
-        expectFields({'mode': feed.rfScanMode?.wire}, data);
-      },
       'error_serial_lost': (feed, _) {
         expect(feed.message, BlindStormFeed.gatewayLostMessage);
         expect(feed.stationSerialConnected, isFalse);
@@ -350,15 +347,6 @@ void main() {
         'error_$code': (feed, data) => expect(
           feed.operatorStatus,
           'Message non transmis · ${data['reason']}.',
-        ),
-      for (final code in [
-        'rf_scan_invalid',
-        'rf_scan_failed',
-        'rf_scan_cooldown',
-      ])
-        'error_$code': (feed, data) => expect(
-          feed.rfScanStatus,
-          'Balayage non lancé · ${data['reason']}.',
         ),
     };
 
@@ -412,8 +400,6 @@ void main() {
     final gestures = <String, Gesture>{
       'set_scenario': (feed) => feed.selectScenario(Scenario.static),
       'operator_message': (feed) => feed.sendToProbe('Évacuez la zone'),
-      'rf_scan_fast': (feed) => feed.triggerRfScan(RfScanMode.fast),
-      'rf_scan_full': (feed) => feed.triggerRfScan(RfScanMode.full),
     };
 
     test('Chaque commande du contrat est vérifiée', () {

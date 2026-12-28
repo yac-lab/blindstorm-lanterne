@@ -297,7 +297,7 @@ void main() {
       expect(feed.rfScanStatus, 'Échec de l’écriture USB : câble arraché');
       probe.writeError = null;
 
-      // Même bilan relu (même scan_seq < 5 s) : une seule entrée.
+      // Même bilan relu (même scan_seq à moins de 20 s) : une seule entrée.
       probe.deliver(rfScanBytes(seq: 1));
       clock.now = clock.now.add(const Duration(seconds: 1));
       probe.deliver(rfScanBytes(seq: 1));
@@ -318,73 +318,46 @@ void main() {
     });
   });
 
-  group('Vue Station (QG) · trigger_rf_scan', () {
-    testWidgets('commande, accusé Station, bilan diffusé et refus', (
+  group('Vue Station (QG) · bilans reçus, jamais demandés', () {
+    testWidgets('bilan du Moto compté une fois, aucune commande envoyée', (
       tester,
     ) async {
-      final clock = TestClock();
-      final feed = RfFeed(autoStation: true, clock: clock);
+      final feed = RfFeed(autoStation: true);
       addTearDown(feed.dispose);
       await feed.start();
       await tester.pump();
-      expect(feed.rfScanAvailable, isTrue);
+      for (final mode in RfScanMode.values) {
+        expect(await feed.triggerRfScan(mode), isFalse);
+      }
+      expect(feed.socket.sent, isEmpty);
 
-      expect(await feed.triggerRfScan(RfScanMode.full), isTrue);
-      expect(feed.socket.sent.map((raw) => jsonDecode(raw as String)), [
-        {'type': 'trigger_rf_scan', 'mode': 'full'},
-      ]);
-      expect(feed.rfScanStatus, 'Envoi à la Station…');
-      expect(feed.canSendToProbe, isFalse, reason: 'Sonde sourde');
-      feed.socket.emit('rf_scan_status', {
-        'state': 'requested',
-        'mode': 'full',
-        'timestamp_ms': clock.now.millisecondsSinceEpoch,
-      });
-      await tester.pump();
-      expect(
-        feed.rfScanStatus,
-        'Commande transmise à la Passerelle · sans AR radio',
-      );
+      final start = DateTime(2026, 12, 6, 14, 30).millisecondsSinceEpoch;
+      Future<int> receive(int seconds, {int seq = 42}) async {
+        feed.socket.emit(
+          'rf_scan_result',
+          rfScanData(
+            seq: seq,
+            origin: 'probe',
+            timestampMs: start + seconds * 1000,
+          ),
+        );
+        await tester.pump();
+        return feed.rfScans.length;
+      }
 
-      clock.now = clock.now.add(const Duration(seconds: 21));
-      feed.socket.emit(
-        'rf_scan_result',
-        rfScanData(timestampMs: clock.now.millisecondsSinceEpoch),
-      );
-      await tester.pump();
+      expect(await receive(0), 1);
+      expect(feed.rfScans.single.origin, RfScanOrigin.probe);
       expect(feed.rfScans.single.rssi, -97);
       expect(feed.rfScans.single.snr, -7.5);
-      expect(feed.rfScanPhase, RfScanPhase.cooldown);
-      await tester.pump(BlindStormFeed.rfScanCooldown);
+      // La seconde émission LoRa d’un bilan attend parfois jusqu’à 15 s.
+      expect(await receive(15), 1);
+      expect(await receive(15, seq: 43), 2);
+      expect(await receive(20), 3);
       expect(feed.rfScanPhase, RfScanPhase.idle);
-
-      expect(await feed.triggerRfScan(RfScanMode.fast), isTrue);
-      feed.socket.emit('error', {
-        'code': 'rf_scan_cooldown',
-        'reason': 'Balayage déjà demandé, réessayez dans 4 s',
-      });
-      await tester.pump();
-      expect(feed.rfScanPhase, RfScanPhase.error);
-      expect(
-        feed.rfScanStatus,
-        'Balayage non lancé · Balayage déjà demandé, réessayez dans 4 s.',
-      );
-      expect(feed.message, isNull, reason: 'aucun bandeau global');
-
-      // Aucun bilan : la commande LoRa est sans accusé de réception.
-      expect(await feed.triggerRfScan(RfScanMode.fast), isTrue);
-      await tester.pump(const Duration(seconds: 37));
-      expect(feed.rfScanPhase, RfScanPhase.error);
-      expect(feed.rfScanStatus, startsWith('Aucun bilan reçu · commande LoRa'));
-
-      feed.socket.emit('error', {'code': 'serial_lost'});
-      await tester.pump();
-      expect(feed.canTriggerRfScan, isFalse);
-      expect(await feed.triggerRfScan(RfScanMode.fast), isFalse);
-      expect(feed.rfScanStatus, 'Passerelle déconnectée · balayage non lancé.');
+      expect(feed.canSendToProbe, isTrue);
     });
 
-    testWidgets('reprise d’état : anciens bilans sans anti-rafale', (
+    testWidgets('reprise d’état : du plus récent au plus ancien', (
       tester,
     ) async {
       final feed = RfFeed(autoStation: true);
@@ -398,31 +371,13 @@ void main() {
       }
       await tester.pump();
       expect(feed.rfScans.map((result) => result.scanSeq), [3, 2, 1]);
-      expect(feed.rfScanPhase, RfScanPhase.idle);
-      expect(feed.canTriggerRfScan, isTrue);
-    });
-
-    testWidgets('Démo et rejeu de scénario : balayage absent', (tester) async {
-      final demo = RfFeed();
-      addTearDown(demo.dispose);
-      await demo.start();
-      expect(demo.rfScanAvailable, isFalse);
-      expect(await demo.triggerRfScan(RfScanMode.fast), isFalse);
-
-      final replay = RfFeed(autoStation: true, replay: true);
-      addTearDown(replay.dispose);
-      await replay.start();
-      await tester.pump();
-      expect(replay.stationActive, isTrue);
-      expect(replay.rfScanAvailable, isFalse);
-      expect(replay.socket.sent, isEmpty);
     });
   });
 
   group('Carte « Balayage RF (BLE + Wi-Fi) »', () {
     for (final size in const [Size(375, 812), Size(1440, 900)]) {
       testWidgets(
-        'QG : badges de proximité, AP séparés, historique à ${size.width.toInt()} px',
+        'QG : bilans seuls, badges de proximité, historique à ${size.width.toInt()} px',
         (tester) async {
           await tester.binding.setSurfaceSize(size);
           addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -434,6 +389,7 @@ void main() {
           await openDiagnostic(tester);
           expect(find.text('Balayage RF (BLE + Wi-Fi)'), findsOneWidget);
           expect(find.text('Aucun bilan RF reçu.'), findsOneWidget);
+          expect(find.textContaining('Lancé depuis le Moto'), findsOneWidget);
 
           feed.socket
             ..emit(
@@ -443,7 +399,11 @@ void main() {
             ..emit('rf_scan_result', rfScanData(seq: 2, ble: 0, bleClose: 0))
             ..emit(
               'rf_scan_result',
-              rfScanData(seq: 3, timestampMs: 1765030060000),
+              rfScanData(
+                seq: 3,
+                origin: 'probe',
+                timestampMs: clock.now.millisecondsSinceEpoch,
+              ),
             );
           await tester.pump();
           await tester.ensureVisible(find.text('Balayage RF (BLE + Wi-Fi)'));
@@ -456,7 +416,7 @@ void main() {
           );
           expect(find.text('Signal max · −58 dBm'), findsOneWidget);
           expect(find.text('Signal max · −62 dBm'), findsOneWidget);
-          expect(find.textContaining('Origine QG'), findsOneWidget);
+          expect(find.textContaining('Origine Moto'), findsOneWidget);
           expect(find.textContaining('11 canaux · 20 s'), findsOneWidget);
           expect(find.text('Bilans précédents (2)'), findsOneWidget);
           expectNoLayoutError(tester);
@@ -471,39 +431,15 @@ void main() {
           expect(find.text('incomplet'), findsOneWidget);
           expectNoLayoutError(tester);
 
-          // Commande 1-clic : progression et mention honnête.
-          await tester.ensureVisible(find.text(RfScanMode.fast.label));
-          await tester.tap(find.text(RfScanMode.fast.label));
-          await tester.pump();
-          expect(jsonDecode(feed.socket.sent.last as String), {
-            'type': 'trigger_rf_scan',
-            'mode': 'fast',
-          });
-          feed.socket.emit('rf_scan_status', {
-            'state': 'requested',
-            'mode': 'fast',
-            'timestamp_ms': 0,
-          });
-          await tester.pump();
-          expect(
-            find.text('Balayage RF en cours · capteurs en veille… · ~12 s'),
-            findsOneWidget,
-          );
-          expect(
-            find.text('Commande transmise à la Passerelle · sans AR radio'),
-            findsOneWidget,
-          );
-          expect(find.text('EN COURS'), findsOneWidget);
-          final fast = tester.widget<FilledButton>(
-            find.byKey(const ValueKey('rf-scan-fast')),
-          );
-          expect(fast.onPressed, isNull);
-          await openOperator(tester);
-          expect(
-            find.text('Balayage RF en cours · la Sonde n’écoute pas la LoRa.'),
-            findsOneWidget,
-          );
-          expectNoLayoutError(tester);
+          // Ni commande, ni état de balayage, même après un bilan récent.
+          final card = find.byType(RfScanPanel);
+          for (final widget in [
+            find.byWidgetPredicate((widget) => widget is ButtonStyleButton),
+            find.byType(StatusBadge),
+            find.textContaining('Nouveau balayage possible'),
+          ]) {
+            expect(find.descendant(of: card, matching: widget), findsNothing);
+          }
           await drain(tester);
         },
       );
@@ -563,14 +499,19 @@ void main() {
       );
     }
 
-    testWidgets('Démo : carte absente', (tester) async {
-      final feed = RfFeed();
-      addTearDown(feed.dispose);
-      await tester.pumpWidget(host(feed));
-      await tester.pump();
-      await openDiagnostic(tester);
-      expect(find.byType(RfScanPanel), findsNothing);
-      await drain(tester);
-    });
+    for (final replay in [false, true]) {
+      testWidgets('${replay ? 'Rejeu de scénario' : 'Démo'} : carte absente', (
+        tester,
+      ) async {
+        final feed = RfFeed(autoStation: replay, replay: replay);
+        addTearDown(feed.dispose);
+        await tester.pumpWidget(host(feed));
+        await tester.pump();
+        expect(feed.stationActive, replay);
+        await openDiagnostic(tester);
+        expect(find.byType(RfScanPanel), findsNothing);
+        await drain(tester);
+      });
+    }
   });
 }

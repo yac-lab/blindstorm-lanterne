@@ -1,13 +1,13 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
 import '../rf_scan.dart';
 import 'feed_base.dart';
 
-/// Balayage RF passif à la demande (BLE + Wi-Fi 2,4 GHz) : demande, attente du
-/// bilan, délai anti-rafale et historique.
+/// Balayage RF passif (BLE + Wi-Fi 2,4 GHz). Il se lance depuis le téléphone
+/// branché à la Sonde : demande, attente du bilan, délai anti-rafale. Le QG
+/// reçoit les mêmes bilans, sans pouvoir en demander.
 mixin RfScanSession on FeedBase {
   /// Bilans de balayage RF conservés (même capacité que la reprise Station).
   static const rfScanHistoryMax = 10;
@@ -16,17 +16,15 @@ mixin RfScanSession on FeedBase {
   static const rfScanCooldown = Duration(seconds: 10);
 
   /// Même fenêtre que la déduplication Station des bilans (`RF_SCAN_DEDUP_SECONDS`).
-  static const rfScanDedupWindow = Duration(seconds: 5);
+  static const rfScanDedupWindow = Duration(seconds: 20);
 
-  /// Attente d’un bilan au-delà de la durée estimée : USB-OTG direct, puis
-  /// QG (commande LoRa sans accusé de réception, 2 émissions, tour de parole).
+  /// Attente d’un bilan au-delà de la durée estimée.
   static const rfScanUsbMargin = Duration(seconds: 15);
-  static const rfScanQgMargin = Duration(seconds: 25);
 
   /// Bilans de balayage RF passif, du plus récent au plus ancien (10 au plus).
   final List<RfScanResult> rfScans = [];
 
-  /// Balayage en cours : demandé ici (USB-OTG ou QG) ou annoncé par la Station.
+  /// Balayage lancé d’ici ; toujours au repos côté QG.
   RfScanPhase rfScanPhase = RfScanPhase.idle;
   RfScanMode? rfScanMode;
   DateTime? rfScanStartedAt;
@@ -34,23 +32,19 @@ mixin RfScanSession on FeedBase {
   /// Fin du délai anti-rafale après un bilan.
   DateTime? rfScanCooldownUntil;
 
-  /// Retour de la dernière demande (QG : « Commande transmise… », erreurs).
+  /// Raison de l’échec de la dernière demande.
   String? rfScanStatus;
-
-  /// Demande partie par la Station (QG) : aucune preuve de réception radio.
-  bool rfScanViaQg = false;
 
   Timer? _rfScanTimeout;
   Timer? _rfScanCooldownTimer;
 
-  /// Balayage RF proposé : Sonde USB-OTG ou Station en Série (jamais en Démo
-  /// ni en rejeu de scénario, où aucune Sonde n’écoute).
-  bool get rfScanAvailable => serialMode;
+  /// Balayage RF proposé : Sonde USB-OTG seulement.
+  bool get rfScanAvailable => probeSelected;
   bool get rfScanActive => rfScanPhase == RfScanPhase.scanning;
   bool get canTriggerRfScan =>
       rfScanAvailable &&
-      (rfScanPhase == RfScanPhase.idle || rfScanPhase == RfScanPhase.error) &&
-      (probeSelected ? probeOpen : stationActive && stationSerialConnected);
+      probeOpen &&
+      (rfScanPhase == RfScanPhase.idle || rfScanPhase == RfScanPhase.error);
 
   /// Temps restant estimé du balayage en cours (jamais négatif).
   Duration? get rfScanRemaining {
@@ -77,78 +71,47 @@ mixin RfScanSession on FeedBase {
     return left.isNegative ? Duration.zero : left;
   }
 
-  /// Lance un balayage RF : `SCAN_RF:FAST|FULL` + LF sur l’USB-OTG (Vue Sonde)
-  /// ou `trigger_rf_scan` vers la Station (QG), qui le transmet à la
-  /// Passerelle puis en LoRa (trame `FE 50`, sans accusé de réception radio).
-  /// Le bilan `FE 4F` arrive ~12 s (rapide) ou ~20 s (complet) plus tard.
-  /// Vrai si la demande est partie.
+  /// Lance un balayage RF : `SCAN_RF:FAST|FULL` + LF sur l’USB-OTG. Le bilan
+  /// `FE 4F` arrive ~12 s (rapide) ou ~20 s (complet) plus tard. Vrai si la
+  /// demande est partie.
   Future<bool> triggerRfScan(RfScanMode mode) async {
     if (!canTriggerRfScan) {
       if (rfScanAvailable &&
           rfScanPhase != RfScanPhase.scanning &&
           rfScanPhase != RfScanPhase.cooldown) {
-        failRfScan(
-          probeSelected
-              ? 'Port USB fermé · balayage non lancé.'
-              : 'Passerelle déconnectée · balayage non lancé.',
-        );
+        _failRfScan('Port USB fermé · balayage non lancé.');
       }
       return false;
     }
-    if (probeSelected) {
-      _startRfScan(mode, viaQg: false);
-      notifyListeners();
-      try {
-        await probeLink.write(mode.command);
-      } on Object catch (error) {
-        if (disposed) return false;
-        failRfScan('Échec de l’écriture USB : ${errorReason(error)}');
-        return false;
-      }
-      return true;
-    }
-    stationSocket!.sink.add(
-      jsonEncode({'type': 'trigger_rf_scan', 'mode': mode.wire}),
-    );
-    _startRfScan(mode, viaQg: true);
-    rfScanStatus = 'Envoi à la Station…';
+    _startRfScan(mode);
     notifyListeners();
+    try {
+      await probeLink.write(mode.command);
+    } on Object catch (error) {
+      if (disposed) return false;
+      _failRfScan('Échec de l’écriture USB : ${errorReason(error)}');
+      return false;
+    }
     return true;
   }
 
-  void _startRfScan(RfScanMode mode, {required bool viaQg}) {
+  void _startRfScan(RfScanMode mode) {
     _rfScanCooldownTimer?.cancel();
     _rfScanTimeout?.cancel();
     rfScanPhase = RfScanPhase.scanning;
     rfScanMode = mode;
     rfScanStartedAt = clock();
     rfScanCooldownUntil = null;
-    rfScanViaQg = viaQg;
     rfScanStatus = null;
-    _rfScanTimeout = Timer(
-      mode.estimate + (viaQg ? rfScanQgMargin : rfScanUsbMargin),
-      () {
-        if (disposed || rfScanPhase != RfScanPhase.scanning) return;
-        failRfScan(
-          viaQg
-              ? 'Aucun bilan reçu · commande LoRa sans accusé de réception (Sonde hors de portée ou occupée).'
-              : 'Aucun bilan reçu de la Sonde · balayage refusé (10 s entre deux balayages) ou firmware non compatible.',
-        );
-      },
-    );
+    _rfScanTimeout = Timer(mode.estimate + rfScanUsbMargin, () {
+      if (disposed || rfScanPhase != RfScanPhase.scanning) return;
+      _failRfScan(
+        'Aucun bilan reçu de la Sonde · balayage refusé (10 s entre deux balayages) ou firmware non compatible.',
+      );
+    });
   }
 
-  /// La Station a écrit `SCAN_RF:…` sur l’USB de la Passerelle (diffusé à tous
-  /// les clients du QG).
-  @protected
-  void rfScanRequested(RfScanMode? mode) {
-    if (mode == null) return;
-    if (rfScanPhase != RfScanPhase.scanning) _startRfScan(mode, viaQg: true);
-    rfScanStatus = 'Commande transmise à la Passerelle · sans AR radio';
-  }
-
-  @protected
-  void failRfScan(String status) {
+  void _failRfScan(String status) {
     _rfScanTimeout?.cancel();
     rfScanPhase = RfScanPhase.error;
     rfScanStatus = status;
@@ -156,8 +119,8 @@ mixin RfScanSession on FeedBase {
   }
 
   /// Bilan reçu (USB-OTG ou Station) : historique dédupliqué (même Sonde,
-  /// même `scan_seq` à moins de 5 s), fin du balayage en cours et délai
-  /// anti-rafale aligné sur celui de la Sonde.
+  /// même `scan_seq` à moins de 20 s). En USB-OTG, il termine le balayage en
+  /// cours et ouvre le délai anti-rafale, aligné sur celui de la Sonde.
   @protected
   void receiveRfScan(RfScanResult result) {
     final duplicate = rfScans.any(
@@ -169,15 +132,13 @@ mixin RfScanSession on FeedBase {
     if (duplicate) return;
     rfScans.insert(0, result);
     if (rfScans.length > rfScanHistoryMax) rfScans.removeLast();
-    final age = clock().difference(result.time);
-    if (age >= rfScanCooldown) return; // reprise d’état : bilan ancien
+    if (!rfScanAvailable) return;
     _rfScanTimeout?.cancel();
     _rfScanCooldownTimer?.cancel();
     rfScanPhase = RfScanPhase.cooldown;
     rfScanStatus = null;
-    final left = age.isNegative ? rfScanCooldown : rfScanCooldown - age;
-    rfScanCooldownUntil = clock().add(left);
-    _rfScanCooldownTimer = Timer(left, () {
+    rfScanCooldownUntil = clock().add(rfScanCooldown);
+    _rfScanCooldownTimer = Timer(rfScanCooldown, () {
       if (disposed || rfScanPhase != RfScanPhase.cooldown) return;
       rfScanPhase = RfScanPhase.idle;
       rfScanCooldownUntil = null;
@@ -197,7 +158,6 @@ mixin RfScanSession on FeedBase {
     rfScanStartedAt = null;
     rfScanCooldownUntil = null;
     rfScanStatus = null;
-    rfScanViaQg = false;
   }
 
   @override

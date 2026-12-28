@@ -10,9 +10,9 @@ import 'tactical.dart';
 /// « ≥ » est absent de NotoSans : nous l’écrivons en toutes lettres.
 const rfCloseLabel = 'Proches (−68 dBm et plus)';
 
-/// Carte « Balayage RF (BLE + Wi-Fi) » : Vue Sonde USB-OTG et Station en
-/// Série (QG). Deux commandes en un geste, progression, bilan lisible
-/// (appareils BLE, clients Wi-Fi, points d’accès séparés) et historique.
+/// Carte « Balayage RF (BLE + Wi-Fi) » : bilan lisible (appareils BLE, clients
+/// Wi-Fi, points d’accès séparés) et historique. En Vue Sonde USB-OTG, deux
+/// commandes en un geste et leur progression ; le QG ne fait que lire.
 class RfScanPanel extends StatefulWidget {
   const RfScanPanel({required this.feed, super.key});
   final BlindStormFeed feed;
@@ -72,14 +72,14 @@ class _RfScanPanelState extends State<RfScanPanel> {
               const Icon(Icons.wifi_tethering, color: cyan, size: 20),
               const SizedBox(width: 10),
               const Expanded(child: SectionTitle('Balayage RF (BLE + Wi-Fi)')),
-              StatusBadge(badge, color: badgeColor),
+              if (feed.rfScanAvailable) StatusBadge(badge, color: badgeColor),
             ],
           ),
           const SizedBox(height: 6),
           Text(
-            feed.probeSelected
+            feed.rfScanAvailable
                 ? 'Écoute passive 2,4 GHz par la Sonde : BLE puis Wi-Fi, jamais en même temps. Aucune adresse MAC conservée ni transmise.'
-                : 'Commande relayée en LoRa par la Passerelle : BLE puis Wi-Fi sur la Sonde. Aucune adresse MAC conservée ni transmise.',
+                : 'Lancé depuis le Moto, le téléphone branché à la Sonde ; le bilan arrive ici par LoRa. Aucune adresse MAC conservée ni transmise.',
             style: const TextStyle(color: muted, fontSize: 12),
           ),
           if (feed.rfScanAvailable) ...[
@@ -179,10 +179,6 @@ class _RfScanPanelState extends State<RfScanPanel> {
             style: const TextStyle(color: cyan),
           ),
         ),
-        if (feed.rfScanViaQg && status != null) ...[
-          const SizedBox(height: 4),
-          Text(status, style: const TextStyle(color: muted, fontSize: 12)),
-        ],
       ];
     }
     if (phase == RfScanPhase.cooldown) {
@@ -214,15 +210,11 @@ class _RfScanPanelState extends State<RfScanPanel> {
       ];
     }
     if (!feed.canTriggerRfScan) {
-      return [
-        const SizedBox(height: 8),
+      return const [
+        SizedBox(height: 8),
         Text(
-          feed.probeSelected
-              ? 'Port USB fermé · ouvrez la Sonde pour lancer un balayage.'
-              : feed.stationActive
-              ? 'Passerelle déconnectée · balayage impossible.'
-              : 'Station injoignable · balayage impossible.',
-          style: const TextStyle(color: amber, fontSize: 12),
+          'Port USB fermé · ouvrez la Sonde pour lancer un balayage.',
+          style: TextStyle(color: amber, fontSize: 12),
         ),
       ];
     }

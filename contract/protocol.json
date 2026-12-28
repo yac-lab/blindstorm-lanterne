@@ -14,6 +14,7 @@
     "rejected_alert_frames": "Trames refusées par les trois couches, avec le statut du firmware.",
     "uplink": "Sonde -> QG : trame LoRa, enveloppe USB de la Passerelle, puis message de la Station.",
     "app_commands": "App -> Station : commande WebSocket, ligne écrite sur l'USB de la Passerelle, puis trame LoRa vers la Sonde.",
+    "retired_commands": "Commandes que l'app n'envoie plus et que la Station refuse. La Passerelle comprend encore leur ligne USB, et la Sonde leur trame LoRa : à retirer de `src/` au prochain flash.",
     "phone_lines": "Téléphone -> Sonde : lignes écrites par l'app sur l'USB-OTG.",
     "station_messages": "Station -> app : messages WebSocket complets. Ceux qui naissent d'une trame sont dans `alert_frames` et `uplink`."
   },
@@ -41,7 +42,7 @@
     "voice_interval_ms": 4000,
     "message_dedup_ms": 5000,
     "message_cooldown_ms": 3000,
-    "rf_scan_dedup_ms": 5000,
+    "rf_scan_result_dedup_ms": 20000,
     "rf_scan_cooldown_ms": 10000,
     "alerts_kept": 30,
     "messages_kept": 20,
@@ -184,7 +185,10 @@
       "json": {"type": "send_operator_message", "text": "Évacuez la zone"},
       "usb_line": "MSG:Évacuez la zone\n",
       "lora": "fe4e002a10c38976616375657a206c61207a6f6e654d6d"
-    },
+    }
+  },
+
+  "retired_commands": {
     "rf_scan_fast": {
       "json": {"type": "trigger_rf_scan", "mode": "fast"},
       "usb_line": "SCAN_RF:FAST\n",
@@ -281,10 +285,6 @@
         "timestamp_ms": 1764950000000, "rssi": null, "snr": null
       }
     },
-    "rf_scan_requested": {
-      "version": 1, "type": "rf_scan_status", "mode": "serial", "timestamp_ms": 1764950000000,
-      "data": {"state": "requested", "mode": "full", "timestamp_ms": 1764950000000}
-    },
     "error_serial_lost": {
       "version": 1, "type": "error", "mode": "serial", "timestamp_ms": 1764950000000,
       "data": {"code": "serial_lost"}
@@ -300,18 +300,6 @@
     "error_operator_message_failed": {
       "version": 1, "type": "error", "mode": "serial", "timestamp_ms": 1764950000000,
       "data": {"code": "operator_message_failed", "reason": "Passerelle non connectée"}
-    },
-    "error_rf_scan_invalid": {
-      "version": 1, "type": "error", "mode": "serial", "timestamp_ms": 1764950000000,
-      "data": {"code": "rf_scan_invalid", "reason": "Mode de balayage inconnu (fast ou full)"}
-    },
-    "error_rf_scan_failed": {
-      "version": 1, "type": "error", "mode": "serial", "timestamp_ms": 1764950000000,
-      "data": {"code": "rf_scan_failed", "reason": "Passerelle non connectée"}
-    },
-    "error_rf_scan_cooldown": {
-      "version": 1, "type": "error", "mode": "serial", "timestamp_ms": 1764950000000,
-      "data": {"code": "rf_scan_cooldown", "reason": "Balayage déjà demandé, réessayez dans 10 s"}
     }
   }
 }

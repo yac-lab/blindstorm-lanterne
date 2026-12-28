@@ -20,7 +20,7 @@ from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Request, Response
 
 from analysis import SessionAnalyzer, SessionJournal, describe
-from rf_scan import RfScanDeduplicator, RfScanResult, scan_command
+from rf_scan import RfScanDeduplicator, RfScanResult
 from alert_episodes import AlertEpisodes
 from alert_frame import DIST_UNKNOWN, AlertClass, AlertFrameV2
 from captures import CLASSES, STATION_DIR, load_captures
@@ -49,8 +49,9 @@ RESUME_OPERATOR_MESSAGES = 20  # messages terrain (LoRa) rejoués à un nouveau 
 OPERATOR_DEDUP_SECONDS = 5     # absorbe la double émission LoRa d'un message
 OPERATOR_COOLDOWN_SECONDS = 3  # même délai anti-rafale que l'interface (`operatorCooldown`)
 RESUME_RF_SCANS = 10           # bilans de balayage RF rejoués à un nouveau client
-RF_SCAN_DEDUP_SECONDS = 5      # absorbe la double émission LoRa d'un bilan FE 4F
-RF_SCAN_COOLDOWN_SECONDS = 10  # même délai anti-rafale que la Sonde (kRfScanCooldownMs)
+# Absorbe la double émission LoRa d'un bilan FE 4F : la seconde attend parfois derrière
+# des alertes et des messages, 15 s au plus (kTacticalTtlMs).
+RF_SCAN_DEDUP_SECONDS = 20
 JOURNAL_DIR = STATION_DIR.parent / "data" / "sessions"
 SERIAL_CLASS = {
     AlertClass.NONE: "absent",
@@ -82,7 +83,6 @@ class Station:
         self.operator_dedup = MessageDeduplicator(OPERATOR_DEDUP_SECONDS)
         self.recent_rf_scans: deque[str] = deque(maxlen=RESUME_RF_SCANS)
         self.rf_scan_dedup = RfScanDeduplicator(RF_SCAN_DEDUP_SECONDS)
-        self.last_rf_trigger = float("-inf")
         self.last_operator_send = float("-inf")
         self.refused_origin: str | None = None
         # Port Série de la Passerelle ouvert par read_serial() ; les écritures QG -> Sonde
@@ -241,11 +241,6 @@ class Station:
                     if error is not None:
                         await socket.send(self.message("error", error))
                     continue
-                if kind == "trigger_rf_scan":
-                    error = await self.trigger_rf_scan(command.get("mode"))
-                    if error is not None:
-                        await socket.send(self.message("error", error))
-                    continue
                 scenario = command.get("scenario") if kind == "set_scenario" else None
                 if self.mode == "replay" and isinstance(scenario, str) and scenario in SCENARIOS:
                     if scenario != self.scenario:
@@ -328,33 +323,6 @@ class Station:
         self.publish("rf_scan_result", data)
         self.record("rf_scan_result", data)
         return True
-
-    async def trigger_rf_scan(self, mode: object) -> dict | None:
-        """QG -> Sonde : écrivons `SCAN_RF:FAST|FULL` sur l'USB de la Passerelle, qui
-        émet la commande FE 50 deux fois en LoRa (sans accusé de réception radio).
-        Délai anti-rafale de 10 s. Retourne l'erreur destinée au seul demandeur."""
-        try:
-            line = scan_command(mode)
-        except ValueError as error:
-            return {"code": "rf_scan_invalid", "reason": str(error)}
-        if self.mode != "serial" or self.serial_connection is None:
-            return {"code": "rf_scan_failed", "reason": "Passerelle non connectée"}
-        now = time.monotonic()
-        if now - self.last_rf_trigger < RF_SCAN_COOLDOWN_SECONDS:
-            wait = RF_SCAN_COOLDOWN_SECONDS - (now - self.last_rf_trigger)
-            return {"code": "rf_scan_cooldown", "reason": f"Balayage déjà demandé, réessayez dans {wait:.0f} s"}
-        self.last_rf_trigger = now
-        try:
-            await asyncio.to_thread(self.write_serial, line)
-        except (serial.SerialException, OSError) as error:
-            self.last_rf_trigger = float("-inf")
-            print(f"Balayage RF non transmis — {error}", flush=True)
-            return {"code": "rf_scan_failed", "reason": "Écriture USB impossible"}
-        self.publish("rf_scan_status", {
-            "state": "requested", "mode": mode,
-            "timestamp_ms": time.time_ns() // 1_000_000,
-        })
-        return None
 
     def sample(self, data: dict, *, alert: int | None, voice: int | None) -> None:
         """Diffusons une mesure, puis l'alerte à créer et l'annonce due, par leur numéro."""

@@ -54,7 +54,6 @@ class ConstantsTests(ContractTestCase):
         self.assertEqual({label: value for value, label in SERIAL_CLASS.items()}, codes["classification"])
         self.assertEqual(set(SERIAL_CLASS), set(AlertClass))
         self.assertEqual({state.name.lower(): state for state in AlertState}, codes["state"])
-        self.assertEqual(rf_scan.MODES, codes["rf_scan_mode"])
         self.assertEqual(list(main.SCENARIOS), codes["scenario"])
         for module, flags in ((alert_frame, codes["flags"]), (rf_scan, codes["rf_scan_flags"])):
             self.assertEqual({name: getattr(module, f"FLAG_{name.upper()}") for name in flags}, flags)
@@ -70,8 +69,7 @@ class ConstantsTests(ContractTestCase):
             "voice_interval_ms": alert_episodes.VOICE_INTERVAL_MS,
             "message_dedup_ms": main.OPERATOR_DEDUP_SECONDS * 1000,
             "message_cooldown_ms": main.OPERATOR_COOLDOWN_SECONDS * 1000,
-            "rf_scan_dedup_ms": main.RF_SCAN_DEDUP_SECONDS * 1000,
-            "rf_scan_cooldown_ms": main.RF_SCAN_COOLDOWN_SECONDS * 1000,
+            "rf_scan_result_dedup_ms": main.RF_SCAN_DEDUP_SECONDS * 1000,
             "alerts_kept": main.RESUME_ALERTS,
             "messages_kept": main.RESUME_OPERATOR_MESSAGES,
             "rf_scans_kept": main.RESUME_RF_SCANS,
@@ -196,14 +194,10 @@ class StationMessagesTests(ContractTestCase):
             "invalid_command": commands["set_scenario"]["json"],
             "operator_message_invalid": {"type": "send_operator_message", "text": ""},
             "operator_message_failed": commands["operator_message"]["json"],
-            "rf_scan_invalid": {"type": "trigger_rf_scan", "mode": "deep"},
-            "rf_scan_failed": commands["rf_scan_full"]["json"],
         }.items():
             produced[f"error_{name}"] = await self.from_app(station, command)
         station.serial_connection = MagicMock()
         produced["operator_message_sent"] = await self.from_app(station, commands["operator_message"]["json"])
-        produced["rf_scan_requested"] = await self.from_app(station, commands["rf_scan_full"]["json"])
-        produced["error_rf_scan_cooldown"] = await self.from_app(station, commands["rf_scan_full"]["json"])
         station.stop_journal(OSError(errno.ENOSPC, "Disque plein"))
         produced["status_journal_stopped"] = self.sent[-1]
 
@@ -251,6 +245,16 @@ class StationMessagesTests(ContractTestCase):
                 station.serial_connection = MagicMock()
                 await self.from_app(station, command["json"])
                 station.serial_connection.write.assert_called_once_with(command["usb_line"].encode("utf-8"))
+
+    async def test_retired_commands_are_refused(self):
+        """Une page restée ouverte peut encore les envoyer : rien ne part vers la Sonde."""
+        for name, command in PROTOCOL["retired_commands"].items():
+            with self.subTest(name):
+                station = Station("serial", None)
+                station.serial_connection = MagicMock()
+                self.assertSameJson(await self.from_app(station, command["json"]),
+                                    PROTOCOL["station_messages"]["error_invalid_command"])
+                station.serial_connection.write.assert_not_called()
 
     def test_no_message_outside_the_contract(self):
         """Un type ou un code d'erreur ajouté à la Station doit d'abord entrer au contrat."""

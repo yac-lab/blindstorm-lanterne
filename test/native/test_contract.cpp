@@ -185,7 +185,6 @@ void test_contract_limits(bs::test::SuiteContext& ctx) {
         {"heartbeat_ms", engine.heartbeat_ms},
         {"alert_ms", engine.alert_cooldown_ms},
         {"message_dedup_ms", bs::hw::kTacticalDedupMs},
-        {"rf_scan_dedup_ms", bs::hw::kRfScanCmdDedupMs},
         {"rf_scan_cooldown_ms", bs::hw::kRfScanCooldownMs},
     };
     const Json limits = section("limits");
@@ -193,6 +192,10 @@ void test_contract_limits(bs::test::SuiteContext& ctx) {
         ctx.current_name = limit.name;
         BS_TEST_CHECK(ctx, limits[limit.name].integer() == limit.value);
     }
+    // La seconde émission d'un bilan part au plus tard à la fin de vie de la file.
+    ctx.current_name = "rf_scan_result_dedup_ms";
+    BS_TEST_CHECK(ctx, limits["rf_scan_result_dedup_ms"].integer() >
+                           static_cast<int64_t>(bs::hw::kTacticalTtlMs));
     // Un seul battement perdu ne doit pas faire passer la Sonde pour muette.
     ctx.current_name = "silence_ms";
     BS_TEST_CHECK(ctx, limits["silence_ms"].integer() > 2 * static_cast<int64_t>(engine.heartbeat_ms));
@@ -394,15 +397,16 @@ UsbLine readLine(const Json& line) noexcept {
     return read;
 }
 
-void test_contract_app_commands(bs::test::SuiteContext& ctx) {
-    const Json cases = section("app_commands");
+// Chaque ligne écrite sur l'USB de la Passerelle devient la trame LoRa du contrat.
+void checkGatewayLines(bs::test::SuiteContext& ctx, const char* commands) {
+    const Json cases = section(commands);
     size_t transmitted = 0U;
     for (size_t i = 0U; i < cases.size(); ++i) {
         const Json line = cases.at(i)["usb_line"];
         if (line.missing()) {
             continue; // commande traitée par la Station seule
         }
-        ctx.current_name = caseName("app_commands", i);
+        ctx.current_name = caseName(commands, i);
         const Bytes lora = hexOf(cases.at(i)["lora"]);
         const uint8_t seq = lora.data[3]; // compteur de la Passerelle
         UsbLine read = readLine(line);
@@ -429,6 +433,11 @@ void test_contract_app_commands(bs::test::SuiteContext& ctx) {
         ++transmitted;
     }
     BS_TEST_CHECK(ctx, transmitted > 0U);
+}
+
+void test_contract_app_commands(bs::test::SuiteContext& ctx) {
+    checkGatewayLines(ctx, "app_commands");
+    checkGatewayLines(ctx, "retired_commands");
 }
 
 void test_contract_phone_lines(bs::test::SuiteContext& ctx) {

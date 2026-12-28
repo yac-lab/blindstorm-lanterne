@@ -62,8 +62,7 @@ mixin OperatorChannel on FeedBase, RfScanSession {
       canComposeToProbe &&
       stationActive &&
       stationSerialConnected &&
-      !operatorCoolingDown &&
-      !rfScanActive;
+      !operatorCoolingDown;
 
   /// Écrit `MSG:<texte>` + LF sur le port USB-OTG ouvert : la Sonde émet le
   /// message en LoRa (deux fois, sans accusé de réception radio). Vrai si

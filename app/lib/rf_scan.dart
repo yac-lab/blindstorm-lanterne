@@ -6,7 +6,7 @@ import 'alert_frame.dart';
 
 // -----------------------------------------------------------------------------
 // Balayage RF passif à la demande (BLE + Wi-Fi 2,4 GHz) : bilan `FE 4F`
-// (16 octets, `src/core/rf_scan_frame.h`), commandes `SCAN_RF:FAST|FULL`.
+// (16 octets, `src/core/rf_scan_frame.h`), lignes USB `SCAN_RF:FAST|FULL`.
 // Contrats AlertFrameV2, `FE 4D` et `FE 4E` inchangés.
 // -----------------------------------------------------------------------------
 
@@ -45,9 +45,6 @@ enum RfScanMode {
   /// Durée estimée côté Sonde (BLE + Wi-Fi + init du pilote).
   final Duration estimate;
 
-  /// Valeur WebSocket (`trigger_rf_scan`).
-  String get wire => name;
-
   /// Ligne USB lue par la Sonde : `SCAN_RF:FAST` ou `SCAN_RF:FULL` + LF.
   Uint8List get command =>
       Uint8List.fromList(ascii.encode('SCAN_RF:${name.toUpperCase()}\n'));
@@ -60,7 +57,8 @@ enum RfScanMode {
   }
 }
 
-/// Origine d’un balayage : téléphone (USB-OTG) ou QG (trame `FE 50`).
+/// Origine d’un balayage : téléphone (USB-OTG). `qg` : ancienne commande du QG,
+/// retirée, que le firmware sait encore signaler.
 enum RfScanOrigin {
   probe('Moto'),
   qg('QG');

@@ -637,17 +637,15 @@ class VoiceTests(unittest.TestCase):
 
 
 # -----------------------------------------------------------------------------
-# Balayage RF passif à la demande (FE 4F / FE 50 / FE 53)
+# Bilans de balayage RF passif (FE 4F / FE 53)
 # -----------------------------------------------------------------------------
 
-from main import RESUME_RF_SCANS  # noqa: E402
+from main import RESUME_RF_SCANS, RF_SCAN_DEDUP_SECONDS  # noqa: E402
 from rf_scan import (  # noqa: E402
-    RfScanDeduplicator, RfScanResult, decode_rf_scan, decode_rf_scan_cmd, decode_rf_scan_relay,
-    encode_rf_scan, encode_rf_scan_cmd, encode_rf_scan_relay, scan_command,
+    RfScanResult, decode_rf_scan, decode_rf_scan_relay, encode_rf_scan, encode_rf_scan_relay,
 )
 
 RF_GOLDEN = bytes.fromhex(PROTOCOL["uplink"]["rf_scan_full"]["lora"])
-RF_CMD_GOLDEN = bytes.fromhex(PROTOCOL["app_commands"]["rf_scan_full"]["lora"])
 RF_RELAY_GOLDEN = bytes.fromhex(PROTOCOL["uplink"]["rf_scan_full"]["usb"])
 
 
@@ -661,8 +659,6 @@ class RfScanFrameTests(unittest.TestCase):
         result = decode_rf_scan(RF_GOLDEN)
         self.assertEqual((result.ble_max_rssi, result.wifi_max_rssi), (-58, -62))
         self.assertEqual((result.mode, result.triggered_by), ("full", "qg"))
-        self.assertEqual(encode_rf_scan_cmd(0, 42, "full"), RF_CMD_GOLDEN)
-        self.assertEqual(decode_rf_scan_cmd(RF_CMD_GOLDEN), (0, 42, "full"))
         self.assertEqual(encode_rf_scan_relay(RF_GOLDEN, -97, -30), RF_RELAY_GOLDEN)
         relayed = decode_rf_scan_relay(RF_RELAY_GOLDEN)
         self.assertEqual((relayed.rssi_dbm, relayed.snr_db, relayed.scan_seq), (-97, -7.5, 42))
@@ -688,12 +684,6 @@ class RfScanFrameTests(unittest.TestCase):
                 encode_rf_scan(bad)
         with self.assertRaises(ValueError):
             decode_rf_scan(RF_GOLDEN[:15])
-        bad_mode = bytearray(RF_CMD_GOLDEN)
-        bad_mode[4] = 2
-        with self.assertRaises(ValueError):
-            decode_rf_scan_cmd(bad_mode)
-        with self.assertRaises(ValueError):
-            decode_rf_scan(RF_CMD_GOLDEN)
 
     def test_never_confused_with_other_contracts(self):
         with self.assertRaises(ValueError):
@@ -716,18 +706,6 @@ class RfScanFrameTests(unittest.TestCase):
         corrupted = bytearray(RF_RELAY_GOLDEN)
         corrupted[-1] ^= 0xFF
         self.assertEqual(GatewayStream().feed(bytes(corrupted) + alert), [FRAME])
-
-    def test_scan_command_and_deduplicator(self):
-        self.assertEqual(scan_command("fast"), b"SCAN_RF:FAST\n")
-        self.assertEqual(scan_command("full"), b"SCAN_RF:FULL\n")
-        for mode in ("FAST", "", None, 1):
-            with self.subTest(mode=mode), self.assertRaises(ValueError):
-                scan_command(mode)
-        dedup = RfScanDeduplicator(5.0)
-        self.assertTrue(dedup.accept(rf_result(), 0.0))
-        self.assertFalse(dedup.accept(rf_result(), 0.4))
-        self.assertTrue(dedup.accept(rf_result(node=2), 0.5))
-        self.assertTrue(dedup.accept(rf_result(), 5.0))
 
 
 class RfScanStationTests(unittest.IsolatedAsyncioTestCase):
@@ -778,46 +756,13 @@ class RfScanStationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual({event["type"] for event in events[1:]}, {"rf_scan_result"})
         self.assertEqual([event["data"]["scan_seq"] for event in events[1:]], list(range(3, 13)))
 
-    async def test_trigger_rf_scan_written_to_gateway_with_cooldown(self):
+    def test_repeated_result_counts_once(self):
+        """La seconde émission d'un bilan attend parfois 15 s derrière d'autres trames."""
         station = Station("serial", None)
-        station.serial_connection = MagicMock()
-        async with serve(station.handle, "127.0.0.1", 0) as server:
-            port = server.sockets[0].getsockname()[1]
-            url = f"ws://127.0.0.1:{port}"
-            async with connect(url) as sender, connect(url) as watcher, asyncio.timeout(5):
-                for socket in (sender, watcher):
-                    await socket.recv()
-                await sender.send(json.dumps({"type": "trigger_rf_scan", "mode": "full"}))
-                for socket in (sender, watcher):
-                    event = json.loads(await socket.recv())
-                    self.assertEqual(event["type"], "rf_scan_status")
-                    self.assertEqual((event["data"]["state"], event["data"]["mode"]),
-                                     ("requested", "full"))
-                    self.assertIsInstance(event["data"]["timestamp_ms"], int)
-                station.serial_connection.write.assert_called_once_with(b"SCAN_RF:FULL\n")
-                # Anti-rafale 10 s : refus au seul demandeur, aucune écriture.
-                await sender.send(json.dumps({"type": "trigger_rf_scan", "mode": "fast"}))
-                error = json.loads(await sender.recv())
-                self.assertEqual((error["type"], error["data"]["code"]), ("error", "rf_scan_cooldown"))
-                self.assertEqual(station.serial_connection.write.call_count, 1)
-                # Mode invalide.
-                await sender.send(json.dumps({"type": "trigger_rf_scan", "mode": "deep"}))
-                error = json.loads(await sender.recv())
-                self.assertEqual(error["data"]["code"], "rf_scan_invalid")
-                with self.assertRaises(TimeoutError):
-                    async with asyncio.timeout(0.3):
-                        await watcher.recv()
-        # Délai écoulé : nouvelle demande acceptée.
-        station.last_rf_trigger -= 10
-        self.assertIsNone(await station.trigger_rf_scan("fast"))
-        station.serial_connection.write.assert_called_with(b"SCAN_RF:FAST\n")
-        # Passerelle absente ou écriture en échec : refus, délai non consommé.
-        station.serial_connection = None
-        self.assertEqual((await station.trigger_rf_scan("fast"))["code"], "rf_scan_failed")
-        station.serial_connection = MagicMock()
-        station.serial_connection.write.side_effect = serial.SerialTimeoutException("Write timeout")
-        station.last_rf_trigger = float("-inf")
-        self.assertEqual((await station.trigger_rf_scan("fast"))["code"], "rf_scan_failed")
-        self.assertEqual(station.last_rf_trigger, float("-inf"))
-        self.assertEqual((await Station("replay", "auto").trigger_rf_scan("fast"))["code"],
-                         "rf_scan_failed")
+        for now, result, published in (
+            (0, rf_result(), True), (9, rf_result(), False), (15, rf_result(), False),
+            (15, rf_result(43), True), (15, rf_result(node=2), True),
+            (RF_SCAN_DEDUP_SECONDS, rf_result(), True),
+        ):
+            with self.subTest(now=now, node=result.node_id, seq=result.scan_seq):
+                self.assertEqual(station.rf_scan_result(result, now), published)

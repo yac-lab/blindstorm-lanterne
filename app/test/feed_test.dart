@@ -287,7 +287,6 @@ void main() {
             // Les commandes restent visibles, mais n’envoient plus rien.
             expect(h.feed.serialMode, isTrue);
             expect(h.feed.canSendToProbe, isFalse);
-            expect(h.feed.canTriggerRfScan, isFalse);
             expect(h.feed.demoOffered, isFalse, reason: 'elle les effacerait');
           },
         );

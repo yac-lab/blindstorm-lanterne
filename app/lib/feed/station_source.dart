@@ -24,12 +24,6 @@ mixin StationSource on FeedBase, VoiceQueue, RfScanSession, OperatorChannel {
   /// Au-delà, une évaluation temporelle n’est plus présentée comme actuelle.
   static const assessmentMaxAge = Duration(seconds: 10);
 
-  static const _rfScanErrors = {
-    'rf_scan_invalid',
-    'rf_scan_failed',
-    'rf_scan_cooldown',
-  };
-
   Scenario? stationScenario;
   bool connecting = false;
 
@@ -204,13 +198,6 @@ mixin StationSource on FeedBase, VoiceQueue, RfScanSession, OperatorChannel {
             // Bilan relayé par la Passerelle (FE 53) ; la reprise d’état les
             // rejoue du plus ancien au plus récent.
             receiveRfScan(RfScanResult.fromStation(data));
-          case 'rf_scan_status' when data['state'] == 'requested':
-            rfScanRequested(RfScanMode.fromWire(data['mode']));
-          case 'error' when _rfScanErrors.contains(data['code']):
-            final reason = data['reason'];
-            failRfScan(
-              'Balayage non lancé${reason is String ? ' · $reason' : ''}.',
-            );
           case 'error'
               when data['code'] == 'operator_message_invalid' ||
                   data['code'] == 'operator_message_failed':

@@ -33,9 +33,6 @@ const qgDeliveryNote = 'Transmis à la Passerelle · sans AR radio';
     if (!feed.stationSerialConnected) {
       return ('Passerelle déconnectée · envoi impossible.', true);
     }
-    if (feed.rfScanActive) {
-      return ('Balayage RF en cours · la Sonde n’écoute pas la LoRa.', true);
-    }
   }
   return (feed.operatorStatus, feed.operatorFailed);
 }

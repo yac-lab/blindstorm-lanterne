@@ -92,10 +92,9 @@ class DiagnosticView extends StatelessWidget {
       // Masquage logiciel des capteurs : Sonde USB-OTG seulement.
       if (feed.sensorMuteAvailable) SensorMutePanel(feed: feed),
       if (feed.probeSelected) _usbDiagnostics(),
-      // Balayage RF passif à la demande (BLE + Wi-Fi) : Sonde USB-OTG et
-      // Station en Série ; absent en Démo.
-      if (feed.rfScanAvailable || feed.rfScans.isNotEmpty)
-        RfScanPanel(feed: feed),
+      // Bilans RF (BLE + Wi-Fi) : Sonde USB-OTG, qui lance le balayage, et
+      // Station en Série ; absents en Démo.
+      if (feed.serialMode) RfScanPanel(feed: feed),
     ];
     final column = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,

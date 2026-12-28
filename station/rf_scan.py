@@ -1,6 +1,6 @@
 """Décodons les bilans de balayage RF passif (BLE + Wi-Fi) relayés par la Passerelle
-et préparons la commande du QG (miroir de `src/core/rf_scan_frame.h`), sans toucher
-aux contrats AlertFrameV2, FE 4D, FE 4E ni FE 52."""
+(miroir de `src/core/rf_scan_frame.h`), sans toucher aux contrats AlertFrameV2, FE 4D,
+FE 4E ni FE 52. Un balayage se lance depuis le téléphone branché à la Sonde."""
 
 from dataclasses import dataclass
 from struct import Struct
@@ -10,10 +10,8 @@ from alert_frame import crc16_ccitt_false
 
 MAGIC0 = 0xFE
 RESULT_MAGIC = bytes((MAGIC0, 0x4F))  # RfScanFrame (Sonde -> QG / téléphone)
-CMD_MAGIC = bytes((MAGIC0, 0x50))     # RfScanCmdFrame (QG -> Sonde)
 RELAY_MAGIC = bytes((MAGIC0, 0x53))   # RfScanRelay (USB de la Passerelle)
 FRAME_SIZE = 16
-CMD_SIZE = 7
 RELAY_HEADER = 5                      # magic, rssi_dbm (int16 LE), snr_qdb (int8)
 RELAY_SIZE = RELAY_HEADER + FRAME_SIZE
 RSSI_NONE = -127
@@ -26,13 +24,9 @@ FLAG_FROM_QG = 0x08
 FLAG_PARTIAL = 0x10
 FLAG_MASK = 0x1F
 
-MODES = {"fast": 0, "full": 1}
-MODE_NAMES = {value: name for name, value in MODES.items()}
-
 _FRAME = Struct("<2sBBBBBBbBBbBBH")
-_CMD = Struct("<2sBBBH")
 _RELAY_HEAD = Struct("<2shb")
-assert _FRAME.size == FRAME_SIZE and _CMD.size == CMD_SIZE
+assert _FRAME.size == FRAME_SIZE
 
 
 @dataclass(frozen=True)
@@ -111,25 +105,6 @@ def decode_rf_scan(data: bytes | bytearray | memoryview) -> RfScanResult:
                         wifi, wifi_close, wifi_rssi, aps, channels)
 
 
-def encode_rf_scan_cmd(target_node_id: int, cmd_seq: int, mode: str) -> bytes:
-    body = _CMD.pack(CMD_MAGIC, target_node_id, cmd_seq, MODES[mode], 0)[:CMD_SIZE - 2]
-    return body + crc16_ccitt_false(body).to_bytes(2, "little")
-
-
-def decode_rf_scan_cmd(data: bytes | bytearray | memoryview) -> tuple[int, int, str]:
-    data = bytes(data)
-    if len(data) != CMD_SIZE:
-        raise ValueError("Taille de commande RF invalide")
-    magic, target, cmd_seq, mode, crc = _CMD.unpack(data)
-    if magic != CMD_MAGIC:
-        raise ValueError("Magic de commande RF invalide")
-    if crc != crc16_ccitt_false(data[:CMD_SIZE - 2]):
-        raise ValueError("CRC de commande RF invalide")
-    if mode not in MODE_NAMES:
-        raise ValueError("Mode de commande RF invalide")
-    return target, cmd_seq, MODE_NAMES[mode]
-
-
 def encode_rf_scan_relay(frame: bytes, rssi_dbm: int, snr_qdb: int) -> bytes:
     decode_rf_scan(frame)
     return _RELAY_HEAD.pack(RELAY_MAGIC, rssi_dbm, snr_qdb) + bytes(frame)
@@ -158,18 +133,11 @@ def relay_size(buffer: bytearray) -> int | None:
     return RELAY_SIZE
 
 
-def scan_command(mode: object) -> bytes:
-    """Ligne lue par la Passerelle sur son USB : `SCAN_RF:FAST` ou `SCAN_RF:FULL` + LF."""
-    if mode not in MODES:
-        raise ValueError("Mode de balayage inconnu (fast ou full)")
-    return f"SCAN_RF:{str(mode).upper()}\n".encode("ascii")
-
-
 class RfScanDeduplicator:
     """Ignorons la seconde émission LoRa d'un bilan : même (node_id, scan_seq) reçu
     moins de `window_s` secondes après le premier."""
 
-    def __init__(self, window_s: float = 5.0) -> None:
+    def __init__(self, window_s: float) -> None:
         self.window_s = window_s
         self.seen: dict[tuple[int, int], float] = {}
 
