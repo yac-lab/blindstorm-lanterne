@@ -8,6 +8,7 @@ int run_hand_detector_tests() noexcept;
 int run_probe_engine_tests() noexcept;
 int run_robustness_tests() noexcept;
 int run_tactical_msg_tests() noexcept;
+int run_lora_arbiter_tests() noexcept;
 int run_rf_scan_tests() noexcept;
 int run_contract_tests() noexcept;
 
@@ -21,6 +22,7 @@ int main() {
     failures += run_probe_engine_tests();
     failures += run_robustness_tests();
     failures += run_tactical_msg_tests();
+    failures += run_lora_arbiter_tests();
     failures += run_rf_scan_tests();
     failures += run_contract_tests();
     return (failures == 0) ? 0 : 1;

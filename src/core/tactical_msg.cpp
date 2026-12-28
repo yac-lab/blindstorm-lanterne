@@ -310,6 +310,57 @@ bool LoraTurnTaking::channelAllows(bool rx_busy, uint32_t now_ms) noexcept {
 }
 
 // ----------------------------------------------------------------------------
+// LoraTxArbiter
+// ----------------------------------------------------------------------------
+
+void LoraTxArbiter::queueAlert(AlertFrameV2& frame, bool replaces_waiting) noexcept {
+    if (replaces_waiting && queued_knock_) {
+        frame.flags |= kAlertFlagPiezoShock;
+        if (frame.piezo_shock < queued_piezo_) {
+            frame.piezo_shock = queued_piezo_;
+        }
+    }
+    queued_knock_ = (frame.flags & kAlertFlagPiezoShock) != 0U;
+    queued_piezo_ = frame.piezo_shock;
+    queued_state_ = static_cast<AlertState>(frame.tinyml_state);
+    queued_class_ = static_cast<AlertClass>(frame.tinyml_class);
+    const bool raised = queued_state_ > sent_state_;
+    const bool other_class =
+        (queued_state_ == AlertState::Confirmed) && (queued_class_ != sent_class_);
+    queued_is_news_ = raised || other_class || queued_knock_;
+}
+
+LoraTxArbiter::Turn LoraTxArbiter::next(bool alert_waiting, bool message_waiting) const noexcept {
+    if (!message_waiting) {
+        return alert_waiting ? Turn::Alert : Turn::None;
+    }
+    if (!alert_waiting) {
+        return Turn::Message;
+    }
+    if ((queued_state_ == AlertState::Idle) || message_sent_last_) {
+        return Turn::Alert;
+    }
+    return (queued_is_news_ && (overtakes_ < kMaxOvertakes)) ? Turn::Alert : Turn::Message;
+}
+
+void LoraTxArbiter::noteAlertSent(bool message_waiting) noexcept {
+    sent_state_ = queued_state_;
+    sent_class_ = queued_class_;
+    queued_is_news_ = false;
+    message_sent_last_ = false;
+    if (!message_waiting) {
+        overtakes_ = 0U;
+    } else if (overtakes_ < kMaxOvertakes) {
+        ++overtakes_;
+    }
+}
+
+void LoraTxArbiter::noteMessageSent() noexcept {
+    message_sent_last_ = true;
+    overtakes_ = 0U;
+}
+
+// ----------------------------------------------------------------------------
 // TacticalCommandParser
 // ----------------------------------------------------------------------------
 

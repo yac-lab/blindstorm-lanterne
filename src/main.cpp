@@ -181,6 +181,7 @@ uint8_t g_pending[bs::core::kAlertFrameSize];
 uint32_t g_pending_ms = 0U;
 uint32_t g_lora_expired = 0U;
 bool g_has_pending = false;
+bs::core::LoraTxArbiter g_arbiter; // Trame en attente ou message : à qui la radio ?
 
 // Sens retour : trames FE 4E du QG, dédupliquées (msg_seq, 5 s) puis recopiées
 // telles quelles sur l'USB-OTG pour le téléphone.
@@ -384,7 +385,7 @@ void feedPiezo(uint16_t peak, uint16_t level, uint32_t now_ms) {
 bs::core::RfScanSession g_scan(kProbeNodeId);
 bs::core::RfScanOutcome g_scan_outcome;
 bs::core::TacticalDedup g_scan_dedup(bs::hw::kRfScanCmdDedupMs); // FE 50 répétée (cmd_seq)
-// Bilan FE 4F : 2 émissions LoRa (même scan_seq), après toute Trame d'alerte en attente.
+// Bilan FE 4F : 2 émissions LoRa (même scan_seq), à tour de rôle avec les Trames d'alerte.
 bs::core::TacticalTxQueue g_scan_tx(bs::hw::kRfScanResultRepeatMs, bs::hw::kTacticalTtlMs);
 bs::hal::WifiPassiveScanner g_wifi;
 bs::hal::ScanOled g_oled;
@@ -642,22 +643,13 @@ void mirrorRadarRawToUsb(const uint8_t* data, size_t len) {
 #endif
 
 void serviceLora(uint32_t now_ms) {
-    if (g_has_pending) {
-        if ((now_ms - g_pending_ms) > bs::hw::kLoraPendingTtlMs) {
-            g_has_pending = false; // radio en panne ou occupée trop longtemps
-            ++g_lora_expired;
-            g_turns.idle();
-            return;
-        }
-        if (mayTransmit(now_ms, false) && g_lora.send(g_pending, sizeof(g_pending), now_ms)) {
-            g_has_pending = false;
-            g_turns.noteTxStarted();
-            g_engine.notifyTxStarted(now_ms); // cooldown mesuré depuis le départ TX réel
-        }
-        return; // la Trame d'alerte passe toujours avant un message
+    if (g_has_pending && (now_ms - g_pending_ms) > bs::hw::kLoraPendingTtlMs) {
+        g_has_pending = false; // radio en panne ou occupée trop longtemps
+        ++g_lora_expired;
+        g_turns.idle();
+        return;
     }
-    // Message tactique puis bilan de balayage RF : seulement quand aucune Trame d'alerte
-    // n'attend la radio.
+    // Message tactique, puis bilan de balayage RF.
     size_t len = 0U;
     bs::core::TacticalTxQueue* queue = &g_msg_tx;
     const uint8_t* msg = g_msg_tx.due(now_ms, len);
@@ -665,13 +657,26 @@ void serviceLora(uint32_t now_ms) {
         queue = &g_scan_tx;
         msg = g_scan_tx.due(now_ms, len);
     }
-    if (msg == nullptr) {
-        g_turns.idle();
-        return;
-    }
-    if (mayTransmit(now_ms, false) && g_lora.send(msg, len, now_ms)) {
-        queue->markSent(now_ms);
-        g_turns.noteTxStarted();
+    const bool msg_waiting = (msg != nullptr);
+    switch (g_arbiter.next(g_has_pending, msg_waiting)) {
+        case bs::core::LoraTxArbiter::Turn::Alert:
+            if (mayTransmit(now_ms, false) && g_lora.send(g_pending, sizeof(g_pending), now_ms)) {
+                g_has_pending = false;
+                g_turns.noteTxStarted();
+                g_arbiter.noteAlertSent(msg_waiting);
+                g_engine.notifyTxStarted(now_ms); // cooldown mesuré depuis le départ TX réel
+            }
+            break;
+        case bs::core::LoraTxArbiter::Turn::Message:
+            if (mayTransmit(now_ms, false) && g_lora.send(msg, len, now_ms)) {
+                queue->markSent(now_ms);
+                g_turns.noteTxStarted();
+                g_arbiter.noteMessageSent();
+            }
+            break;
+        case bs::core::LoraTxArbiter::Turn::None:
+            g_turns.idle();
+            break;
     }
 }
 
@@ -741,9 +746,11 @@ void probeLoop(uint32_t now_ms) {
     if (g_engine.poll(now_ms, frame) &&
         bs::core::encodeAlertFrame(frame, encoded, sizeof(encoded)) == bs::core::AlertFrameStatus::Ok) {
         mirrorToUsb(encoded);
-        memcpy(g_pending, encoded, sizeof(g_pending));
+        // Après le miroir : le téléphone a déjà reçu le coup d'une Trame remplacée, pas le QG.
+        g_arbiter.queueAlert(frame, g_has_pending);
+        g_has_pending = bs::core::encodeAlertFrame(frame, g_pending, sizeof(g_pending)) ==
+                        bs::core::AlertFrameStatus::Ok;
         g_pending_ms = now_ms;
-        g_has_pending = true;
     }
     serviceLora(now_ms);
 }

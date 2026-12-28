@@ -7,6 +7,7 @@
 #include <array>
 
 #include "config.h"
+#include "core/alert_frame.h"
 
 namespace bs::core {
 
@@ -204,6 +205,55 @@ private:
     bool has_peer_ = false;
     bool waiting_ = false;
     bool rx_waiting_ = false;
+};
+
+// ----------------------------------------------------------------------------
+// Sonde : à qui la radio ? Trames d'alerte et messages (FE 4D, bilan FE 4F) se partagent
+// un seul émetteur.
+//
+// Au repos, la Trame passe d'abord : un battement toutes les kLoraHeartbeatMs laisse largement
+// la place aux messages. En alerte, la Trame suivante est prête (kLoraAlertCooldownMs) avant
+// que la radio ne soit libre (~371 ms d'émission + kLoraListenAfterTxMs) : servir toujours la
+// Trame d'abord retenait les messages jusqu'à leur expiration. Quand les deux attendent :
+//  - chacun son tour : un message part juste après une Trame, puis une Trame repasse avant
+//    le message suivant ; une rafale de messages n'affame donc jamais les Trames ;
+//  - une nouvelle alerte ou un coup passe d'abord, kMaxOvertakes Trames de suite au plus :
+//    des coups sans fin ne retiennent pas non plus les messages.
+// ----------------------------------------------------------------------------
+
+class LoraTxArbiter {
+public:
+    static constexpr uint8_t kMaxOvertakes = 3U;
+
+    enum class Turn : uint8_t {
+        None = 0,
+        Alert,   // Trame d'alerte en attente
+        Message, // message en attente
+    };
+
+    /// `frame` attend la radio. Si elle remplace une Trame jamais partie (`replaces_waiting`),
+    /// elle en garde le coup : sinon un coup entendu pendant un message n'arriverait pas au QG.
+    /// Nouvelle alerte : état plus élevé, ou autre classe confirmée, que la dernière Trame
+    /// partie en LoRa.
+    void queueAlert(AlertFrameV2& frame, bool replaces_waiting) noexcept;
+
+    /// Prochaine émission, selon ce qui attend.
+    Turn next(bool alert_waiting, bool message_waiting) const noexcept;
+
+    /// L'émission de la Trame, ou du message, vient de démarrer.
+    void noteAlertSent(bool message_waiting) noexcept;
+    void noteMessageSent() noexcept;
+
+private:
+    AlertState queued_state_ = AlertState::Idle;
+    AlertState sent_state_ = AlertState::Idle;
+    AlertClass queued_class_ = AlertClass::None;
+    AlertClass sent_class_ = AlertClass::None;
+    uint16_t queued_piezo_ = 0U; // crête piézo de la Trame en attente
+    uint8_t overtakes_ = 0U;     // Trames parties de suite devant un message en attente
+    bool queued_knock_ = false;
+    bool queued_is_news_ = false;
+    bool message_sent_last_ = false;
 };
 
 // ----------------------------------------------------------------------------
