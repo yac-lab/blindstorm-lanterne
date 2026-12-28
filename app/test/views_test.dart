@@ -221,7 +221,9 @@ void main() {
       expect(find.text('Historique (1)'), findsOneWidget);
       probe.deliver(downlinkBytes('Restez en position'));
       await tester.pump();
-      expect(find.text('Restez en position'), findsOneWidget);
+      final order = find.text('Restez en position');
+      expect(order, findsNWidgets(2), reason: 'bandeau et messages');
+      expect(inBanner(order), findsOneWidget);
       check('consigne du QG');
       await tapAndSettle(tester, find.text('Victime localisée'));
       check('message transmis');

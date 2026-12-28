@@ -315,7 +315,6 @@ void main() {
       addTearDown(() => tester.binding.setSurfaceSize(null));
       final channels = UsbChannels(tester);
       final feed = UsbConsoleFeed();
-      addTearDown(feed.dispose);
       await tester.pumpWidget(host(feed));
       await tester.pump();
       expect(
@@ -339,7 +338,9 @@ void main() {
         reason: 'répétition dédupliquée',
       );
       expect(feed.operatorMessages.single.fromQg, isTrue);
-      expect(find.text('Évacuez la zone'), findsOneWidget);
+      final order = find.text('Évacuez la zone');
+      expect(order, findsNWidgets(2), reason: 'bandeau et messages');
+      expect(inBanner(order), findsOneWidget);
       expect(
         find.text('Aucune consigne du QG · écoute LoRa active.'),
         findsNothing,
@@ -351,6 +352,7 @@ void main() {
         reason: error is FlutterError ? error.toStringDeep() : null,
       );
       await tester.pumpWidget(const SizedBox());
+      feed.dispose();
     },
     variant: android,
   );

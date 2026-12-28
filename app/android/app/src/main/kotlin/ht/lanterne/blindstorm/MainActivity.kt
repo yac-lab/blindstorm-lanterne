@@ -2,6 +2,8 @@ package ht.lanterne.blindstorm
 
 import android.media.AudioAttributes
 import android.media.MediaPlayer
+import android.os.Bundle
+import android.view.WindowManager
 import io.flutter.FlutterInjector
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -11,12 +13,18 @@ import java.io.IOException
 
 /**
  * Lecture locale des quatre MP3 créoles embarqués (canal `blindstorm/voice`),
- * pilotée par le même bouton « Activer / Couper le son » que la Station Web.
+ * pilotée par le même bouton « Activer / Couper le son » que la Station Web,
+ * et écran maintenu allumé tant que l'application est affichée.
  * Aucune permission ni dépendance supplémentaire.
  */
 class MainActivity : FlutterActivity() {
     private var player: MediaPlayer? = null
     private var channel: MethodChannel? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)

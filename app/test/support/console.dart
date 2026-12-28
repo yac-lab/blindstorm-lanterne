@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:blindstorm/feed.dart';
 import 'package:blindstorm/main.dart';
+import 'package:blindstorm/order_banner.dart';
 import 'package:blindstorm/tactical.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -58,6 +59,7 @@ class Bench {
     Size size, {
     double scale = 1,
     EdgeInsets bars = EdgeInsets.zero,
+    bool animated = false,
   }) async {
     await tester.binding.setSurfaceSize(size);
     await tester.pumpWidget(
@@ -67,7 +69,7 @@ class Bench {
         supportedLocales: const [Locale('fr')],
         builder: (context, child) => MediaQuery(
           data: MediaQuery.of(context).copyWith(
-            disableAnimations: true,
+            disableAnimations: !animated,
             textScaler: TextScaler.linear(scale),
             padding: bars,
           ),
@@ -184,6 +186,10 @@ Future<void> tapAndSettle(WidgetTester tester, Finder finder) async {
 /// Élément du panneau ouvert, et non de la vue qui reste dessous.
 Finder inDialog(Finder finder) =>
     find.descendant(of: find.byType(Dialog), matching: finder);
+
+/// Élément du bandeau d’une nouvelle consigne du QG.
+Finder inBanner(Finder finder) =>
+    find.descendant(of: find.byType(OrderBanner), matching: finder);
 
 void expectNoLayoutError(WidgetTester tester, String reason) {
   final error = tester.takeException();

@@ -6,6 +6,7 @@ import 'display_state.dart';
 import 'feed.dart';
 import 'operator_panel.dart';
 import 'operator_view.dart';
+import 'order_banner.dart';
 import 'source_panel.dart';
 import 'status_line.dart';
 import 'tactical.dart';
@@ -49,6 +50,11 @@ class _ConsoleState extends State<Console> {
   /// deux vues : en changer ne coupe et n’efface rien.
   bool _diagnostic = false;
 
+  /// Bandeau d’une consigne du QG, une seule couche au-dessus des deux vues et
+  /// de leurs panneaux.
+  OverlayEntry? _banner;
+  late final AppLifecycleListener _lifecycle;
+
   @override
   void initState() {
     super.initState();
@@ -56,6 +62,15 @@ class _ConsoleState extends State<Console> {
     link = widget.link ?? LinkMonitor();
     feed.addListener(_syncLink);
     _syncLink();
+    _lifecycle = AppLifecycleListener(
+      onShow: () => feed.setAppShown(true),
+      onHide: () => feed.setAppShown(false),
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final banner = OverlayEntry(builder: (_) => OrderBanner(feed: feed));
+      Overlay.of(context).insert(_banner = banner);
+    });
     feed.start();
   }
 
@@ -81,6 +96,10 @@ class _ConsoleState extends State<Console> {
   @override
   void dispose() {
     feed.removeListener(_syncLink);
+    _lifecycle.dispose();
+    _banner
+      ?..remove()
+      ..dispose();
     if (widget.link == null) link.dispose();
     if (widget.feed == null) feed.dispose();
     url.dispose();

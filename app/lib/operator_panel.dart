@@ -168,7 +168,8 @@ class QuickMessages extends StatelessWidget {
         : 'Aucun message terrain reçu · liaison coupée.';
     final color = feed.probeSelected ? qgColor : cyan;
     return Semantics(
-      liveRegion: latest,
+      // Côté Sonde, le bandeau annonce déjà la consigne.
+      liveRegion: latest && !feed.probeSelected,
       child: Container(
         padding: const EdgeInsets.only(left: 9),
         decoration: BoxDecoration(
@@ -436,7 +437,7 @@ class _QgOrderRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Semantics(
-    liveRegion: latest,
+    container: true,
     child: Container(
       padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
       decoration: BoxDecoration(

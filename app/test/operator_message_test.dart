@@ -447,7 +447,6 @@ void main() {
           var now = DateTime(2026, 12, 6, 14, 3, 22); // heure locale affichée
           final probe = FakeProbeLink(attached: [espressifProbe]);
           final feed = OperatorFeed(probe: probe, clock: () => now);
-          addTearDown(feed.dispose);
           await tester.pumpWidget(host(feed));
           await tester.pump();
           expect(
@@ -461,7 +460,9 @@ void main() {
             ..deliver([...downlinkGolden.sublist(9), ...golden])
             ..deliver(downlinkGolden);
           await tester.pump();
-          expect(find.text('Évacuez la zone'), findsOneWidget);
+          final order = find.text('Évacuez la zone');
+          expect(order, findsNWidgets(2), reason: 'bandeau et messages');
+          expect(inBanner(order), findsOneWidget);
           expect(find.text('QG · 14:03:22'), findsOneWidget);
           await openMessaging(tester);
           expect(inDialog(find.text('Évacuez la zone')), findsOneWidget);
@@ -492,6 +493,7 @@ void main() {
           );
           expectNoLayoutError(tester);
           await tester.pumpWidget(const SizedBox());
+          feed.dispose();
         },
       );
     }

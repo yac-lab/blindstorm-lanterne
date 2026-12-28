@@ -2,13 +2,14 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 
 import '../operator_message.dart';
 import 'feed_base.dart';
 import 'rf_scan_session.dart';
 
-/// Messages tactiques LoRa : fil affiché, envois vers la Sonde ou le QG et
-/// délai anti-rafale.
+/// Messages tactiques LoRa : fil affiché, envois vers la Sonde ou le QG, délai
+/// anti-rafale et bandeau d’une nouvelle consigne.
 mixin OperatorChannel on FeedBase, RfScanSession {
   /// Messages terrain conservés (même capacité que la reprise d’état Station).
   static const operatorMessagesMax = 20;
@@ -19,6 +20,14 @@ mixin OperatorChannel on FeedBase, RfScanSession {
   /// Même fenêtre que la déduplication de la Sonde (`kTacticalDedupMs`).
   static const downlinkDedupWindow = Duration(seconds: 5);
 
+  /// Temps d’affichage du bandeau d’une consigne, si l’opérateur ne le ferme pas.
+  static const orderBannerDelay = Duration(seconds: 15);
+
+  /// Vibration d’une consigne : trois impulsions, une seule passerait pour le
+  /// retour d’une touche.
+  static const orderPulses = 3;
+  static const orderPulseGap = Duration(milliseconds: 200);
+
   /// Fil des messages tactiques LoRa, du plus récent au plus ancien : les deux
   /// sens côté QG (Station en Série), les messages du QG côté Sonde (USB-OTG).
   final List<OperatorMessage> operatorMessages = [];
@@ -28,6 +37,14 @@ mixin OperatorChannel on FeedBase, RfScanSession {
   String? operatorStatus;
   bool operatorFailed = false;
   bool operatorSending = false;
+
+  /// Consignes du QG reçues par la Sonde et pas encore fermées. La dernière, en
+  /// tête du fil, est dans le bandeau ; toutes restent dans la messagerie.
+  int newOrders = 0;
+
+  Timer? _orderDelay;
+  Timer? _orderPulse;
+  bool _appShown = true;
 
   Timer? _operatorCooldown;
   final Map<int, DateTime> _downlinkSeen = {};
@@ -162,6 +179,46 @@ mixin OperatorChannel on FeedBase, RfScanSession {
     if (_downlinkSeen.containsKey(frame.msgSeq)) return;
     _downlinkSeen[frame.msgSeq] = now;
     _addOperatorMessage(OperatorMessage.fromDownlink(frame, now));
+    newOrders++;
+    _startOrderDelay();
+    _vibrate();
+  }
+
+  /// Ferme le bandeau : bouton, glissement ou délai écoulé.
+  void dismissOrders() {
+    _clearOrders();
+    notifyListeners();
+  }
+
+  /// Application affichée ou masquée (écran éteint, autre application). Le délai
+  /// ne court qu’à l’écran : une consigne arrivée entre-temps attend le retour
+  /// de l’opérateur.
+  void setAppShown(bool shown) {
+    _appShown = shown;
+    _startOrderDelay();
+  }
+
+  void _clearOrders() {
+    newOrders = 0;
+    _orderDelay?.cancel();
+    _orderPulse?.cancel();
+  }
+
+  void _startOrderDelay() {
+    _orderDelay?.cancel();
+    if (newOrders > 0 && _appShown) {
+      _orderDelay = Timer(orderBannerDelay, dismissOrders);
+    }
+  }
+
+  /// Retour tactile d’Android, sans plugin ni permission.
+  void _vibrate() {
+    unawaited(HapticFeedback.vibrate());
+    _orderPulse?.cancel();
+    _orderPulse = Timer.periodic(orderPulseGap, (timer) {
+      unawaited(HapticFeedback.vibrate());
+      if (timer.tick >= orderPulses - 1) timer.cancel();
+    });
   }
 
   void _addOperatorMessage(OperatorMessage entry) {
@@ -180,11 +237,13 @@ mixin OperatorChannel on FeedBase, RfScanSession {
     operatorFailed = false;
     _stationSendPending = false;
     _downlinkSeen.clear();
+    _clearOrders();
   }
 
   @override
   void dispose() {
     _operatorCooldown?.cancel();
+    _clearOrders();
     super.dispose();
   }
 }

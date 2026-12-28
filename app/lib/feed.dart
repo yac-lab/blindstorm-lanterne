@@ -60,6 +60,7 @@ class BlindStormFeed extends FeedBase
   static const gatewayLostMessage = StationSource.gatewayLostMessage;
   static const operatorCooldown = OperatorChannel.operatorCooldown;
   static const downlinkDedupWindow = OperatorChannel.downlinkDedupWindow;
+  static const orderBannerDelay = OperatorChannel.orderBannerDelay;
   static const rfScanHistoryMax = RfScanSession.rfScanHistoryMax;
   static const rfScanCooldown = RfScanSession.rfScanCooldown;
 
