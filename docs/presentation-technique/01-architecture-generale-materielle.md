@@ -12,7 +12,7 @@ Le guide d’assemblage décrit le montage physique de la Sonde avec l’étage 
 | Radar HLK-LD2420, 24 GHz | Fournit un signal de présence avec une sortie logique et une liaison UART pour les commandes et observations. Le firmware de fusion décode le flux UART. Il exploite la distance et les énergies radar lorsqu’elles sont disponibles. |
 | Piézo de 35 mm | Convertit les vibrations mécaniques en signal électrique pour l’Écoute structurelle. L’étage actif LMC6482AIN polarise et amplifie le signal avant l’entrée ADC protégée. |
 | IMU MPU-6050 | Fournit les accélérations et les vitesses de rotation sur trois axes via I²C. Le firmware s’en sert pour qualifier la stabilité de la Sonde, invalider les observations radar pendant son mouvement et ignorer les chocs quand elle est en main. |
-| LoRa SX1262 et étage RF KCT8103L | Transmet les Trames d’alerte, messages et bilans RF via l’antenne 915 MHz. Reçoit les commandes et messages du QG. |
+| LoRa SX1262 et étage RF KCT8103L | Transmet les Trames d’alerte, messages et bilans RF via l’antenne 915 MHz. Reçoit les messages du QG. |
 | BLE et Wi-Fi de l’ESP32-S3 | Écoute BLE périodique et balayage dédié BLE puis Wi-Fi 2,4 GHz. La fonction SoftAP/UDP est désactivée dans la configuration livrée. |
 | Alimentation et console terrain | L’USB-C alimente la carte. La Sonde distribue le 3,3 V au radar et à l’IMU. En USB-OTG, le téléphone Android est l’hôte de la liaison Série bidirectionnelle. |
 

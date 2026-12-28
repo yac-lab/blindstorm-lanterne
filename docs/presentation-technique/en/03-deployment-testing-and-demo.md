@@ -9,7 +9,7 @@ Run the commands below in PowerShell from the repository root unless otherwise i
 | Area | Prerequisites |
 | --- | --- |
 | Firmware | A C++17-capable `g++` for host tests. PlatformIO with Arduino and the `heltec_wifi_lora_32_V4` target for ESP32-S3 builds. The configuration pins `platformio/espressif32 @ 8.0.0` and declares RadioLib and U8g2. |
-| Station | Python with the dependencies pinned in `station/requirements.txt`, including pySerial, websockets, NumPy, and scikit-learn. Station replay uses the supplied model and CSV files. |
+| Station | Python with the two dependencies pinned in `station/requirements.txt` (pySerial and websockets). Station replay uses the supplied CSV files. The training and stress tools in `station/tools/` also need `station/requirements-ml.txt` (scikit-learn and NumPy); without it, their tests are skipped. |
 | Console | Flutter SDK with Dart compatible with `^3.9.0`. The Web Console runs in a browser. Building and auditing the APK requires the Android SDK and its build tools. |
 | Hardware operation | A Probe and Gateway for the LoRa link. An available serial port for the Station. An Android phone that supports USB-OTG for the direct field link. |
 
@@ -67,7 +67,7 @@ The launcher requires an existing Web build and tests whether the serial port an
 & .\station\.venv\Scripts\python.exe .\station\main.py --mode serial --port COM5 --baud 115200
 ```
 
-With the APK, the phone connects directly to the Probe over USB-OTG. To check the Probe from the PC, follow the [guided diagnostic (French)](../../hw/diagnostic-sonde.md) using the `probe` profile and the Probe’s assigned serial port (`COM7` on the bench). [Local launcher](../../../scripts/start_demo.ps1) · [Preflight script](../../../scripts/preflight_jury.ps1) · [Station arguments](../../../station/main.py) · [Assembly document](../../hw/assemblage.md).
+With the APK, the phone connects directly to the Probe over USB-OTG ([installation and trials (French)](../../../app/android/ESSAI_APK.md)). To check the Probe from the PC, follow the [guided diagnostic (French)](../../hw/diagnostic-sonde.md) using the `probe` profile and the Probe’s assigned serial port (`COM7` on the bench). [Local launcher](../../../scripts/start_demo.ps1) · [Preflight script](../../../scripts/preflight_jury.ps1) · [Station arguments](../../../station/main.py) · [Assembly document](../../hw/assemblage.md).
 
 ## Demonstration without hardware
 
@@ -78,7 +78,7 @@ For standalone mode, serve the static Web build and select **Lancer la démonstr
 & .\station\.venv\Scripts\python.exe -m http.server 8080 --bind 127.0.0.1 --directory app/build/web
 ```
 
-To exercise the WebSocket path in simulation, also run the Station in `replay` mode in a second terminal. It reads the bench CSV recordings and publishes its model output. The browser at `http://127.0.0.1:8080` can then use the local Station.
+To exercise the WebSocket path in simulation, also run the Station in `replay` mode in a second terminal. It reads the bench CSV recordings and publishes them with their recorded confidence values. The browser at `http://127.0.0.1:8080` can then use the local Station.
 
 ```powershell
 & .\station\.venv\Scripts\python.exe .\station\main.py --mode replay --scenario auto
@@ -90,7 +90,7 @@ To exercise the WebSocket path in simulation, also run the Station in `replay` m
 
 The directory that can be published to Cloudflare Pages is the static `app/build/web` output. It contains the Flutter Web application and its assets. The firmware runs on the boards, and the Python Station runs on the PC. In the field, the same bundle can be served at `127.0.0.1` and connected to the Station’s WebSocket on that machine.
 
-The `--no-web-resources-cdn` flag and the bootstrap file configure relative URLs for CanvasKit and fallback fonts. The app bundles NotoSans, the recordings, and all four MP3s. Opening a hosted URL for the first time requires a connection to the hosting service. To start offline on a new machine, serve a local copy of the build. The Station operates offline with its local clips. If it needs to generate a clip, the optional ElevenLabs integration requires an API key and internet access.
+The `--no-web-resources-cdn` flag and the bootstrap file configure relative URLs for CanvasKit and fallback fonts. The app bundles NotoSans, the recordings, and all four MP3s. Opening a hosted URL for the first time requires a connection to the hosting service. To start offline on a new machine, serve a local copy of the build. The Station operates offline with its local clips and calls no remote service.
 
 | Release target | Role and supporting evidence |
 | --- | --- |

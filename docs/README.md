@@ -21,4 +21,4 @@
 - [Brief du projet](project-brief.md), [dossier jury](JURY_BRIEFING.md) et [diaporama du hackathon](pitch_deck.html). Les résultats du jury correspondent aux campagnes citées.
 - [Biais de distance](ML_BIAS_ANALYSIS.md), [évaluation TinyML v2](ML_V2_CANDIDATE_REPORT.md) et [banc de stress](BENCHMARK_STRESS_REPORT.md).
 - [Rejeu synthétique](../data/simulated/README.md) pour illustrer les indicateurs de la Station.
-- [Décisions d’architecture](adr/) · [standards de code](../CODING_STANDARDS.md) · [système de design](DESIGN_SYSTEM.md).
+- [Décisions d’architecture](adr/) · [contrat commun des trois couches](../contract/protocol.json) · [standards de code](../CODING_STANDARDS.md) · [système de design](DESIGN_SYSTEM.md).

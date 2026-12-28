@@ -1,6 +1,6 @@
 # Banc de stress BlindStorm
 
-Base étudiée : main à a5cc835. Les mesures logicielles ci-dessous sont reproductibles avec la graine 2026. Les temps radio sont simulés et les votes radar sont comptés par trame.
+Base étudiée : main à a5cc835. Le tour de parole de la Sonde suit le firmware du 27 décembre 2026 (`f888d1b`) : seules les lignes « rafale, FE 4D » ont changé depuis la campagne. Les mesures logicielles ci-dessous sont reproductibles avec la graine 2026. Les temps radio sont simulés et les votes radar sont comptés par trame.
 
 ## Décodage du flux de la Passerelle
 
@@ -31,7 +31,7 @@ Nous lisons les délais dans src/config.h et les paramètres PHY dans src/hal/ha
 
 **24 o** · 370.688 ms | **25 o** · 411.648 ms | **55 o** · 657.408 ms
 
-Un essai injecte une seule commande à phase uniforme dans une période déjà établie. La télémétrie part toutes les 2 000 ms au calme. En rafale continue, le départ attend à la fois le cooldown de 500 ms et la fin TX + 250 ms. FE 4E attend la fin d'une télémétrie décodée (créneau de 40 ms, repli après 2 500 ms). La répétition est due 700 ms après le premier départ. FE 4D attend une place derrière la télémétrie et redevient éligible après 400 ms, sous réserve de la fenêtre RX après émission. Une file bloquée expire après 15 s. La simulation traite les événements aux frontières de paquets, avec HEADER_VALID à 170 ms et garde de réception de 900 ms. Une émission avant acquisition de l'en-tête provoque une collision. Un en-tête acquis peut protéger un paquet même si le CRC final échoue.
+Un essai injecte une seule commande à phase uniforme dans une période déjà établie. La télémétrie part toutes les 2 000 ms au calme. En rafale continue, le départ attend à la fois le cooldown de 500 ms et la fin TX + 250 ms. FE 4E attend la fin d'une télémétrie décodée (créneau de 40 ms, repli après 2 500 ms). La répétition est due 700 ms après le premier départ. FE 4D part derrière la télémétrie au calme. En rafale, il part juste après une Trame d'alerte, puis une autre Trame passe avant sa répétition. Il redevient éligible après 400 ms, sous réserve de la fenêtre RX après émission. Une file bloquée expire après 15 s. La simulation traite les événements aux frontières de paquets, avec HEADER_VALID à 170 ms et garde de réception de 900 ms. Une émission avant acquisition de l'en-tête provoque une collision. Un en-tête acquis peut protéger un paquet même si le CRC final échoue.
 
 10 000 commandes par ligne. PER indépendant, appliqué aussi aux télémétries de synchronisation. P1 et P2 seule sont rapportés à toutes les commandes. La livraison est leur somme. Dédup. = commandes dont les deux copies sont reçues dans les 5 s / commandes livrées. Moyenne et P95 (quantile empirique supérieur) vont du dépôt de la commande à la fin de la première réception réussie. Un tiret indique un dénominateur nul.
 
@@ -57,20 +57,20 @@ Un essai injecte une seule commande à phase uniforme dans une période déjà �
 | rafale | FE 4E | 25 | 10 | 89.76 | 9.18 | 98.94 | 827.016 | 1586.405 | 81.35 |
 | rafale | FE 4E | 25 | 25 | 74.24 | 19.26 | 93.50 | 1050.351 | 2134.768 | 58.84 |
 | rafale | FE 4E | 25 | 40 | 58.49 | 24.39 | 82.88 | 1295.514 | 2665.184 | 42.21 |
-| rafale | FE 4D | 25 | 0 | 0.00 | 0.00 | 0.00 | — | — | — |
-| rafale | FE 4D | 25 | 10 | 0.00 | 0.00 | 0.00 | — | — | — |
-| rafale | FE 4D | 25 | 25 | 0.00 | 0.00 | 0.00 | — | — | — |
-| rafale | FE 4D | 25 | 40 | 0.00 | 0.00 | 0.00 | — | — | — |
+| rafale | FE 4D | 25 | 0 | 100.00 | 0.00 | 100.00 | 718.658 | 996.665 | 100.00 |
+| rafale | FE 4D | 25 | 10 | 90.20 | 8.75 | 98.95 | 831.983 | 1971.327 | 81.77 |
+| rafale | FE 4D | 25 | 25 | 75.27 | 18.21 | 93.48 | 967.976 | 2167.092 | 59.69 |
+| rafale | FE 4D | 25 | 40 | 59.50 | 24.08 | 83.58 | 1087.625 | 2206.12 | 42.04 |
 | rafale | FE 4E | 55 | 0 | 100.00 | 0.00 | 100.00 | 929.133 | 1207.735 | 0.00 |
 | rafale | FE 4E | 55 | 10 | 89.76 | 0.00 | 89.76 | 999.299 | 1595.985 | 0.00 |
 | rafale | FE 4E | 55 | 25 | 74.24 | 0.06 | 74.30 | 1135.363 | 2053.488 | 0.00 |
 | rafale | FE 4E | 55 | 40 | 58.49 | 0.19 | 58.68 | 1312.393 | 2555.047 | 0.00 |
-| rafale | FE 4D | 55 | 0 | 0.00 | 0.00 | 0.00 | — | — | — |
-| rafale | FE 4D | 55 | 10 | 0.00 | 0.00 | 0.00 | — | — | — |
-| rafale | FE 4D | 55 | 25 | 0.00 | 0.00 | 0.00 | — | — | — |
-| rafale | FE 4D | 55 | 40 | 0.00 | 0.00 | 0.00 | — | — | — |
+| rafale | FE 4D | 55 | 0 | 100.00 | 0.00 | 100.00 | 964.418 | 1242.425 | 100.00 |
+| rafale | FE 4D | 55 | 10 | 90.20 | 8.75 | 98.95 | 1099.475 | 2462.847 | 81.77 |
+| rafale | FE 4D | 55 | 25 | 75.27 | 18.21 | 93.48 | 1261.61 | 2658.612 | 59.69 |
+| rafale | FE 4D | 55 | 40 | 59.50 | 24.08 | 83.58 | 1404.19 | 2697.64 | 42.04 |
 
-En rafale indéfinie, une alerte est déjà en attente à chaque réouverture de la Sonde. La priorité stricte de serviceLora() peut donc priver FE 4D de ses deux émissions. La durée réelle des rafales décide si le message peut partir avant expiration. Le modèle suppose une Passerelle disponible pour la montée, des paquets isolés, une acquisition idéale hors collision et des commutations instantanées. Il exclut files concurrentes, pertes corrélées, interférences proches/lointaines et latences USB. Ni portée en décombres ni acquittement radio mesuré.
+En rafale indéfinie, une alerte est déjà en attente à chaque réouverture de la Sonde. Pendant la campagne, la priorité stricte des alertes privait donc FE 4D de ses deux émissions : 0 % de livraison sur ces huit lignes. Depuis `f888d1b`, la Sonde alterne Trames d'alerte et messages. Essai réel du 27 décembre 2026, pendant une alerte continue : 14 messages sur 14 sont arrivés au QG. Le modèle suppose une Passerelle disponible pour la montée, des paquets isolés, une acquisition idéale hors collision et des commutations instantanées. Il exclut files concurrentes, pertes corrélées, interférences proches/lointaines et latences USB. Ni portée en décombres ni acquittement radio mesuré.
 
 ## Classifieurs radar v1 et v2
 
@@ -101,7 +101,7 @@ Matrice : lignes réelles et colonnes prédites dans l'ordre absent, immobile, m
 
 ## Reproduire
 
-Depuis la racine du dépôt, utiliser l’environnement Python local de la Station. Le banc écrit `results.json`, `tableaux.md`, `radio.svg` et `tinyml.svg` dans un nouveau répertoire temporaire dont il affiche le chemin. L’option `--out` permet de choisir la destination. Les tableaux ci-dessus documentent la campagne du hackathon.
+Depuis la racine du dépôt, utiliser l’environnement Python local de la Station, avec les dépendances de `station/requirements-ml.txt`. Le banc écrit `results.json`, `tableaux.md`, `radio.svg` et `tinyml.svg` dans un nouveau répertoire temporaire dont il affiche le chemin. L’option `--out` permet de choisir la destination. `tableaux.md` est ce rapport.
 
 ```powershell
 & .\station\.venv\Scripts\python.exe -X utf8 .\station\tools\stress_bench.py

@@ -12,7 +12,7 @@ The assembly guide describes the Probe’s physical build with the active LMC648
 | HLK-LD2420 radar, 24 GHz | Provides a digital presence output and a UART link for commands and observations. The fusion firmware decodes the UART stream and uses range and radar energy readings when available. |
 | 35 mm piezo disc | Converts mechanical vibrations into an electrical signal for structural listening. The active LMC6482AIN stage biases and amplifies the signal before it reaches the protected ADC input. |
 | MPU-6050 IMU | Provides three-axis acceleration and rotation rates over I²C. The firmware uses them to assess Probe stability, invalidate radar observations while the Probe moves, and ignore knocks while it is handheld. |
-| SX1262 LoRa radio and KCT8103L RF front end | Transmits Alert Frames, messages, and RF scan reports through the 915 MHz antenna. Receives commands and messages from HQ. |
+| SX1262 LoRa radio and KCT8103L RF front end | Transmits Alert Frames, messages, and RF scan reports through the 915 MHz antenna. Receives messages from HQ. |
 | ESP32-S3 BLE and Wi-Fi | Periodically listens for BLE advertisements and, on demand, scans BLE followed by 2.4 GHz Wi-Fi. The shipped configuration disables SoftAP/UDP. |
 | Power and field console | USB-C powers the board. The Probe supplies 3.3 V to the radar and IMU. The Android phone acts as the USB-OTG host for the bidirectional serial link. |
 

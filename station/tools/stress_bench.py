@@ -183,15 +183,15 @@ def radio():
                         second, ok2, _ = down_attempt(first + max(repeat_down, duration), next_tx,
                                                      period, air, duration, header, guard)
                     else:
+                        # En rafale, le message part juste après une Trame d'alerte, puis une
+                        # autre Trame passe avant sa répétition (LoraTxArbiter, tactical_msg.h).
                         first = np.maximum(arrival, air + listen)
-                        # La télémétrie en attente est prioritaire à chaque ouverture.
-                        available = first < period
                         free = first + duration + listen
                         second = np.maximum(first + repeat_up, free)
                         telemetry_due = second >= period
                         second = np.where(telemetry_due, np.maximum(period, free) + air + listen, second)
-                        ok1 = available
-                        ok2 = available & (second <= arrival + ttl)
+                        ok1 = np.ones(TRIALS, dtype=bool)
+                        ok2 = second <= arrival + ttl
                     hit1 = ok1 & (rng.random(TRIALS) >= loss)
                     hit2 = ok2 & (rng.random(TRIALS) >= loss)
                     delivered = hit1 | hit2
@@ -200,7 +200,6 @@ def radio():
                     rows.append(dict(mode=mode, direction=direction, size=size, per=per, trials=TRIALS,
                         first=int(hit1.sum()), second_only=int((hit2 & ~hit1).sum()),
                         delivered=int(delivered.sum()), duplicates=int(duplicates.sum()),
-                        never_sent=int((~ok1).sum()) if direction == "FE 4D" else 0,
                         mean_ms=round(float(delays.mean()), 3) if len(delays) else None,
                         p95_ms=round(float(np.quantile(delays, .95, method="higher")), 3) if len(delays) else None))
     return dict(sf=sf, bw_khz=bw, coding=cr, preamble=preamble, airtime_ms=times, rows=rows)
@@ -328,8 +327,10 @@ def markdown(data):
     dirty = [v for v in c.values() if "recovery_bytes" in v]
     resync = sum(v["recovery_bytes"] for v in dirty) / sum(v["recovered"] for v in dirty)
     out = ["# Banc de stress BlindStorm",
-        "Base étudiée : main à a5cc835. Les mesures logicielles ci-dessous sont reproductibles "
-        "avec la graine 2026. Les temps radio sont simulés et les votes radar sont comptés par trame.",
+        "Base étudiée : main à a5cc835. Le tour de parole de la Sonde suit le firmware du "
+        "27 décembre 2026 (`f888d1b`) : seules les lignes « rafale, FE 4D » ont changé depuis la "
+        "campagne. Les mesures logicielles ci-dessous sont reproductibles avec la graine 2026. "
+        "Les temps radio sont simulés et les votes radar sont comptés par trame.",
         "## Décodage du flux de la Passerelle",
         f"{p['streams']} flux. {p['nominal_lead']}/{p['lead_trials']} trames nominales initiales décodées. "
         f"{sum(v['extra_outputs'] for v in c.values())} sortie supplémentaire. "
@@ -371,7 +372,8 @@ def markdown(data):
         "La télémétrie part toutes les 2 000 ms au calme. En rafale continue, le départ attend "
         "à la fois le cooldown de 500 ms et la fin TX + 250 ms. FE 4E attend la fin d'une "
         "télémétrie décodée (créneau de 40 ms, repli après 2 500 ms). La répétition est due "
-        "700 ms après le premier départ. FE 4D attend une place derrière la télémétrie et "
+        "700 ms après le premier départ. FE 4D part derrière la télémétrie au calme. En rafale, il "
+        "part juste après une Trame d'alerte, puis une autre Trame passe avant sa répétition. Il "
         "redevient éligible après 400 ms, sous réserve de la fenêtre RX après émission. "
         "Une file bloquée expire après 15 s. La simulation traite les événements aux frontières "
         "de paquets, avec HEADER_VALID à 170 ms et garde de réception de 900 ms. "
@@ -390,8 +392,10 @@ def markdown(data):
             r["mean_ms"] if r["delivered"] else "—", r["p95_ms"] if r["delivered"] else "—",
             pct(r["duplicates"], r["delivered"]))) + " |"
     out.extend(["En rafale indéfinie, une alerte est déjà en attente à chaque réouverture de la "
-        "Sonde. La priorité stricte de serviceLora() peut donc priver FE 4D de ses deux émissions. "
-        "La durée réelle des rafales décide si le message peut partir avant expiration. "
+        "Sonde. Pendant la campagne, la priorité stricte des alertes privait donc FE 4D de ses deux "
+        "émissions : 0 % de livraison sur ces huit lignes. Depuis `f888d1b`, la Sonde alterne Trames "
+        "d'alerte et messages. Essai réel du 27 décembre 2026, pendant une alerte continue : "
+        "14 messages sur 14 sont arrivés au QG. "
         "Le modèle suppose une Passerelle disponible pour la montée, des paquets isolés, "
         "une acquisition idéale hors collision et des commutations instantanées. "
         "Il exclut files concurrentes, pertes corrélées, interférences proches/lointaines et "
@@ -427,10 +431,11 @@ def markdown(data):
         "un classifieur sans mémoire. Les votes temporels de ProbeEngine, le silence prolongé "
         "et la confirmation opérateur sortent de cette mesure.",
         "## Reproduire",
-        "Depuis le worktree dédié, utiliser le Python Station déjà installé dans le dépôt voisin. "
-        "Le banc écrit par défaut results.json, tableaux.md, radio.svg et tinyml.svg dans un nouveau "
-        "répertoire temporaire affiché à la fin. L'option --out choisit le répertoire d'export.",
-        chr(96)*3 + "powershell\n& '..\\2026-lanterne\\station\\.venv\\Scripts\\python.exe' "
+        "Depuis la racine du dépôt, utiliser l’environnement Python local de la Station, avec les "
+        "dépendances de `station/requirements-ml.txt`. Le banc écrit `results.json`, `tableaux.md`, "
+        "`radio.svg` et `tinyml.svg` dans un nouveau répertoire temporaire dont il affiche le chemin. "
+        "L’option `--out` permet de choisir la destination. `tableaux.md` est ce rapport.",
+        chr(96)*3 + "powershell\n& .\\station\\.venv\\Scripts\\python.exe -X utf8 "
         ".\\station\\tools\\stress_bench.py\n" + chr(96)*3,
         "Références : [briefing jury](JURY_BRIEFING.md), [campagne v2 et parité C++](ML_V2_CANDIDATE_REPORT.md), "
         "[ordonnancement](../src/main.cpp), [tour de parole](../src/core/tactical_msg.cpp)."])

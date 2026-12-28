@@ -9,7 +9,7 @@ Les commandes ci-dessous s’exécutent dans PowerShell à la racine du dépôt,
 | Périmètre | Prérequis |
 | --- | --- |
 | Firmware | `g++` compatible C++17 pour les tests hôtes. PlatformIO et la cible `heltec_wifi_lora_32_V4` sous Arduino pour la compilation ESP32-S3. La configuration fixe la plateforme `platformio/espressif32 @ 8.0.0` et déclare RadioLib et U8g2. |
-| Station | Python avec les dépendances figées dans `station/requirements.txt`, dont pySerial, websockets, NumPy et scikit-learn. Le rejeu Station utilise le modèle et les CSV fournis. |
+| Station | Python avec les deux dépendances figées dans `station/requirements.txt` (pySerial et websockets). Le rejeu Station utilise les CSV fournis. Les outils d’entraînement et de stress de `station/tools/` demandent en plus `station/requirements-ml.txt` (scikit-learn et NumPy) ; sans lui, leurs tests sont sautés. |
 | Console | SDK Flutter comprenant un Dart compatible avec `^3.9.0`. Un navigateur sert à la Console Web. Le SDK Android et ses outils de build sont requis pour construire et auditer l’APK. |
 | Exécution avec matériel | Sonde et Passerelle pour le trajet LoRa. Port Série libre pour la Station. Téléphone Android compatible USB-OTG pour la liaison terrain directe. |
 
@@ -67,7 +67,7 @@ Le lanceur exige un build Web existant et teste la disponibilité du port Série
 & .\station\.venv\Scripts\python.exe .\station\main.py --mode serial --port COM5 --baud 115200
 ```
 
-Le téléphone se relie directement à la Sonde en USB-OTG avec l’APK. Pour contrôler la Sonde depuis le PC, suivre le [diagnostic cadencé](../hw/diagnostic-sonde.md) avec le profil `probe` et le port détecté pour la Sonde (`COM7` au banc). [Lanceur local](../../scripts/start_demo.ps1) · [précontrôle](../../scripts/preflight_jury.ps1) · [arguments de la Station](../../station/main.py) · [document d’assemblage](../hw/assemblage.md).
+Le téléphone se relie directement à la Sonde en USB-OTG avec l’APK ([installation et essais](../../app/android/ESSAI_APK.md)). Pour contrôler la Sonde depuis le PC, suivre le [diagnostic cadencé](../hw/diagnostic-sonde.md) avec le profil `probe` et le port détecté pour la Sonde (`COM7` au banc). [Lanceur local](../../scripts/start_demo.ps1) · [précontrôle](../../scripts/preflight_jury.ps1) · [arguments de la Station](../../station/main.py) · [document d’assemblage](../hw/assemblage.md).
 
 ## Démonstration sans matériel
 
@@ -78,7 +78,7 @@ Pour le mode autonome, servir le build Web statique puis toucher **Lancer la dé
 & .\station\.venv\Scripts\python.exe -m http.server 8080 --bind 127.0.0.1 --directory app/build/web
 ```
 
-Pour exercer la chaîne WebSocket en simulation, exécuter aussi la Station en mode `replay` dans un second terminal. Elle lit les captures CSV du banc et publie les résultats de son modèle. Le navigateur sur `http://127.0.0.1:8080` peut alors utiliser la Station locale.
+Pour exercer la chaîne WebSocket en simulation, exécuter aussi la Station en mode `replay` dans un second terminal. Elle lit les captures CSV du banc et les publie avec leur confiance enregistrée. Le navigateur sur `http://127.0.0.1:8080` peut alors utiliser la Station locale.
 
 ```powershell
 & .\station\.venv\Scripts\python.exe .\station\main.py --mode replay --scenario auto
@@ -90,7 +90,7 @@ Pour exercer la chaîne WebSocket en simulation, exécuter aussi la Station en m
 
 La cible publiable sur Cloudflare Pages est le dossier statique `app/build/web` produit par la commande de build. Cette cible contient le code Flutter Web et ses ressources. Les firmwares sont exécutés sur les cartes et la Station Python sur le PC. Le mode terrain peut servir le même artefact sur `127.0.0.1` et ouvrir le WebSocket de la Station sur cette machine.
 
-L’option `--no-web-resources-cdn` et le fichier d’amorçage placent CanvasKit et les chemins de repli des polices sous des URL relatives. Les polices NotoSans, les captures et les quatre MP3 de l’application sont embarqués. L’accès initial à une URL hébergée dépend de la connexion à cet hébergeur. Le lancement hors ligne depuis un poste neuf repose sur une copie du build servie localement. La Station fonctionne hors ligne avec ses clips locaux. Son recours facultatif à ElevenLabs exige une clé et Internet lorsqu’un clip doit être généré.
+L’option `--no-web-resources-cdn` et le fichier d’amorçage placent CanvasKit et les chemins de repli des polices sous des URL relatives. Les polices NotoSans, les captures et les quatre MP3 de l’application sont embarqués. L’accès initial à une URL hébergée dépend de la connexion à cet hébergeur. Le lancement hors ligne depuis un poste neuf repose sur une copie du build servie localement. La Station fonctionne hors ligne avec ses clips locaux et n’appelle aucun service distant.
 
 | Cible de livraison | Rôle et niveau de preuve |
 | --- | --- |

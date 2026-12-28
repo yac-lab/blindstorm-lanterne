@@ -1,11 +1,13 @@
 # Protocole terrain — 20 minutes (Équipe Lanterne)
 
-Nous enregistrons des trames radar à travers un obstacle pour mesurer les faux positifs et réentraîner le RandomForest de la Station et l’arbre TinyML de la Sonde. Prévoir un contrôle de la Sonde au banc en plus des 20 minutes sur le terrain.
+Nous enregistrons des trames radar à travers un obstacle pour mesurer les faux positifs et réentraîner l’arbre TinyML de la Sonde. Prévoir un contrôle de la Sonde au banc en plus des 20 minutes sur le terrain.
 
 ## 0. Avant de partir (à faire la veille)
 
 ```powershell
 # Depuis la racine du dépôt, après installation des dépendances Station
+# Une seule fois, avec Internet : scikit-learn et NumPy, pour les outils de laboratoire
+& .\station\.venv\Scripts\python.exe -m pip install -r .\station\requirements-ml.txt
 & .\station\.venv\Scripts\python.exe -X utf8 -m unittest station/tools/test_field_tools.py -v
 & .\station\.venv\Scripts\python.exe -X utf8 .\station\tools\retrain_and_export.py
 ```
@@ -65,15 +67,16 @@ Avec le profil `probe`, suivre le [diagnostic cadencé de la Sonde](hw/diagnosti
 
 ## 5. Après la séance : ré-entraînement
 
+Les dépendances de laboratoire sont celles de la section 0.
+
 ```powershell
 & .\station\.venv\Scripts\python.exe -X utf8 .\station\tools\retrain_and_export.py
 ```
 
-Le rapport affiche, pour le RandomForest et l'arbre profondeur 3 : exactitude, matrice de confusion, F1 par classe, **taux de faux positifs sur `absent`**, puis la répartition des prédictions sur `knock` et `imu_shake` (non appris, évaluation seule).
+Le rapport affiche, pour l'arbre de profondeur 3 : exactitude, matrice de confusion, F1 par classe, **taux de faux positifs sur `absent`**, puis la répartition des prédictions sur `knock` et `imu_shake` (non appris, évaluation seule).
 
 - Validation croisée par **5 blocs chronologiques** par capture (pas de mélange aléatoire → pas de fuite temporelle).
-- Sorties : `build/generated_tinyml_classifier.cpp` (à comparer avec `src/core/tinyml_classifier.cpp`) et `build/rf_station_field.joblib`.
-- `--install-rf` écrase `station/models/rf_station.joblib` : seulement après validation du rapport.
+- Sortie : `build/generated_tinyml_classifier.cpp`, à comparer avec `src/core/tinyml_classifier.cpp`.
 - Comparer : `git diff --no-index src/core/tinyml_classifier.cpp build/generated_tinyml_classifier.cpp`. L'intégration dans `src/core/` reste une tâche Firmware séparée (tests natifs probe + gateway à relancer).
 
 **Critères d'acceptation** : faux positifs `absent` ≤ 2 %, F1 `static` ≥ 0,85, aucune régression sur `data/radar_bench/` seul.

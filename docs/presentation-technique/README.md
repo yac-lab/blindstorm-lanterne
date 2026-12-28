@@ -16,7 +16,7 @@ flowchart LR
     d --> a
 ```
 
-La Sonde décide localement quand produire une Trame d’alerte et expose les mêmes octets sur LoRa et en USB-OTG. La Passerelle relaie les trames radio à la Station, qui publie les lectures et les alertes vers la Console Opérateur. Le trajet retour transporte des messages tactiques et des demandes de balayage RF. L’application Android peut fonctionner au contact de la Sonde, sans Station. Le mode Démo autonome lit ses ressources embarquées.
+La Sonde décide localement quand produire une Trame d’alerte et expose les mêmes octets sur LoRa et en USB-OTG. La Passerelle relaie les trames radio à la Station, qui publie les lectures et les alertes vers la Console Opérateur. Le trajet retour transporte des messages tactiques. L’application Android peut fonctionner au contact de la Sonde, sans Station. Le mode Démo autonome lit ses ressources embarquées.
 
 ## Table des matières
 
@@ -29,17 +29,17 @@ La Sonde décide localement quand produire une Trame d’alerte et expose les m�
 | Périmètre | Éléments établis |
 | --- | --- |
 | Acquisition et fusion | Initialisation et lecture du radar HLK-LD2420, contrôle du mouvement par le MPU-6050, Écoute structurelle par piézo, classification embarquée et Trames d’alerte v2. |
-| Transmission et restitution | Relais LoRa et Série, WebSocket local, lecture USB-OTG sous Android, messages tactiques bidirectionnels, balayage RF sur demande, rejeu local et annonces en créole haïtien. |
-| Contrôles physiques consignés | Le guide d’assemblage donne les repères confirmés et les tensions relevées sur le montage actif de la Sonde. |
-| Contrôles logiciels disponibles | Les suites natives C++, Python et Flutter vérifient notamment les codecs, des scénarios de fusion, les flux fragmentés, la reprise WebSocket et les commandes. Le script couvre aussi les compilations et l’audit des ressources Web. |
+| Transmission et restitution | Relais LoRa et Série, WebSocket local, lecture USB-OTG sous Android, messages tactiques bidirectionnels, balayage RF lancé depuis le téléphone, rejeu local et annonces en créole haïtien. |
+| Contrôles physiques consignés | Le guide d’assemblage donne les repères confirmés et les tensions relevées sur le montage actif de la Sonde. L’APK 2.0.0 est [validé sur le Moto G Pure](../../app/android/ESSAI_APK.md) (26 et 27 décembre 2026). |
+| Contrôles logiciels disponibles | Les suites natives C++, Python et Flutter vérifient notamment les codecs, des scénarios de fusion, les flux fragmentés, la reprise WebSocket et les commandes. Chacune se compare au même [contrat commun](../../contract/protocol.json). Le script couvre aussi les compilations et l’audit des ressources Web. |
 
 [Document d’assemblage](../hw/assemblage.md) · [tests natifs](../../test/native/) · [tests de la Station](../../station/test_station.py) · [tests de l’application](../../app/test/) · [script de vérification](../../scripts/verify.ps1).
 
-Le 25 décembre 2026 à `4a8db12`, la vérification a réussi pour les deux suites natives (117 tests par rôle), les trois profils PlatformIO (`probe`, `probe_diag`, `gateway`), les 96 tests Station (dont 32 pour ses outils), les 160 tests Flutter VM, l’analyse Flutter et le build Web avec audit hors ligne. Voir les [commandes de vérification](03-deploiement-tests-et-demo.md#compilation-et-vérification) et les [mesures au banc de la Sonde](../hw/diagnostic-sonde.md).
+Le 27 décembre 2026 à `6ed5a9c`, la vérification a réussi pour les deux suites natives (137 tests par rôle), les trois profils PlatformIO (`probe`, `probe_diag`, `gateway`), les 109 tests Station (dont 33 pour ses outils), les 225 tests Flutter VM, l’analyse Flutter et les builds Web et APK avec leurs audits. Voir les [commandes de vérification](03-deploiement-tests-et-demo.md#compilation-et-vérification) et les [mesures au banc de la Sonde](../hw/diagnostic-sonde.md).
 
 ## Limites
 
 - Les états de présence et les scores sont des sorties du classifieur et des règles de fusion. Une alerte indique un signal à vérifier. Un état calme ne permet pas d’écarter la présence d’une personne.
 - La distance est la mesure rapportée par le radar quand le firmware la juge exploitable. Elle peut être inconnue. Les signaux BLE et Wi-Fi donnent des comptages radio. Ils ne localisent ni n’identifient une victime.
-- Le canal LoRa est semi-duplex. Les messages et demandes envoyés deux fois restent sans accusé de réception radio. Le balayage RF suspend temporairement la LoRa sur la Sonde.
+- Le canal LoRa est semi-duplex. Les messages, envoyés deux fois, restent sans accusé de réception radio. Pendant un balayage RF (12 à 20 s), la Sonde suspend la LoRa : une consigne du QG envoyée à ce moment est perdue.
 - Les contrôles électriques et les suites logicielles couvrent le montage décrit et des comportements reproductibles. Les sources ne donnent pas de portée garantie sous décombres, de taux de détection généralisable ni de validation médicale.

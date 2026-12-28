@@ -10,8 +10,9 @@ Ce document fixe les règles non négociables pour tout code embarqué (`C++17`)
 - `src/hal/` : pilotes matériels (`I2C`, `UART`, `ADC`, `SX1262`, `OLED 0xAE`, `BLE`) enveloppant Arduino / ESP-IDF avec timeouts explicites.
 - `src/main.cpp` : boucle d'orchestration non bloquante reliant `src/hal/` à `src/core/` selon `src/config.h`.
 - `test/native/` : tests unitaires hôtes de `src/core/` exécutables sur PC via `g++`.
-- `station/` : moteur **Station** PC en `Python` (ingestion série USB `Passerelle` / `Sonde`, analyse temporelle, journal JSONL, `RandomForest` en Rejeu (`3 s`), WebSocket local et annonces créoles disponibles hors ligne).
+- `station/` : moteur **Station** PC en `Python` (ingestion série USB `Passerelle` / `Sonde`, analyse temporelle, journal JSONL, Rejeu des captures du banc, WebSocket local et annonces créoles disponibles hors ligne). `pyserial` et `websockets` lui suffisent ; `scikit-learn` et `numpy` (`station/requirements-ml.txt`) sont réservés aux outils de `station/tools/`.
 - `app/` : application unifiée Flutter (`Vue Sonde` en APK Android `armeabi-v7a` `USB-OTG` pour `Moto G Pure` + `Vue Station` en Web statique `--no-web-resources-cdn` + mode rejeu jury).
+- `contract/` : contrat commun du firmware, de la Station et de l'application (`protocol.json`, `alert_episodes.json`). Les tests de chaque couche s'y comparent ; aucun programme ne le lit à l'exécution.
 
 ---
 
@@ -49,8 +50,8 @@ Ce document fixe les règles non négociables pour tout code embarqué (`C++17`)
 
 ## 3. Règles pour la Station PC (`station/`) & l'application unifiée (`app/`)
 
-- **Offline-First** : l'application Web locale (`flutter build web --no-web-resources-cdn`) et tous ses assets sont servis localement sans requête CDN externe ; les appels réseau éventuels (synthèse dynamique ElevenLabs N1) possèdent un repli immédiat (`< 50 ms`) sur pack local.
-- **Contrat binaire unique** : le décodeur Python doit refléter exactement les structures (`AlertFrameV2`, `24` octets) et calculs de `CRC-16` validés par les tests `g++` de `src/core/`.
+- **Offline-First** : l'application Web locale (`flutter build web --no-web-resources-cdn`) et tous ses assets sont servis localement sans requête CDN externe ; la Station n'appelle aucun service distant.
+- **Contrat unique** : `contract/protocol.json` fait foi pour les octets (`AlertFrameV2`, `24` octets, `CRC-16`), les lignes USB et les messages JSON. Le modifier d'abord, puis le firmware, la Station et l'application.
 - **Découplage I/O vs IA** : la lecture série USB (**Passerelle** `LORA_RX` ou **Sonde** `TELEM`) ne doit jamais être bloquée par l’analyse, le calcul d’une prédiction, la synthèse vocale ou le rendu de l’interface.
 
 ---

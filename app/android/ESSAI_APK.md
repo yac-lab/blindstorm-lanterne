@@ -1,5 +1,52 @@
 ﻿# Essai APK Sonde USB — Équipe Lanterne
 
+## APK 2.0.0 : validé sur le Moto G Pure (27 décembre 2026)
+
+| APK | |
+| --- | --- |
+| Code source | `main` à `6ed5a9c` |
+| Version | `2.0.0` (code 2) |
+| Taille | 16 865 832 octets |
+| SHA-256 | `3f151307148126cbdf85cf53b1bf7750a9ded59166c17b29a1b5dfe7c4ba0a24` |
+| Audit | `armeabi-v7a` seule, minSdk 24, targetSdk 36, aucune permission Internet, 4 MP3 non compressés |
+| Signature | clé de débogage du PC qui compile |
+
+**Contrôlé avec cet APK, le 27 décembre :**
+
+- une consigne du QG ouvre le bandeau et fait vibrer le téléphone, en Vue
+  Opérateur comme en Vue Diagnostic ;
+- l’écran reste allumé après 45 s sans toucher, veille du téléphone à 30 s ;
+- le bilan d’un balayage RF s’affiche sur le Moto et arrive une seule fois au QG.
+
+**Contrôlé avec la compilation précédente de la version 2.0.0, les 26 et 27 décembre :**
+
+- Trames d’alerte lues en direct ; la lecture reprend seule après un débranchement ;
+- double frappe : 7 alertes confirmées sur 7 ;
+- présence au radar, confirmée jusqu’à 1,5 m environ ;
+- annonces créoles entendues ;
+- messages dans les deux sens, y compris pendant une alerte continue.
+
+**Couvert par les tests sur PC, mais pas joué sur le téléphone :** démonstration
+sans Sonde, « Posez la Sonde », « Fermer le port » puis « Rechercher USB »,
+bouton Retour d’Android.
+
+**À mesurer :** autonomie avec l’écran allumé et courant de crête pendant un
+balayage RF.
+
+Installer depuis la racine du dépôt, Moto relié au PC et débogage USB activé.
+Attendu : `Success`, puis `versionName=2.0.0`.
+
+```powershell
+.\scripts\verify.ps1 -Scope app -BuildApk
+$adb = "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe"
+& $adb install -r .\app\build\app\outputs\flutter-apk\app-release.apk
+& $adb shell dumpsys package ht.lanterne.blindstorm | Select-String 'versionName|lastUpdateTime'
+```
+
+Si Android refuse la mise à jour, la clé diffère : désinstaller l’ancienne version,
+puis recommencer. Sans vibration, activer la vibration au toucher dans les réglages
+du téléphone et couper l’économiseur de batterie.
+
 ## Mise à jour : APK unifié (`feat/unified-polish`)
 
 Le prototype ci-dessous est intégré à l’application principale : plus
@@ -12,11 +59,13 @@ et lecture locale des 4 MP3 créoles (`MediaPlayer`, canal
 `blindstorm/voice`) commandée par « Activer / Couper le son ». La Station
 WebSocket n’est pas proposée sur Android (aucune permission Internet).
 Libellé Android : « BlindStorm ». Essai de l’APK unifié sur le Moto :
-**à faire** (aucun téléphone raccordé lors de l’intégration).
+**fait** (section précédente).
 
 Commande : `.\scripts\verify.ps1 -Scope app -BuildApk` (build + audit aapt).
 
 ## Historique du prototype
+
+Toute la suite de ce document date du 5 décembre 2026, avant l’essai sur le Moto.
 
 Branche : `codex/apk-probe-usb`, issue de `main` (`7fad920`).
 Essai commencé le 5 décembre 2026 à 16 h 46 (America/New_York), plafond 2 h.

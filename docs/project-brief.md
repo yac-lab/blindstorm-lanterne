@@ -6,8 +6,8 @@ Ce brief présente le contexte du hackathon et résume l’architecture du proto
 - **Équipe & Projet :** **Équipe Lanterne** — Projet **BlindStorm** (*« Sentir l'espace, percer la nuit »*).
 - **Catégorie (Frontière) :** *Hors ligne, Edge AI et monde physique*.
 - **Doctrine d'autonomie (Offline-First) :**
-  - **100 % fonctionnel sans courant secteur ni réseau :** toute l'acquisition, l'Edge AI, la liaison radio `LoRa 915 MHz` et la restitution locale tournent hors ligne sur alimentation `USB-OTG` (`Motorola Moto G Pure`) et PC **Station**. En présence d'Internet, la cascade vocale créole utilise optionnellement l'API **ElevenLabs** pour des phrases dynamiques, avec bascule instantanée (`< 50 ms`) sur un pack créole local pré-généré.
-  - **Edge AI frugale & explicable :** architecture hiérarchique combinant un classifieur `TinyML` déterministe sur la **Sonde**, un modèle temporel `RandomForest` (`3 s`) et une analyse temporelle isolée des **Trames d'alerte** sur la **Station**. La synthèse tactique via `Qwen2.5-0.5B` (`Ollama` local) relève de la feuille de route.
+  - **100 % fonctionnel sans courant secteur ni réseau :** toute l'acquisition, l'Edge AI, la liaison radio `LoRa 915 MHz` et la restitution locale tournent hors ligne sur alimentation `USB-OTG` (`Motorola Moto G Pure`) et PC **Station**. Les quatre annonces en créole haïtien sont embarquées et aucun service distant n'est appelé.
+  - **Edge AI frugale & explicable :** architecture hiérarchique combinant un classifieur `TinyML` déterministe sur la **Sonde** et une analyse temporelle des **Trames d'alerte** sur la **Station**. La synthèse tactique via `Qwen2.5-0.5B` (`Ollama` local) relève de la feuille de route.
   - **Ancrage local (Haïti) :**
     - **Utilisateur principal (Secourisme d'urgence) :** **Jean-Marc**, chef d'équipe volontaire de la **Protection Civile (DGPC)** à Delmas face à un bâtiment effondré sans courant EDH ni réseau mobile (`< 95 $` de composants sur smartphone d'entrée de gamme `Moto G Pure`, contre `15 000 $–25 000 $` pour un radar USAR importé).
     - **Usage quotidien 365 j/an :** **Le vigile de nuit** contrôlant derrière un mur d'enceinte ou un portail en tôle durant les blackouts nocturnes sans s'exposer.
@@ -18,13 +18,13 @@ Ce brief présente le contexte du hackathon et résume l’architecture du proto
 - **Sonde (`Heltec WiFi LoRa 32 V4.3 #1` — `ESP32-S3R2` + `SX1262` + PA/FEM `KCT8103L`, OLED éteint `0xAE`, `GPIO36 = LOW`) :**
   - Alimentée en **`USB-OTG`** (`115200` bauds) par le smartphone **`Motorola Moto G Pure`** (cible Android **`armeabi-v7a`**).
   - Échantillonne le radar `HLK-LD2420` (`UART1` + `OT2`), l'IMU `MPU-6050` (`Wire1`), le disque piézoélectrique `35 mm` (`ADC1`).
-  - Le **Repérage RF passif** écoute périodiquement les annonces BLE. Un balayage distinct écoute le BLE puis le Wi-Fi à la demande en mode rapide ou complet. [Spécification RF](hw/rf-passive-scan.md)
+  - Le **Repérage RF passif** écoute périodiquement les annonces BLE. Un balayage distinct, lancé depuis le téléphone, écoute le BLE puis le Wi-Fi en mode rapide ou complet. [Spécification RF](hw/rf-passive-scan.md)
   - Exécute le classifieur `TinyML` embarqué et émet les **Trames d'alerte** binaires `AlertFrameV2` (`24` octets, `CRC-16`) en `LoRa 915 MHz` (`14 dBm`).
-  - L’APK Android unifié lit les **Trames d’alerte** de la **Sonde** en Série à 115200 bauds via USB-OTG. Le parcours a été testé sur des canaux simulés et l’essai sur le Moto G Pure reste à valider. [Essai APK](../app/android/ESSAI_APK.md)
+  - L’APK Android unifié lit les **Trames d’alerte** de la **Sonde** en Série à 115200 bauds via USB-OTG. Le parcours est validé sur le Moto G Pure (version 2.0.0, 26 et 27 décembre 2026). [Essai APK](../app/android/ESSAI_APK.md)
 - **Passerelle (`Heltec WiFi LoRa 32 V4.3 #2`):**
   - Reliée en `USB-C` au PC **Station**, reçoit les **Trames d'alerte** `LoRa 915 MHz` et les transmet en Série USB. La portée sur le terrain reste à mesurer.
 - **Station PC (`station/` Python + interface Flutter unifiée `app/`) :**
-  - Unifie le modèle temporel `RandomForest` (`3 s`), l'analyse temporelle des **Trames d'alerte** avec journal de session JSONL, et les quatre annonces embarquées en **créole haïtien**. ElevenLabs est optionnel et reste désactivé pour la démo hors ligne. En Série, les annonces vocales sont espacées d'au moins `4 s` (`VOICE_INTERVAL_MS`), sauf pour une frappe.
+  - Réunit l'analyse temporelle des **Trames d'alerte** avec journal de session JSONL, le Rejeu des captures du banc et les quatre annonces embarquées en **créole haïtien**. En Série, les annonces vocales sont espacées d'au moins `4 s` (`VOICE_INTERVAL_MS`), sauf pour une frappe.
   - L'application Flutter couvre la **Station** Web locale (`--no-web-resources-cdn`) et la démo Web publique en mode rejeu interactif.
 
 ## Matériel du prototype

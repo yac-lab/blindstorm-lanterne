@@ -11,7 +11,7 @@ namespace bs::core {
 
 // ============================================================================
 // Classifieur TinyML radar par défaut — arbre de décision figé (profondeur 3, 11 nœuds,
-// 6 feuilles) issu de station/train_model.py (DecisionTreeClassifier,
+// 6 feuilles) issu de station/tools/retrain_and_export.py (DecisionTreeClassifier,
 // random_state=42) sur les 571 trames de data/radar_bench/.
 // Exactitude : 93,17 % en validation croisée (5 blocs), 94,75 % en
 // ré-substitution. Fonction pure : aucun état, aucune allocation, déterministe.

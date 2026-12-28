@@ -15,18 +15,18 @@ Nous développons une plateforme de détection de présence et d’Écoute struc
 ## Statut
 
 - **Sonde et Passerelle**. Deux Heltec V4.3 assurent l’acquisition et le relais LoRa à 915 MHz (14 dBm maximum). La Sonde associe radar, IMU et piézo 35 mm avec étage actif LMC6482AIN. Elle transmet les mêmes Trames d’alerte de 24 octets avec CRC-16 par USB-OTG vers Android et par LoRa vers la Passerelle, reliée en USB à la Station PC. [Assemblage](docs/hw/assemblage.md) · [Diagnostic de la Sonde](docs/hw/diagnostic-sonde.md)
-- **Station**. En Série, elle décode les Trames d’alerte, réessaie le port chaque seconde après débranchement et publie le direct sur le WebSocket local. L’analyse par Sonde suit les pertes, la distance et les frappes. Le journal JSONL se relit avec `station/analysis.py`. En Rejeu, le RandomForest travaille sur une fenêtre de trois secondes.
-- **Application**. Le Web local utilise CanvasKit, Noto Sans et quatre annonces créoles embarqués, sans CDN. L’APK USB-OTG unifié est construit sans permission Internet. Le fonctionnement matériel avec le Moto G Pure reste à valider en séance. Si la Station décroche, le Web affiche « Station injoignable », garde les dernières alertes et tente la reconnexion. La Démo ne démarre que sur un geste. [Essai APK](app/android/ESSAI_APK.md)
-- **Repérage RF passif**. La Sonde écoute les annonces BLE par fenêtres de 1,5 s, avec 10 s entre la fin d’un scan et l’échéance du suivant. Un balayage passif BLE puis Wi-Fi est également disponible à la demande, en mode rapide (~12 s) ou complet (~20 s). [Spécification RF](docs/hw/rf-passive-scan.md)
+- **Station**. En Série, elle décode les Trames d’alerte, réessaie le port chaque seconde après débranchement et publie le direct sur le WebSocket local. L’analyse par Sonde suit les pertes, la distance et les frappes. Le journal JSONL se relit avec `station/analysis.py`. En Rejeu, elle relit les captures radar du banc. Elle n’appelle aucun service distant.
+- **Application**. Le Web local utilise CanvasKit, Noto Sans et quatre annonces créoles embarqués, sans CDN. L’APK USB-OTG unifié (version 2.0.0) est construit sans permission Internet. Nous l’avons validé sur le Moto G Pure les 26 et 27 décembre 2026. Une consigne du QG s’y affiche en bandeau avec une vibration, et l’écran reste allumé. Si la Station décroche, le Web affiche « Station injoignable », garde les dernières alertes et tente la reconnexion. La Démo ne démarre que sur un geste. [Essai APK](app/android/ESSAI_APK.md)
+- **Repérage RF passif**. La Sonde écoute les annonces BLE par fenêtres de 1,5 s, avec 10 s entre la fin d’un scan et l’échéance du suivant. Un balayage passif BLE puis Wi-Fi se lance aussi depuis le téléphone, en mode rapide (~12 s) ou complet (~20 s) ; le QG en reçoit le bilan. [Spécification RF](docs/hw/rf-passive-scan.md)
 - **TinyML**. Nous utilisons v1 en direct. Le candidat v2 sans distance a été évalué sur les captures terrain, avec une parité Python ↔ C++ de 712/712 trames. [Rapport v2](docs/ML_V2_CANDIDATE_REPORT.md)
 
 | Métrique vérifiée | Résultat | Périmètre |
 | --- | --- | --- |
 | Corpus radar | **571 trames** | 191 sans présence, 190 immobiles, 190 en mouvement |
-| RandomForest Station | **93,87 %** | Exactitude au banc, validation croisée sur cinq blocs chronologiques |
+| RandomForest, modèle de comparaison | **93,87 %** | Exactitude au banc, validation croisée sur cinq blocs chronologiques. La Station ne l’exécute plus |
 | TinyML Sonde v1 | **93,17 %** | Exactitude au banc, même protocole de validation |
 | TinyML Sonde v1 en rejeu | **94,75 %** | 541/571 sur le corpus d’entraînement |
-| Tests automatisés | **117 natifs par rôle, 96 Station, 160 Flutter** | Vérification du 25 décembre 2026 à `4a8db12`. [Vérifications](docs/presentation-technique/README.md) |
+| Tests automatisés | **137 natifs par rôle, 109 Station, 225 Flutter** | Vérification du 27 décembre 2026 à `6ed5a9c`. [Vérifications](docs/presentation-technique/README.md) |
 
 Les exactitudes au banc proviennent d’un seul environnement. La portée LoRa et la détection à travers des décombres restent à mesurer. [Dossier jury](docs/JURY_BRIEFING.md)
 
@@ -49,7 +49,7 @@ Au quotidien, un vigile peut aussi vérifier la présence derrière un mur d’e
 Capteurs → Sonde (TinyML C++17) ┬→ USB-OTG → application Android
                                └→ LoRa 915 MHz → Passerelle → USB → Station Python → WebSocket local → Flutter Web
 Station Python (Série) → analyse temporelle → console et data/sessions/*.jsonl
-Captures radar → Station Python (RandomForest en Rejeu) → WebSocket local → Flutter Web
+Captures radar → Station Python (Rejeu) → WebSocket local → Flutter Web
 Captures embarquées → Flutter Web en Mode Démo Autonome
 ```
 
@@ -76,7 +76,7 @@ python -m venv .\station\.venv
 .\station\.venv\Scripts\python.exe -X utf8 .\station\main.py --mode serial --port COM5 --baud 115200
 ```
 
-Pour rester entièrement hors ligne, laissons `ELEVENLABS_API_KEY` vide dans l’environnement et dans `station/.env`. La Station écoute sur `127.0.0.1:8765` par défaut.
+La Station fonctionne entièrement hors ligne et écoute sur `127.0.0.1:8765` par défaut.
 
 **Hors ligne, terminal 2.** Depuis la racine, compilons et servons l’application.
 
@@ -93,13 +93,12 @@ Ouvrons [BlindStorm en local](http://127.0.0.1:8080), puis cliquons sur **Active
 
 | Catégorie | Composant et usage | Licence ou conditions |
 | --- | --- | --- |
-| IA locale | `RandomForestClassifier` pour le Rejeu Station, `DecisionTreeClassifier` exporté en TinyML C++17 dans la Sonde | scikit-learn, BSD-3-Clause |
+| IA locale | `DecisionTreeClassifier` exporté en TinyML C++17 dans la Sonde. En Rejeu, la confiance affichée vient d’un relevé unique d’un `RandomForestClassifier`, enregistré dans `station/replay_confidence.json` | scikit-learn, BSD-3-Clause |
 | Données | **BlindStorm-LD2420-Bench-571**, 571 trames annotées par l’Équipe Lanterne dans `data/radar_bench/` | [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/), attribution Équipe Lanterne |
 | Voix créole | Fatiman-TTS-v1, export ONNX, de Jean Sauvenel Beaudry, issu de Pocket TTS de Kyutai | [CC-BY-4.0, fiche de l’auteur](https://thetrio.space/fatiman/) |
-| Synthèse de secours | ElevenLabs `eleven_multilingual_v2`, repli cloud optionnel de la Station, activé par clé | Conditions commerciales ElevenLabs |
 | Police embarquée | Noto Sans, The Noto Project Authors | [SIL OFL 1.1](app/assets/fonts/OFL.txt) |
-| Dépendances Python | `numpy`, `joblib`, `pyserial`, `websockets`, `python-dotenv` et `requests` | BSD-3-Clause pour les cinq premières, Apache-2.0 pour `requests` |
-| Flutter Web | Flutter et `flutter_localizations`, `web`, `web_socket_channel`, `cupertino_icons`, `flutter_test` et `flutter_lints` | BSD-3-Clause |
+| Dépendances Python | `pyserial` et `websockets` pour la Station, `scikit-learn` et `numpy` pour les seuls outils de laboratoire | BSD-3-Clause |
+| Application Flutter | Flutter et `flutter_localizations`, `web`, `web_socket_channel`, `usb_serial`, `cupertino_icons`, `flutter_test` et `flutter_lints` | BSD-3-Clause, sauf `cupertino_icons` (MIT) |
 | Firmware | RadioLib, U8g2 et Arduino-ESP32, compilés avec PlatformIO | MIT, BSD-2-Clause et LGPL-2.1, respectivement |
 | Construction et diffusion | Python, g++, Flutter et Cloudflare Pages | Licences et conditions de leurs éditeurs |
 | Assistance au développement | Claude Code, Codex et Gemini utilisés pour le code et sa revue | Conditions des services Anthropic, OpenAI et Google |

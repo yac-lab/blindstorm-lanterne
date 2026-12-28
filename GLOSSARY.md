@@ -13,7 +13,7 @@ Relais radio fixe raccordé en USB au poste opérateur pour recevoir les **Trame
 _À éviter_: Dongle, récepteur LoRa, second ESP32
 
 **Station**:
-Poste PC local et autonome qui agrège les données de la **Sonde** et de la **Passerelle**, exécute le traitement DSP/IA hors ligne et restitue les alertes et vues spatiales à l'opérateur.
+Poste PC local et autonome qui agrège les données de la **Sonde** et de la **Passerelle**, en fait l'analyse temporelle hors ligne et restitue les alertes à l'opérateur.
 _À éviter_: Serveur, backend, cloud, dashboard
 
 **Trame d'alerte**:
