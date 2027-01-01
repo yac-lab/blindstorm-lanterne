@@ -28,7 +28,7 @@ Nous développons une plateforme de détection de présence et d’Écoute struc
 | TinyML Sonde v1 en rejeu | **94,75 %** | 541/571 sur le corpus d’entraînement |
 | Tests automatisés | **137 natifs par rôle, 109 Station, 225 Flutter** | Vérification du 27 décembre 2026 à `6ed5a9c`. [Vérifications](docs/presentation-technique/README.md) |
 
-Les exactitudes au banc proviennent d’un seul environnement. La portée LoRa et la détection à travers des décombres restent à mesurer. [Dossier jury](docs/JURY_BRIEFING.md)
+Les exactitudes au banc proviennent d’un seul environnement. La portée LoRa et la détection à travers des décombres restent à mesurer.
 
 ## Utilisateur en Haïti et problème traité
 
@@ -104,6 +104,15 @@ Ouvrons [BlindStorm en local](http://127.0.0.1:8080), puis cliquons sur **Active
 | Assistance au développement | Claude Code, Codex et Gemini utilisés pour le code et sa revue | Conditions des services Anthropic, OpenAI et Google |
 
 Nous avons généré les quatre annonces créoles avec la voix `man3`, puis converti les WAV en MP3 avec FFmpeg. Les fichiers sont identiques dans `station/audio/` et `app/assets/audio/`. [Démo de génération The Trio Serie](https://huggingface.co/spaces/jsbeaudry/The-Trio-Serie)
+
+## Équipe Lanterne
+
+- Yves Angello Cesar ([@yac-lab](https://github.com/yac-lab))
+- Adan Igor Bazile
+
+## Licence
+
+Le code est publié sous [licence MIT](LICENSE). Les données radar, la voix créole et la police gardent leurs propres licences, indiquées dans le tableau ci-dessus.
 
 ## Feuille de route
 

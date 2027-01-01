@@ -107,4 +107,4 @@ Depuis la racine du dépôt, utiliser l’environnement Python local de la Stati
 & .\station\.venv\Scripts\python.exe -X utf8 .\station\tools\stress_bench.py
 ```
 
-Références : [briefing jury](JURY_BRIEFING.md), [campagne v2 et parité C++](ML_V2_CANDIDATE_REPORT.md), [ordonnancement](../src/main.cpp), [tour de parole](../src/core/tactical_msg.cpp).
+Références : [campagne v2 et parité C++](ML_V2_CANDIDATE_REPORT.md), [ordonnancement](../src/main.cpp), [tour de parole](../src/core/tactical_msg.cpp).

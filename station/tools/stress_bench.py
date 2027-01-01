@@ -437,7 +437,7 @@ def markdown(data):
         "L’option `--out` permet de choisir la destination. `tableaux.md` est ce rapport.",
         chr(96)*3 + "powershell\n& .\\station\\.venv\\Scripts\\python.exe -X utf8 "
         ".\\station\\tools\\stress_bench.py\n" + chr(96)*3,
-        "Références : [briefing jury](JURY_BRIEFING.md), [campagne v2 et parité C++](ML_V2_CANDIDATE_REPORT.md), "
+        "Références : [campagne v2 et parité C++](ML_V2_CANDIDATE_REPORT.md), "
         "[ordonnancement](../src/main.cpp), [tour de parole](../src/core/tactical_msg.cpp)."])
     return "\n\n".join(out) + "\n"
 
