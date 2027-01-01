@@ -1,16 +1,38 @@
-# Lanterne
+# BlindStorm
 
-**Ayiti AI Hackathon 2026** · Du 4 au 6 décembre 2026
+**Détection de présence hors ligne pour les équipes de secours.**
 
-**Défi** · Hors ligne, Edge et monde physique
+[Essayer la démo](https://blindstorm-lanterne.pages.dev) · [Documentation](docs/README.md) · [English](#english)
 
-**Thème** · L’IA au-delà des conditions idéales
+[![Poste de commandement BlindStorm : alerte confirmée, scope radar et annonce en créole haïtien](docs/images/demo-alerte.png)](https://blindstorm-lanterne.pages.dev)
 
-## BlindStorm — « Sentir l’espace, percer la nuit »
+*La démo en ligne rejoue des captures radar enregistrées au banc.*
 
-Nous développons une plateforme de détection de présence et d’Écoute structurelle destinée aux interventions sans secteur ni réseau mobile. La **Sonde** analyse ses capteurs et transmet des **Trames d’alerte** à la **Passerelle**. La **Station** les restitue dans l’application Flutter Web.
+Après un effondrement, BlindStorm aide les secouristes à repérer des indices de présence, même sans électricité, Internet ni réseau mobile. Un boîtier de terrain, la **Sonde**, analyse ses capteurs avec un modèle d’IA embarqué. Elle envoie ses alertes par radio au poste de commandement, ou par USB à un téléphone Android, avec des annonces vocales en créole haïtien.
 
-[Démo interactive BlindStorm sur Cloudflare Pages](https://blindstorm-lanterne.pages.dev) · [Documentation du projet](docs/README.md)
+BlindStorm est un prototype. Une alerte signifie « vérifiez cette zone », et une zone calme ne garantit pas l’absence de personnes.
+
+## English
+
+BlindStorm helps rescue teams find signs of presence after a building collapse, even without power, Internet or mobile coverage.
+
+- **Probe:** a field device that combines a radar, a motion sensor and a vibration sensor, and runs a TinyML model on an ESP32-S3.
+- **Link:** alerts travel over LoRa radio to the command post, or over USB to an Android phone.
+- **Console:** a Flutter app shows the readings and plays voice alerts in Haitian Creole.
+
+On bench recordings, the on-device model reaches 93.17% accuracy in cross-validation. These recordings come from a single environment. LoRa range and detection through rubble have not been measured yet, so BlindStorm remains a prototype and every alert must be checked by people.
+
+[Live demo](https://blindstorm-lanterne.pages.dev) · [Technical overview in English](docs/presentation-technique/en/README.md)
+
+## Le projet
+
+Réalisé par l’Équipe Lanterne pour l’**Ayiti AI Hackathon 2026**, du 4 au 6 décembre 2026, dans le défi « Hors ligne, Edge et monde physique ».
+
+### Utilisateur en Haïti et problème traité
+
+Pour le secourisme d’urgence, nous prenons le cas de Jean-Marc, chef d’équipe volontaire de la Protection civile haïtienne à Delmas. Lors d’un effondrement, il doit repérer des signes de présence et coordonner les recherches pendant les premières heures, même en cas de coupure électrique et cellulaire. BlindStorm associe un radar de présence, l’Écoute structurelle pour relever des coups sur une paroi, et le Repérage RF passif BLE. Une Trame d’alerte peut être relayée par LoRa vers la Station.
+
+Au quotidien, un vigile peut aussi vérifier la présence derrière un mur d’enceinte ou un portail pendant une coupure de courant.
 
 ## Statut
 
@@ -29,12 +51,6 @@ Nous développons une plateforme de détection de présence et d’Écoute struc
 | Tests automatisés | **137 natifs par rôle, 109 Station, 225 Flutter** | Vérification du 27 décembre 2026 à `6ed5a9c`. [Vérifications](docs/presentation-technique/README.md) |
 
 Les exactitudes au banc proviennent d’un seul environnement. La portée LoRa et la détection à travers des décombres restent à mesurer.
-
-## Utilisateur en Haïti et problème traité
-
-Pour le secourisme d’urgence, nous prenons le cas de Jean-Marc, chef d’équipe volontaire de la Protection civile haïtienne à Delmas. Lors d’un effondrement, il doit repérer des signes de présence et coordonner les recherches pendant les premières heures, même en cas de coupure électrique et cellulaire. BlindStorm associe un radar de présence, l’Écoute structurelle pour relever des coups sur une paroi, et le Repérage RF passif BLE. Une Trame d’alerte peut être relayée par LoRa vers la Station.
-
-Au quotidien, un vigile peut aussi vérifier la présence derrière un mur d’enceinte ou un portail pendant une coupure de courant.
 
 ## Déclaration de code préexistant (Règle 03)
 
